@@ -811,7 +811,7 @@ def validate_emitted_bundle(
             if not target.is_relative_to(vault):
                 raise PromptEvaluationError(f"seed_files path escapes vault: {relative!r}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
+            target.write_text(text, encoding="utf-8", newline="")
 
         operation_type = bundle.get("operation_type")
         storage_errors: list[dict[str, str]] = []

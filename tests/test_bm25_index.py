@@ -213,7 +213,7 @@ def synthetic_chunk(idx, address, raw_text, contextualized_text):
 def write_source_page(sandbox, address, text):
     page = sandbox / "wiki" / "fake" / f"{address}.md"
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(text, encoding="utf-8")
+    page.write_text(text, encoding="utf-8", newline="")
     return page
 
 
