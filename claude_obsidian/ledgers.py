@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from .json_utils import parse_finite_json_float
+from .json_utils import DuplicateJSONKeyError, strict_json_loads
 from .limits import CANONICAL_LEDGER_PATHS, MAX_CANONICAL_LEDGER_BYTES, ledger_capacity_message
 from .paths import assert_within, canonical
 from .transaction import BUNDLE_SCHEMA, TransactionValidationError, _safe_hash, read_vault_regular, sha256_bytes
@@ -54,34 +54,6 @@ class LedgerValidationError(ValueError):
     def __init__(self, errors: list[dict[str, str]]):
         super().__init__("; ".join(error["message"] for error in errors))
         self.errors = errors
-
-
-class DuplicateJSONKeyError(ValueError):
-    pass
-
-
-def _json_object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise DuplicateJSONKeyError("duplicate JSON object key")
-        result[key] = value
-    return result
-
-
-def _reject_nonfinite_constant(value: str) -> None:
-    raise ValueError(f"non-finite JSON number is not permitted: {value}")
-
-
-def strict_json_loads(value: str) -> Any:
-    """Parse JSON while rejecting ambiguous duplicate object keys at every depth."""
-
-    return json.loads(
-        value,
-        object_pairs_hook=_json_object_without_duplicates,
-        parse_constant=_reject_nonfinite_constant,
-        parse_float=parse_finite_json_float,
-    )
 
 
 def _existing_json(root: Path, relative: str) -> dict[str, Any] | None:

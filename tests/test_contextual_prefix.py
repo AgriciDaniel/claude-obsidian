@@ -133,14 +133,23 @@ def test_payload_attaches_cache_control_by_body_size():
             "KEY", "T", "x" * cp.HAIKU_CACHE_MIN_CHARS, "chunk"
         )
         assert_eq("multi-line reply is rejected without truncation", None, out)
+        assert_eq(
+            "system block stays instruction-only",
+            1,
+            len(captured["body"]["system"]),
+        )
         assert_true(
-            "above-floor body attaches cache_control",
-            "cache_control" in captured["body"]["system"][1],
+            "system block contains no page envelope",
+            "<page_" not in captured["body"]["system"][0]["text"],
+        )
+        assert_true(
+            "above-floor body attaches cache_control in user content",
+            "cache_control" in captured["body"]["messages"][0]["content"][0],
         )
         cp.anthropic_api_prefix("KEY", "T", "tiny", "chunk")
         assert_true(
-            "below-floor body omits cache_control",
-            "cache_control" not in captured["body"]["system"][1],
+            "below-floor body omits cache_control in user content",
+            "cache_control" not in captured["body"]["messages"][0]["content"][0],
         )
 
 
@@ -968,9 +977,11 @@ def test_current_anthropic_profile_and_legacy_payloads():
     assert_eq("current model is Haiku 5.5", "claude-haiku-5-5", current["model"])
     assert_eq("current effort is low", {"effort": "low"}, current["output_config"])
     assert_eq("current adaptive output budget", 2048, current["max_tokens"])
-    assert_true("current cache marker uses approximate 512-token threshold", "cache_control" in current["system"][1])
+    assert_eq("current system is instruction-only", 1, len(current["system"]))
+    assert_eq("legacy system is instruction-only", 1, len(legacy["system"]))
+    assert_true("current cache marker uses approximate 512-token threshold", "cache_control" in current["messages"][0]["content"][0])
     assert_true("legacy profile omits unsupported effort", "output_config" not in legacy)
-    assert_true("legacy keeps larger cache minimum", "cache_control" not in legacy["system"][1])
+    assert_true("legacy keeps larger cache minimum", "cache_control" not in legacy["messages"][0]["content"][0])
 
 
 def test_anthropic_rejects_partial_refusal_and_wrong_content_type():
@@ -1264,8 +1275,10 @@ def test_provider_envelopes_share_escaped_random_trust_boundary():
     identifiers = []
     for payload in captured:
         if "messages" in payload:
-            system, page_data = [part["text"] for part in payload["system"]]
-            chunk_data = payload["messages"][0]["content"]
+            assert_eq("Anthropic system is instruction-only", 1, len(payload["system"]))
+            system = payload["system"][0]["text"]
+            page_data = payload["messages"][0]["content"][0]["text"]
+            chunk_data = payload["messages"][0]["content"][1]["text"]
         else:
             system = payload["system"]
             # Split through the paired page closing tag, retaining both envelopes.
@@ -1478,6 +1491,8 @@ def test_page_envelope_is_stable_and_budget_counts_exact_request_bytes():
         assert_eq("one fresh envelope identifier is reused for one page", 1, len(set(identifiers)))
         assert_eq("page system blocks stay byte stable", 1,
                   len({json.dumps(document["system"], sort_keys=True) for document in documents}))
+        assert_eq("page user block stays byte stable", 1,
+                  len({json.dumps(document["messages"][0]["content"][0], sort_keys=True) for document in documents}))
         assert_eq("budget counts every request", len(captured), budget.requests)
         assert_eq("budget counts exact serialized UTF-8 body bytes",
                   sum(len(data) for data in captured), budget.bytes)
@@ -1854,8 +1869,234 @@ def test_provider_request_deadline_bounds_slow_drip():
     assert_true(f"slow-drip preflight is bounded ({elapsed:.1f}s)", elapsed < 3.0)
 
 
+def test_process_selection_indexes_chunks_once_across_pages():
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp) / "vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki" / "concepts").mkdir(parents=True)
+        (vault / ".raw").mkdir()
+        pages = []
+        for idx in range(5):
+            page = vault / "wiki" / "concepts" / f"page-{idx}.md"
+            page.write_text(
+                f"---\ntitle: Page {idx}\ntype: concept\nstatus: evergreen\n"
+                f"created: 2026-07-12\nupdated: 2026-07-12\ntags:\n  - concept\n---\n\n"
+                f"# Page {idx}\n\n"
+                f"Paragraph one for page {idx}.\n\nParagraph two for page {idx}.\n",
+                encoding="utf-8",
+            )
+            pages.append(page)
+        cp.configure_vault(str(vault))
+        args = SimpleNamespace(
+            path="--all",
+            no_llm=True,
+            rebuild=False,
+            peek=False,
+            allow_egress=False,
+            local_ollama=False,
+            ollama_model=None,
+            ollama_url=cp.DEFAULT_OLLAMA_URL,
+            allow_remote_ollama=False,
+            anthropic_model=cp.ANTHROPIC_MODEL,
+            provider_max_requests=cp.PROVIDER_OPERATION_MAX_REQUESTS,
+            provider_max_bytes=cp.PROVIDER_OPERATION_MAX_BYTES,
+            provider_max_request_bytes=cp.PROVIDER_REQUEST_MAX_BYTES,
+        )
+        # First pass builds initial chunks.
+        assert_eq("initial selection build succeeds", cp.EXIT_OK, cp.process_selection(args, pages))
+        # Second pass over 5 unchanged pages must scan the chunk store once (not once per page).
+        original_build_index = cp.build_chunk_page_index
+        index_calls = 0
+
+        def counting_build_index(*a, **kw):
+            nonlocal index_calls
+            index_calls += 1
+            return original_build_index(*a, **kw)
+
+        with mock.patch.object(cp, "build_chunk_page_index", side_effect=counting_build_index), \
+             mock.patch.object(cp, "stale_chunks_for_page", wraps=cp.stale_chunks_for_page) as stale_spy:
+            assert_eq("second selection run succeeds", cp.EXIT_OK, cp.process_selection(args, pages))
+        assert_eq("chunk index built once per selection", 1, index_calls)
+        assert_true(
+            "every stale_chunks_for_page call receives shared chunk_index",
+            all(call.kwargs.get("chunk_index") is not None for call in stale_spy.call_args_list),
+        )
+
+
+def test_process_selection_handles_address_swap_without_losing_chunks():
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp) / "vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki" / "concepts").mkdir(parents=True)
+        (vault / ".raw").mkdir()
+        alpha = vault / "wiki" / "concepts" / "alpha.md"
+        beta = vault / "wiki" / "concepts" / "beta.md"
+        alpha.write_text(
+            "---\ntitle: Alpha\naddress: c-000001\ntype: concept\nstatus: evergreen\n"
+            "created: 2026-07-12\nupdated: 2026-07-12\ntags:\n  - concept\n---\n\n"
+            "# Alpha\n\nAlpha content paragraph.\n",
+            encoding="utf-8",
+        )
+        beta.write_text(
+            "---\ntitle: Beta\naddress: c-000002\ntype: concept\nstatus: evergreen\n"
+            "created: 2026-07-12\nupdated: 2026-07-12\ntags:\n  - concept\n---\n\n"
+            "# Beta\n\nBeta content paragraph.\n",
+            encoding="utf-8",
+        )
+        cp.configure_vault(str(vault))
+        args = SimpleNamespace(
+            path="--all",
+            no_llm=True,
+            rebuild=False,
+            peek=False,
+            allow_egress=False,
+            local_ollama=False,
+            ollama_model=None,
+            ollama_url=cp.DEFAULT_OLLAMA_URL,
+            allow_remote_ollama=False,
+            anthropic_model=cp.ANTHROPIC_MODEL,
+            provider_max_requests=cp.PROVIDER_OPERATION_MAX_REQUESTS,
+            provider_max_bytes=cp.PROVIDER_OPERATION_MAX_BYTES,
+            provider_max_request_bytes=cp.PROVIDER_REQUEST_MAX_BYTES,
+        )
+        assert_eq("initial swap fixture succeeds", cp.EXIT_OK, cp.process_selection(args, [alpha, beta]))
+
+        # Swap frontmatter addresses between alpha and beta in one selection run.
+        alpha.write_text(
+            alpha.read_text(encoding="utf-8").replace("c-000001", "c-000002"),
+            encoding="utf-8",
+        )
+        beta.write_text(
+            beta.read_text(encoding="utf-8").replace("c-000002", "c-000001"),
+            encoding="utf-8",
+        )
+        assert_eq("address swap selection succeeds", cp.EXIT_OK, cp.process_selection(args, [alpha, beta]))
+
+        c1 = vault / ".vault-meta/chunks/c-000001/chunk-000.json"
+        c2 = vault / ".vault-meta/chunks/c-000002/chunk-000.json"
+        assert_true("c-000001 chunk survives address swap", c1.is_file())
+        assert_true("c-000002 chunk survives address swap", c2.is_file())
+        assert_eq("c-000001 now belongs to beta", "wiki/concepts/beta.md", json.loads(c1.read_text(encoding="utf-8"))["page_path"])
+        assert_eq("c-000002 now belongs to alpha", "wiki/concepts/alpha.md", json.loads(c2.read_text(encoding="utf-8"))["page_path"])
+
+
+def test_anthropic_payload_separates_system_and_bounds_ollama_model_length():
+    payload = cp._anthropic_payload(
+        "Untrusted Title",
+        "x" * cp.HAIKU_CACHE_MIN_CHARS,
+        "chunk text",
+        envelope_id="b" * 32,
+    )
+    assert_eq("system has exactly one instruction block", 1, len(payload["system"]))
+    assert_true(
+        "untrusted page title stays out of system block",
+        "Untrusted Title" not in payload["system"][0]["text"],
+    )
+    user_blocks = payload["messages"][0]["content"]
+    assert_eq("user content has page and chunk blocks", 2, len(user_blocks))
+    assert_true("page block is first user content block", "Untrusted Title" in user_blocks[0]["text"])
+    assert_true("page block retains cache_control", "cache_control" in user_blocks[0])
+    assert_true("chunk block is second user content block", "chunk text" in user_blocks[1]["text"])
+    try:
+        cp.validate_ollama_config("http://127.0.0.1:11434", "a" * 250 + ":tag123")
+    except ValueError:
+        pass
+    else:
+        raise Fail("FAIL model name > 255 chars should be rejected")
+
+
+def test_main_exits_143_on_termination_requested():
+    import signal
+
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp) / "vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki" / "concepts").mkdir(parents=True)
+        (vault / ".raw").mkdir()
+        (vault / "wiki" / "concepts" / "note.md").write_text(
+            "---\ntitle: Note\n---\n\n# Note\n\nBody text.\n",
+            encoding="utf-8",
+        )
+        with (
+            mock.patch.object(
+                sys, "argv", ["contextual-prefix.py", "--vault", str(vault), "--all", "--no-llm"]
+            ),
+            mock.patch.object(
+                cp, "process_selection", side_effect=cp.TerminationRequested("SIGTERM received")
+            ),
+        ):
+            rc = cp.main()
+        expected = 128 + int(getattr(signal, "SIGTERM", 15))
+        assert_eq("TerminationRequested exits with 128 + SIGTERM", expected, rc)
+
+
+def test_symlinked_vault_ancestor_allows_real_pages_and_rejects_in_vault_symlinks():
+    with tempfile.TemporaryDirectory() as tmp:
+        real_parent = Path(tmp) / "real"
+        link_parent = Path(tmp) / "link"
+        real_parent.mkdir()
+        link_parent.symlink_to(real_parent)
+        real_vault = real_parent / "vault"
+        link_vault = link_parent / "vault"
+        (real_vault / ".obsidian").mkdir(parents=True)
+        (real_vault / "wiki" / "concepts").mkdir(parents=True)
+        (real_vault / ".raw").mkdir()
+
+        real_page = real_vault / "wiki" / "concepts" / "note.md"
+        real_page.write_text("# Note\n\nBody text.\n", encoding="utf-8")
+        leaf_link = real_vault / "wiki" / "concepts" / "leaf-link.md"
+        leaf_link.symlink_to(real_page)
+        dir_link = real_vault / "wiki" / "dir-link"
+        dir_link.symlink_to(real_vault / "wiki" / "concepts")
+
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "contextual-prefix.py",
+                "--vault",
+                str(link_vault),
+                "--no-llm",
+                "--peek",
+                str(link_vault / "wiki" / "concepts" / "note.md"),
+            ],
+        ):
+            assert_eq("real page via symlinked ancestor succeeds", cp.EXIT_OK, cp.main())
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "contextual-prefix.py",
+                "--vault",
+                str(link_vault),
+                "--no-llm",
+                "--peek",
+                str(link_vault / "wiki" / "concepts" / "leaf-link.md"),
+            ],
+        ):
+            assert_eq("in-vault leaf symlink still rejected", cp.EXIT_USAGE, cp.main())
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "contextual-prefix.py",
+                "--vault",
+                str(link_vault),
+                "--no-llm",
+                "--peek",
+                str(link_vault / "wiki" / "dir-link" / "note.md"),
+            ],
+        ):
+            assert_eq("in-vault dir symlink still rejected", cp.EXIT_USAGE, cp.main())
+
+
 def main():
     print("=== test_contextual_prefix.py ===")
+    test_anthropic_payload_separates_system_and_bounds_ollama_model_length()
+    test_main_exits_143_on_termination_requested()
+    test_symlinked_vault_ancestor_allows_real_pages_and_rejects_in_vault_symlinks()
+    test_process_selection_indexes_chunks_once_across_pages()
+    test_process_selection_handles_address_swap_without_losing_chunks()
     test_invalid_utf8_aborts_selection_before_provider_or_cache_work()
     test_localhost_is_normalized_before_the_transport_resolves_it()
     test_page_envelope_is_stable_and_budget_counts_exact_request_bytes()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wiki-mode.py — read + route helper for v1.8 methodology modes.
+"""wiki-mode.py: read + route helper for v1.8 methodology modes.
 
 Single source of truth for "which mode is this vault in" and "where should
 new content of type X be filed under mode Y." Consumed by:
@@ -22,11 +22,11 @@ CLI:
   wiki-mode.py templates                # list per-mode template files
 
 Exit codes:
-  0 — success
-  2 — usage error
-  3 — invalid mode string
-  4 — invalid content type
-  5 — existing mode configuration is invalid
+  0: success
+  2: usage error
+  3: invalid mode string
+  4: invalid content type
+  5: existing mode configuration is invalid
 """
 
 import argparse
@@ -35,6 +35,7 @@ import json
 import re
 import stat
 import sys
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,14 +46,24 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
-from claude_obsidian.mode_config import validate_mode_folders, validate_wiki_route
+from claude_obsidian.ledgers import strict_json_loads
+from claude_obsidian.mode_config import (
+    DEFAULT_MODE_CONFIG as DEFAULT_CONFIG,
+    VALID_MODES,
+    ZETTEL_ID_FORMAT,
+    validate_mode_folders,
+    validate_wiki_route,
+)
 from claude_obsidian.page_schema import (
     LEGACY_TYPE_ALIASES,
     ROUTABLE_TYPES,
     route_rejection,
 )
-from claude_obsidian.ledgers import strict_json_loads
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import (
+    RESERVED_WINDOWS_DEVICE_NAMES,
+    VaultSelectionError,
+    resolve_vault_root,
+)
 from claude_obsidian.transaction import (
     TransactionError,
     _safe_vault_path,
@@ -63,51 +74,11 @@ VAULT_ROOT = Path.cwd().resolve()
 META_DIR = VAULT_ROOT / ".vault-meta"
 MODE_PATH = META_DIR / "mode.json"
 
-VALID_MODES = ("generic", "lyt", "para", "zettelkasten")
 # Derived, never restated: claude_obsidian.page_schema is the one declaration.
 # The legacy `research` alias stays accepted on the command line.
 VALID_TYPES = ROUTABLE_TYPES + tuple(LEGACY_TYPE_ALIASES)
-ZETTEL_ID_FORMAT = "YYYYMMDDHHMMSSffffff-UUID4HEX"
 MAX_COMPONENT_BYTES = 255
-_WINDOWS_RESERVED_STEMS = {
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    "CONIN$",
-    "CONOUT$",
-    "CLOCK$",
-}
-
-DEFAULT_CONFIG = {
-    "schema_version": 1,
-    "mode": "generic",
-    "configured_at": None,
-    "config": {
-        "lyt": {
-            "moc_folder": "wiki/mocs/",
-            "notes_folder": "wiki/notes/",
-        },
-        "para": {
-            "projects_folder": "wiki/projects/",
-            "areas_folder": "wiki/areas/",
-            "resources_folder": "wiki/resources/",
-            "archives_folder": "wiki/archives/",
-        },
-        "zettelkasten": {
-            "id_format": ZETTEL_ID_FORMAT,
-            "no_folders": True,
-            "root_folder": "wiki/",
-        },
-        "generic": {
-            "sources_folder": "wiki/sources/",
-            "entities_folder": "wiki/entities/",
-            "concepts_folder": "wiki/concepts/",
-            "sessions_folder": "wiki/sessions/",
-            "questions_folder": "wiki/questions/",
-        },
-    },
-}
+_WINDOWS_RESERVED_STEMS = RESERVED_WINDOWS_DEVICE_NAMES
 
 
 def default_config():
@@ -184,9 +155,10 @@ def load_config():
 def slugify(name):
     """Filesystem-safe slug; matches the convention used by the existing skills.
     Any run of non-word, non-hyphen characters becomes a single hyphen so that
-    'v1.8 launch! prep?' → 'v1-8-launch-prep' (not 'v18launchprep').
+    'v1.8 launch! prep?' -> 'v1-8-launch-prep' (not 'v18launchprep').
     Unicode word characters (CJK, accented Latin, Cyrillic, etc.) are preserved.
     """
+    name = unicodedata.normalize("NFC", name)
     s = re.sub(r"[^\w\-]+", "-", name, flags=re.UNICODE)
     s = re.sub(r"-+", "-", s).strip("-")
     return s or "untitled"
@@ -201,6 +173,7 @@ def safe_name(name):
     Obsidian link syntax (``#``, ``^``, ``[``, ``]``) is also stripped, since a
     filename holding it cannot be the target of a wikilink.
     """
+    name = unicodedata.normalize("NFC", name)
     cleaned = re.sub(r"[/\\\x00-\x1f\x7f<>:\"|?*#^\[\]\ud800-\udfff]+", "", name)
     cleaned = re.sub(r" {2,}", " ", cleaned)
     cleaned = cleaned.lstrip(".- ").rstrip(". ")
@@ -280,7 +253,7 @@ def route_path(mode, content_type, name, cfg):
     if rejection is not None:
         # Was a bare SystemExit(4) for both cases: a caller could not tell a typo
         # from a valid page type that simply has no filing destination. The
-        # message says which, and so does the exit code — a script branching on
+        # message says which, and so does the exit code, so a script branching on
         # `$?` gains the distinction too, not just a human reading stderr.
         print(f"ERR: {rejection.message}", file=sys.stderr)
         raise SystemExit(rejection.exit_code)
@@ -369,10 +342,15 @@ def main(argv=None):
     # Accept --vault after the subcommand as well as before it. Extract it in a
     # tiny pre-pass, then let the existing subparser validate everything else.
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if "--" in raw_argv:
+        sep = raw_argv.index("--")
+        head_argv, tail_argv = raw_argv[:sep], raw_argv[sep:]
+    else:
+        head_argv, tail_argv = raw_argv, []
     vault_parser = argparse.ArgumentParser(add_help=False)
     vault_parser.add_argument("--vault")
-    vault_args, remaining = vault_parser.parse_known_args(raw_argv)
-    args = parser.parse_args(remaining)
+    vault_args, remaining_head = vault_parser.parse_known_args(head_argv)
+    args = parser.parse_args(remaining_head + tail_argv)
     args.vault = vault_args.vault
     if not configure_vault(args.vault):
         return 2

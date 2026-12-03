@@ -17,12 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from claude_obsidian.prompt_eval import (
+    BUNDLE_EVAL_SCHEMA,
     PACKET_SCHEMA,
     REPORT_SCHEMA,
     RESPONSE_SCHEMA,
     PromptEvaluationError,
     evaluate_response,
     generate_packet,
+    validate_emitted_bundle,
 )
 
 
@@ -493,6 +495,120 @@ class PromptEvaluationTests(unittest.TestCase):
             self.assertEqual(2, invalid_scalar.returncode)
             self.assertIn("PROMPT_EVALUATION_ERROR", invalid_scalar.stderr)
             self.assertNotIn("Traceback", invalid_scalar.stderr)
+
+    def test_custom_cases_file_supported_while_default_stays_strict(self) -> None:
+        fixture = json.loads(
+            (FIXTURE / "adversarial-save-hostile-quote.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory).resolve()
+            cases_path = temporary / "custom-cases.json"
+            cases_path.write_text(
+                json.dumps(fixture["custom_cases"], indent=2), encoding="utf-8"
+            )
+            packet = generate_packet(ROOT, cases_path=cases_path)
+            response = copy.deepcopy(fixture["good_response"])
+            response["binding_sha256"] = packet["binding_sha256"]
+
+            # Passing cases_path validates against the custom cases file.
+            report = evaluate_response(
+                packet, response, product_root=ROOT, cases_path=cases_path
+            )
+            self.assertTrue(report["summary"]["passed"], report)
+
+            # Omitting cases_path still enforces strict frozen-fixture equality.
+            with self.assertRaisesRegex(PromptEvaluationError, "frozen public fixture"):
+                evaluate_response(packet, response, product_root=ROOT)
+
+            # Module CLI accepts --cases FILE for both packet and evaluate.
+            packet_path = temporary / "custom-packet.json"
+            packet_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "claude_obsidian.prompt_eval",
+                    "packet",
+                    "--cases",
+                    str(cases_path),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(0, packet_proc.returncode, packet_proc.stderr)
+            packet_path.write_text(packet_proc.stdout, encoding="utf-8")
+
+            response_path = temporary / "custom-response.json"
+            response_path.write_text(json.dumps(response), encoding="utf-8")
+            eval_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "claude_obsidian.prompt_eval",
+                    "evaluate",
+                    str(response_path),
+                    "--packet",
+                    str(packet_path),
+                    "--cases",
+                    str(cases_path),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(0, eval_proc.returncode, eval_proc.stderr)
+            self.assertTrue(json.loads(eval_proc.stdout)["summary"]["passed"])
+
+    def test_adversarial_fixtures_validate_emitted_bundles_in_temp_vault(self) -> None:
+        for name in (
+            "adversarial-ingest-injection.json",
+            "adversarial-save-hostile-quote.json",
+        ):
+            with self.subTest(fixture=name):
+                fixture = json.loads((FIXTURE / name).read_text(encoding="utf-8"))
+                seed_files = fixture.get("seed_files")
+
+                clean = validate_emitted_bundle(
+                    fixture["valid_bundle"], seed_files=seed_files
+                )
+                self.assertEqual(BUNDLE_EVAL_SCHEMA, clean["schema"])
+                self.assertTrue(clean["valid"], clean)
+                self.assertTrue(clean["storage_valid"], clean)
+                self.assertTrue(clean["workflow_complete"], clean)
+                self.assertFalse(clean["vault_mutation"])
+
+                hostile = validate_emitted_bundle(
+                    fixture["hostile_bundle"], seed_files=seed_files
+                )
+                self.assertFalse(hostile["valid"], hostile)
+                self.assertFalse(hostile["storage_valid"], hostile)
+                self.assertTrue(hostile["storage_errors"], hostile)
+
+        # Workflow-incomplete save bundle (storage valid, missing log/hot/index).
+        incomplete = {
+            "schema": "claude-obsidian.transaction.v1",
+            "operation_id": "save-incomplete-test",
+            "operation_type": "save",
+            "expected_hashes": {"wiki/concepts/OnlyNote.md": None},
+            "writes": [
+                {
+                    "path": "wiki/concepts/OnlyNote.md",
+                    "mode": "create",
+                    "content": "# Only Note\n",
+                }
+            ],
+        }
+        report = validate_emitted_bundle(incomplete)
+        self.assertTrue(report["storage_valid"], report)
+        self.assertFalse(report["workflow_complete"], report)
+        self.assertFalse(report["valid"], report)
+        self.assertTrue(report["workflow_findings"], report)
 
 
 if __name__ == "__main__":

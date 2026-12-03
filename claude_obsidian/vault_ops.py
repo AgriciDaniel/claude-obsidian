@@ -114,21 +114,16 @@ def build_vault_bundle(
         source_ledger = empty_source_ledger(generated_at=generated_at)
         claim_ledger = empty_claim_ledger(generated_at=generated_at)
         read_preconditions = {}
+    ledger_json_kwargs: dict[str, Any] = (
+        {"separators": (",", ":"), "sort_keys": True}
+        if adopt
+        else {"indent": 2, "sort_keys": True}
+    )
     planned[SOURCE_PATH] = (
-        json.dumps(
-            source_ledger,
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
+        json.dumps(source_ledger, **ledger_json_kwargs) + "\n"
     ).encode("utf-8")
     planned[CLAIM_PATH] = (
-        json.dumps(
-            claim_ledger,
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
+        json.dumps(claim_ledger, **ledger_json_kwargs) + "\n"
     ).encode("utf-8")
 
     for relative, content in sorted(planned.items()):

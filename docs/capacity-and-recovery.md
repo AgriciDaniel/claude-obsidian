@@ -3,6 +3,8 @@
 Inspect the selected vault before a large operation:
 
 ```bash
+CORE="/path/to/claude-obsidian/scripts/claude-obsidian.py"
+VAULT="/path/to/your-vault"
 python3 "$CORE" capacity --vault "$VAULT"
 ```
 

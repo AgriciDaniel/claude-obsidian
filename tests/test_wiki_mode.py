@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_wiki_mode.py — hermetic tests for scripts/wiki-mode.py.
+"""test_wiki_mode.py: hermetic tests for scripts/wiki-mode.py.
 
 Covers config load/save round-trip, all 4 modes' routing, slugification, ID
 minting, and the default-to-generic fallback when .vault-meta/mode.json is
@@ -25,7 +25,6 @@ if hasattr(sys.stdout, "reconfigure"):
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / "scripts" / "wiki-mode.py"
-os.environ["CLAUDE_OBSIDIAN_VAULT"] = str(ROOT)
 
 spec = importlib.util.spec_from_file_location("wiki_mode", HELPER)
 wm = importlib.util.module_from_spec(spec)
@@ -651,8 +650,8 @@ def test_cli_templates_lists_six():
 def test_routable_types_are_derived_not_restated():
     """Regression: VALID_TYPES was a fifth hand-maintained copy of the vocabulary.
 
-    Four sources declared `type` differently — WIKI.md, the frontmatter reference,
-    the save skill, and this router — with a union of twelve values and an
+    Four sources declared `type` differently (WIKI.md, the frontmatter reference,
+    the save skill, and this router), with a union of twelve values and an
     intersection of two. The router must now read the one declaration.
     """
     from claude_obsidian.page_schema import LEGACY_TYPE_ALIASES, ROUTABLE_TYPES
@@ -666,7 +665,7 @@ def test_routable_types_are_derived_not_restated():
 
 def test_question_is_routable_in_every_mode():
     """Regression: `question` is documented in WIKI.md and the root layout ships
-    wiki/questions/, yet the router rejected it — so the save skill's own default
+    wiki/questions/, yet the router rejected it, so the save skill's own default
     note kind had no filing destination."""
     cfg = wm.default_config()
     for mode in ("generic", "lyt", "para", "zettelkasten"):
@@ -738,7 +737,7 @@ def test_routable_types_cannot_escape_the_page_vocabulary():
     """Regression the first version of this module shipped: PAGE_TYPES and
     ROUTABLE_TYPES were two hand-written tuples with nothing tying them together,
     so a routable type that was not a valid page type would have been cleared by
-    `route_rejection` while the frontmatter vocabulary rejected it — the exact
+    `route_rejection` while the frontmatter vocabulary rejected it, the exact
     two-copies-drift this module exists to end, reintroduced one level up.
 
     ROUTABLE_TYPES is now subtraction, so ⊆ holds structurally. This covers the
@@ -781,7 +780,7 @@ def test_legacy_mode_json_on_disk_routes_through_both_callers():
     """Regression: `questions_folder` is a folder key added after release, so no
     existing `mode.json` contains it. Both callers own a separate default document
     and merge the on-disk file onto it, so this must be exercised on the REAL path
-    — through a file on disk — not by deleting a key from an in-memory default,
+    (through a file on disk), not by deleting a key from an in-memory default,
     which is a state neither caller can reach.
     """
     with tempfile.TemporaryDirectory() as directory:
@@ -830,7 +829,7 @@ def _documented_page_types() -> list[str]:
     whole-file substring search is not a check: the first version of this test
     asked whether ``f"`{page_type}`"`` appeared anywhere in WIKI.md, and the same
     commit added a paragraph naming five of the types in prose. Deleting the
-    entire table would have left it green — it was satisfied by its own PR's
+    entire table would have left it green: it was satisfied by its own PR's
     wording rather than by the documentation it claimed to verify.
     """
     lines = (ROOT / "WIKI.md").read_text(encoding="utf-8").splitlines()
@@ -854,7 +853,7 @@ def test_page_vocabulary_matches_the_documented_table():
     One declaration only pays off if the doc and the module cannot disagree. The
     previous assertion covered one direction (every module type is mentioned
     somewhere) and would not have noticed WIKI.md documenting a tenth type the
-    code rejects — which is the very defect this PR was opened to fix, in the
+    code rejects, which is the very defect this PR was opened to fix, in the
     other direction.
     """
     from claude_obsidian.page_schema import PAGE_TYPES
@@ -872,8 +871,78 @@ def test_page_vocabulary_matches_the_documented_table():
     )
 
 
+def _documented_page_statuses() -> list[str]:
+    """Page statuses read from WIKI.md's Common statuses paragraph."""
+    text = (ROOT / "WIKI.md").read_text(encoding="utf-8")
+    match = re.search(
+        r"Common statuses\s*\([^)]*\)\s*are\s+(.*?)\.\s+Use\s+only\s+statuses",
+        text,
+        re.S,
+    )
+    if match is None:
+        return []
+    return re.findall(r"`([a-z][a-z0-9-]*)`", match.group(1))
+
+
+def test_page_statuses_match_documented_list():
+    """Keep WIKI.md's status list and PAGE_STATUSES synced in both directions."""
+    from claude_obsidian.page_schema import PAGE_STATUSES
+
+    documented = _documented_page_statuses()
+    assert_true(
+        "the WIKI.md Common statuses paragraph was found and parsed",
+        len(documented) > 0,
+        hint="Common statuses paragraph missing or unparseable",
+    )
+    assert_eq(
+        "WIKI.md's Common statuses and PAGE_STATUSES hold the same values",
+        sorted(PAGE_STATUSES),
+        sorted(documented),
+    )
+
+
+def test_nfc_normalization_and_double_dash_cli():
+    import unicodedata
+
+    nfd = "Cafe\u0301"
+    nfc = unicodedata.normalize("NFC", nfd)
+    assert_eq("slugify normalizes NFD to NFC", nfc, wm.slugify(nfd))
+    assert_eq("safe_name normalizes NFD to NFC", nfc, wm.safe_name(nfd))
+    cfg = wm.default_config()
+    routed = wm.route_path("generic", "concept", nfd, cfg)
+    assert_eq("routed path is NFC normalized", f"wiki/concepts/{nfc}.md", routed)
+    try:
+        wm.validate_wiki_route(f"wiki/concepts/{nfd}.md")
+    except ValueError:
+        print("OK   validate_wiki_route rejects NFD path")
+    else:
+        raise Fail("FAIL validate_wiki_route must reject non-NFC paths")
+
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / ".obsidian").mkdir()
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(HELPER),
+                "--vault",
+                str(vault),
+                "route",
+                "concept",
+                "--",
+                "--vault",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert_eq("double-dash preserves --vault as positional name", 0, result.returncode)
+        assert_eq("routed name after double-dash", "wiki/concepts/vault.md", result.stdout.strip())
+
+
 def main():
     print("=== test_wiki_mode.py ===")
+    test_nfc_normalization_and_double_dash_cli()
     test_load_config_defaults_to_generic_when_absent()
     test_load_existing_config()
     test_corrupted_config_fails_closed()
@@ -909,6 +978,7 @@ def main():
     test_legacy_research_alias_keeps_its_exact_destinations()
     test_legacy_mode_json_on_disk_routes_through_both_callers()
     test_page_vocabulary_matches_the_documented_table()
+    test_page_statuses_match_documented_list()
     print("\nAll wiki-mode tests passed.")
 
 

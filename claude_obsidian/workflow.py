@@ -210,8 +210,11 @@ def _catalog_links(text: str, catalog: str) -> tuple[frozenset[str], frozenset[s
     """
     # Exclude comments/examples. Active flat metadata links remain candidates.
     masked, property_values = _navigation_sources(text)
-    wikilinks = {match.group(1).split('|', 1)[0].split('#', 1)[0].strip()
-                 for source in (masked, *property_values) for match in _iter_wiki_links(source)}
+    wikilinks = {
+        match.group(1).replace("\\|", "|").split("|", 1)[0].split("#", 1)[0].strip()
+        for source in (masked, *property_values)
+        for match in _iter_wiki_links(source)
+    }
     resolved: set[str] = set()
     for match in iter_markdown_links(masked):
         if match.embed or any(ord(c) < 32 for c in match.destination):

@@ -12,7 +12,7 @@
               "hook",
               "session-start"
             ],
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -28,7 +28,7 @@
               "hook",
               "stop"
             ],
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }

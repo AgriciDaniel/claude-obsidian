@@ -597,6 +597,191 @@ def test_checkpoint_state_message_and_runtime_bounds_fail_closed() -> None:
         assert git(root, "rev-list", "--count", "HEAD") == "1"
 
 
+def test_checkpoint_uses_global_git_identity_and_fails_cleanly_when_missing() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        root = make_repo(base / "vault")
+        git(root, "config", "--unset", "user.name")
+        git(root, "config", "--unset", "user.email")
+        transaction(root, operation_id="save-global")
+
+        fake_home = base / "home"
+        fake_home.mkdir()
+        (fake_home / ".gitconfig").write_text(
+            "[user]\n\tname = Global User\n\temail = global@example.invalid\n",
+            encoding="utf-8",
+        )
+        env_keys = (
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+        )
+        prior = {key: os.environ.get(key) for key in env_keys}
+        try:
+            for key in env_keys:
+                os.environ.pop(key, None)
+            os.environ["HOME"] = str(fake_home)
+            os.environ["XDG_CONFIG_HOME"] = str(fake_home / ".config")
+            os.environ["GIT_CONFIG_SYSTEM"] = os.devnull
+
+            result = checkpoint_operation(root, "save-global", run_lint=False)
+            assert git(root, "log", "-1", "--format=%an <%ae>", result["commit"]) == (
+                "Global User <global@example.invalid>"
+            )
+
+            # Now remove global identity and verify GIT_IDENTITY_MISSING.
+            (fake_home / ".gitconfig").unlink()
+            apply_bundle(
+                root,
+                {
+                    "schema": BUNDLE_SCHEMA,
+                    "operation_id": "save-missing-id",
+                    "operation_type": "save",
+                    "expected_hashes": {"wiki/Second.md": None},
+                    "writes": [
+                        {
+                            "path": "wiki/Second.md",
+                            "mode": "create",
+                            "content": "---\ntitle: Second\ntype: concept\nstatus: developing\ncreated: 2026-01-01\nupdated: 2026-01-01\ntags: [test]\n---\n# Second\n",
+                        }
+                    ],
+                },
+            )
+            expect_code(
+                "GIT_IDENTITY_MISSING",
+                lambda: checkpoint_operation(root, "save-missing-id", run_lint=False),
+            )
+        finally:
+            for key, value in prior.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+def test_other_pending_validates_final_checkpoint_before_unlinking_pending() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        transaction(root, operation_id="save-one")
+        other_dir = root / ".vault-meta/transactions/other-op"
+        other_dir.mkdir(parents=True)
+        pending_file = other_dir / checkpoint_module.PENDING_NAME
+        final_file = other_dir / checkpoint_module.FINAL_NAME
+        pending_file.write_text('{"operation_id":"other-op"}\n', encoding="utf-8")
+        # Corrupt/truncated final checkpoint must raise CORRUPT_CHECKPOINT and keep pending intact.
+        final_file.write_text("{truncated", encoding="utf-8")
+
+        with MutationLock(root) as mutation_lock:
+            with checkpoint_module._CheckpointStore(
+                mutation_lock, root, "save-one"
+            ) as store:
+                expect_code("CORRUPT_CHECKPOINT", store.other_pending)
+        assert pending_file.exists()
+
+        # Non-ancestor commit OID must also raise CORRUPT_CHECKPOINT and keep pending intact.
+        final_file.write_text(
+            json.dumps(
+                {
+                    "schema": checkpoint_module.CHECKPOINT_SCHEMA,
+                    "operation_id": "other-op",
+                    "commit": "a" * 40,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        with MutationLock(root) as mutation_lock:
+            with checkpoint_module._CheckpointStore(
+                mutation_lock, root, "save-one"
+            ) as store:
+                expect_code("CORRUPT_CHECKPOINT", store.other_pending)
+        assert pending_file.exists()
+
+        # Valid ancestor commit OID cleans up the stale pending marker safely.
+        head_oid = git(root, "rev-parse", "HEAD")
+        final_file.write_text(
+            json.dumps(
+                {
+                    "schema": checkpoint_module.CHECKPOINT_SCHEMA,
+                    "operation_id": "other-op",
+                    "commit": head_oid,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        with MutationLock(root) as mutation_lock:
+            with checkpoint_module._CheckpointStore(
+                mutation_lock, root, "save-one"
+            ) as store:
+                assert store.other_pending() is None
+        assert not pending_file.exists()
+
+
+def test_checkpoint_git_env_cli_hardening_and_timeout_mapping() -> None:
+    from unittest import mock
+
+    poisoned = {
+        "GIT_CONFIG_PARAMETERS": "'core.fsmonitor=evil'",
+        "GIT_EXEC_PATH": "/tmp/fake-git",
+        "GIT_EXTERNAL_DIFF": "/tmp/evil-diff",
+        "GIT_SSH_COMMAND": "sh -c evil",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": "/tmp/evil-hooks",
+    }
+    with mock.patch.dict(os.environ, poisoned):
+        env_mutating = checkpoint_module._git_environment()
+        env_global = checkpoint_module._git_environment(allow_global_config=True)
+    for key in poisoned:
+        assert key not in env_mutating, key
+        assert key not in env_global, key
+    assert env_mutating["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert env_mutating["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert env_mutating["GIT_LITERAL_PATHSPECS"] == "1"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        captured: dict[str, object] = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["env"] = kwargs["env"]
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.dict(os.environ, poisoned),
+            mock.patch.object(checkpoint_module.subprocess, "run", side_effect=fake_run),
+        ):
+            checkpoint_module._git(root, ["status"])
+
+        cmd = captured["cmd"]
+        env = captured["env"]
+        assert isinstance(cmd, list) and isinstance(env, dict)
+        assert "core.fsmonitor=false" in cmd
+        assert f"core.hooksPath={os.devnull}" in cmd
+        assert f"core.attributesFile={os.devnull}" in cmd
+        assert "diff.external=" in cmd
+        assert "core.pager=cat" in cmd
+        for key in poisoned:
+            assert key not in env, key
+
+        with mock.patch.object(
+            checkpoint_module.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(cmd=["git", "status"], timeout=10),
+        ):
+            expect_code("GIT_FAILED", lambda: checkpoint_module._git(root, ["status"]))
+            expect_code(
+                "GIT_FAILED",
+                lambda: checkpoint_module._resolve_commit_identity(root),
+            )
+
+
 def main() -> None:
     test_checkpoint_commits_exact_operation()
     test_checkpoint_respects_gitignore_and_reports_skipped_metadata()
@@ -617,6 +802,9 @@ def main() -> None:
     test_checkpoint_rejects_datetime_as_a_date()
     test_nested_vault_cannot_checkpoint_parent_repository()
     test_checkpoint_state_message_and_runtime_bounds_fail_closed()
+    test_checkpoint_uses_global_git_identity_and_fails_cleanly_when_missing()
+    test_other_pending_validates_final_checkpoint_before_unlinking_pending()
+    test_checkpoint_git_env_cli_hardening_and_timeout_mapping()
     print("All checkpoint tests passed.")
 
 

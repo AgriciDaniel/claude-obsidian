@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_retrieve.py — hermetic tests for scripts/retrieve.py and scripts/rerank.py.
+"""test_retrieve.py: hermetic tests for scripts/retrieve.py and scripts/rerank.py.
 
 No network, no ollama, no LLM calls. Tests cover:
   - import_sibling resolves hyphenated module names
@@ -26,6 +26,10 @@ import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from claude_obsidian.paths import supports_confined_dirfd
+
 RETRIEVE = ROOT / "scripts" / "retrieve.py"
 RERANK = ROOT / "scripts" / "rerank.py"
 BM25 = ROOT / "scripts" / "bm25-index.py"
@@ -409,7 +413,7 @@ def test_rerank_malformed_candidate_and_chunk_files_are_controlled():
 
         class InvalidStdin:
             @staticmethod
-            def read():
+            def read(_limit=-1):
                 raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
         stderr = io.StringIO()
@@ -1197,8 +1201,17 @@ def test_retrieve_translates_corrupt_index_to_documented_fallback_exit():
 
 
 # ─── Integration smoke test: end-to-end with synthetic data ──────────────────
+def _skip_without_write_confinement(name):
+    if not supports_confined_dirfd():
+        print(f"SKIP {name}: vault writes require directory-descriptor confinement")
+        return True
+    return False
+
+
 def test_end_to_end_with_synthetic_chunks():
     """Build a minimal vault with 2 chunks, index it, run retrieve, verify output."""
+    if _skip_without_write_confinement("test_end_to_end_with_synthetic_chunks"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         meta = sandbox / ".vault-meta"
@@ -1285,6 +1298,8 @@ def test_end_to_end_with_synthetic_chunks():
 
 def test_dedupe_happens_before_final_top_k():
     """Multiple top chunks from one page must not crowd out another page."""
+    if _skip_without_write_confinement("test_dedupe_happens_before_final_top_k"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         chunks_dir = sandbox / ".vault-meta" / "chunks"
@@ -1357,6 +1372,8 @@ def test_dedupe_happens_before_final_top_k():
 
 
 def test_retrieve_skips_page_deleted_after_index_build():
+    if _skip_without_write_confinement("test_retrieve_skips_page_deleted_after_index_build"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         chunks_dir = sandbox / ".vault-meta" / "chunks" / "c-000001"
@@ -1437,24 +1454,25 @@ def test_chunk_currency_rejects_hashless_or_malformed_legacy_records():
             "body_hash": chunk["body_hash"],
             "page_body_hash": chunk["page_body_hash"],
         }
-        assert_true(
-            "fully hashed chunk is current",
-            retrieve.chunk_is_current(hit, chunk, page, {}),
-        )
-
-        for label, target, field, value in (
-            ("hashless chunk", chunk, "page_body_hash", None),
-            ("malformed chunk hash", chunk, "body_hash", "sha256:nope"),
-            ("hashless index hit", hit, "page_body_hash", None),
-        ):
-            changed = dict(target)
-            changed[field] = value
-            candidate_chunk = changed if target is chunk else chunk
-            candidate_hit = changed if target is hit else hit
+        with unittest.mock.patch.object(retrieve, "VAULT_ROOT", Path(tmpdir).resolve()):
             assert_true(
-                f"{label} rejected",
-                not retrieve.chunk_is_current(candidate_hit, candidate_chunk, page, {}),
+                "fully hashed chunk is current",
+                retrieve.chunk_is_current(hit, chunk, page, {}),
             )
+
+            for label, target, field, value in (
+                ("hashless chunk", chunk, "page_body_hash", None),
+                ("malformed chunk hash", chunk, "body_hash", "sha256:nope"),
+                ("hashless index hit", hit, "page_body_hash", None),
+            ):
+                changed = dict(target)
+                changed[field] = value
+                candidate_chunk = changed if target is chunk else chunk
+                candidate_hit = changed if target is hit else hit
+                assert_true(
+                    f"{label} rejected",
+                    not retrieve.chunk_is_current(candidate_hit, candidate_chunk, page, {}),
+                )
 
 
 def test_chunk_currency_accepts_crlf_pages():
@@ -1479,15 +1497,18 @@ def test_chunk_currency_accepts_crlf_pages():
             "body_hash": chunk["body_hash"],
             "page_body_hash": chunk["page_body_hash"],
         }
-        assert_true(
-            "CRLF page chunk is current",
-            retrieve.chunk_is_current(hit, chunk, page, {}),
-        )
+        with unittest.mock.patch.object(retrieve, "VAULT_ROOT", Path(tmpdir).resolve()):
+            assert_true(
+                "CRLF page chunk is current",
+                retrieve.chunk_is_current(hit, chunk, page, {}),
+            )
 
 
 # ─── M8 closure: --explain and --no-rerank flag coverage ─────────────────────
 def test_explain_flag_adds_diagnostics_block():
     """v1.7.2 / closes audit M8: --explain must include an 'explain' diagnostics block."""
+    if _skip_without_write_confinement("test_explain_flag_adds_diagnostics_block"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         meta = sandbox / ".vault-meta"
@@ -1568,6 +1589,8 @@ def test_explain_flag_adds_diagnostics_block():
 
 def test_no_rerank_flag_strategy_bm25_only():
     """v1.7.2 / closes audit M8: --no-rerank must produce strategy='bm25-only'."""
+    if _skip_without_write_confinement("test_no_rerank_flag_strategy_bm25_only"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         meta = sandbox / ".vault-meta"
@@ -1663,14 +1686,14 @@ def test_json_conversion_failures_preserve_rerank_fallbacks():
                 unittest.mock.patch.object(rerank, "VAULT_ROOT", root),
                 unittest.mock.patch.object(rerank, "META_DIR", root / ".vault-meta"),
                 unittest.mock.patch.object(rerank, "EMBED_CACHE_PATH", cache_path),
-                unittest.mock.patch.object(rerank.json, "loads", side_effect=failure),
+                unittest.mock.patch.object(rerank, "strict_json_loads", side_effect=failure),
             ):
                 assert_eq("JSON conversion failure makes rerank cache a miss", {}, rerank.load_cache())
                 assert_eq("JSON conversion failure makes chunk unavailable", None, rerank.load_chunk(".vault-meta/chunks/bad.json"))
             with (
                 unittest.mock.patch.object(rerank, "configure_vault", return_value=True),
                 unittest.mock.patch.object(sys, "stdin", io.StringIO("[]")),
-                unittest.mock.patch.object(rerank.json, "loads", side_effect=failure),
+                unittest.mock.patch.object(rerank, "strict_json_loads", side_effect=failure),
                 unittest.mock.patch.object(rerank, "ollama_alive", side_effect=AssertionError("provider must not run")),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
@@ -1678,6 +1701,8 @@ def test_json_conversion_failures_preserve_rerank_fallbacks():
 
 
 def test_retrieve_keeps_healthy_hits_when_one_chunk_is_corrupt():
+    if _skip_without_write_confinement("test_retrieve_keeps_healthy_hits_when_one_chunk_is_corrupt"):
+        return
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "wiki/concepts").mkdir(parents=True)
@@ -1783,6 +1808,8 @@ def _retrieve_with_fake(sandbox, server_url):
 
 
 def test_retrieve_falls_back_when_ollama_port_returns_garbage():
+    if _skip_without_write_confinement("test_retrieve_falls_back_when_ollama_port_returns_garbage"):
+        return
     for mode, strategy in (
         ("badstatus", "bm25+rerank:noop-no-ollama"),
         ("badproof", "bm25+rerank:noop-local-proof"),
@@ -1813,6 +1840,8 @@ def test_rerank_duplicate_remote_status_keys_send_no_query_text():
 
 
 def test_rerank_unrelated_cloud_model_still_reranks_locally():
+    if _skip_without_write_confinement("test_rerank_unrelated_cloud_model_still_reranks_locally"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir, FakeOllamaServer("othercloud", FAKE_MODEL) as server:
         sandbox = Path(tmpdir)
         _rerank_fixture(sandbox)
@@ -1848,11 +1877,232 @@ def test_rerank_request_deadline_bounds_slow_drip_transport():
     assert_true(f"slow-drip rerank request stops near its deadline ({elapsed:.1f}s)", elapsed < 3.0)
 
 
+def test_chunk_snippet_strips_c1_bidi_and_invisible_unicode():
+    payload = "hi\x00\x7f\x9b[31m\u202eREV\u2028L\u2029P\U000e0041T\u200c\u200dok"
+    snippet = retrieve.chunk_snippet({"raw_text": payload})
+    for forbidden in ("\x00", "\x7f", "\x9b", "\u202e", "\u2028", "\u2029", "\U000e0041"):
+        assert_true(f"snippet strips {forbidden!r}", forbidden not in snippet)
+    assert_true("snippet keeps ZWNJ/ZWJ", "\u200c\u200dok" in snippet)
+
+
+def test_rerank_save_cache_evicts_oldest_entries_under_byte_cap():
+    if _skip_without_write_confinement("test_rerank_save_cache_evicts_oldest_entries_under_byte_cap"):
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / ".vault-meta").mkdir()
+        cache = {
+            "k1": [1.0, 2.0, 3.0, 4.0],
+            "k2": [5.0, 6.0, 7.0, 8.0],
+            "k3": [9.0, 10.0, 11.0, 12.0],
+            "k4": [13.0, 14.0, 15.0, 16.0],
+        }
+        with (
+            unittest.mock.patch.object(rerank, "VAULT_ROOT", vault),
+            unittest.mock.patch.object(rerank, "META_DIR", vault / ".vault-meta"),
+            unittest.mock.patch.object(
+                rerank, "EMBED_CACHE_PATH", vault / ".vault-meta" / "embed-cache.json"
+            ),
+            unittest.mock.patch.object(rerank, "MAX_EMBED_CACHE_BYTES", 70),
+        ):
+            rerank.save_cache(cache)
+            raw = (vault / ".vault-meta" / "embed-cache.json").read_bytes()
+            assert_true("cache file stays within MAX_EMBED_CACHE_BYTES", len(raw) <= 70)
+            reloaded = rerank.load_cache()
+        assert_true("oldest key k1 was evicted", "k1" not in reloaded)
+        assert_true("newest key k4 survived", "k4" in reloaded)
+
+
+def test_rerank_candidates_rejects_symlinks_and_duplicate_keys():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / ".obsidian").mkdir()
+        real = vault / "real.json"
+        real.write_text('[{"path":"wiki/a.md","bm25_score":1.0}]', encoding="utf-8")
+        link = vault / "link.json"
+        link.symlink_to(real)
+        dup = vault / "dup.json"
+        dup.write_text(
+            '[{"path":"wiki/a.md","bm25_score":1.0,"bm25_score":2.0}]',
+            encoding="utf-8",
+        )
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc_link = rerank.main(
+                ["--vault", str(vault), "query", "--candidates", str(link)]
+            )
+            rc_dup = rerank.main(
+                ["--vault", str(vault), "query", "--candidates", str(dup)]
+            )
+        assert_eq("symlinked candidates rejected", rerank.EXIT_CANDIDATES, rc_link)
+        assert_eq("duplicate JSON keys in candidates rejected", rerank.EXIT_CANDIDATES, rc_dup)
+
+    # Under a symlinked vault ancestor (e.g. macOS /var -> /private/var), a real
+    # candidates file must still be accepted while leaf and directory symlinks
+    # inside the vault remain rejected (exit 3).
+    with tempfile.TemporaryDirectory() as outer:
+        real_parent = Path(outer) / "real"
+        link_parent = Path(outer) / "link"
+        real_parent.mkdir()
+        link_parent.symlink_to(real_parent)
+        real_vault = real_parent / "vault"
+        link_vault = link_parent / "vault"
+        (real_vault / ".obsidian").mkdir(parents=True)
+        (real_vault / "sub").mkdir()
+        real_cand = real_vault / "sub" / "real.json"
+        real_cand.write_text('[{"path":"wiki/a.md","bm25_score":1.0}]', encoding="utf-8")
+        leaf_link = real_vault / "sub" / "link.json"
+        leaf_link.symlink_to(real_cand)
+        dir_link = real_vault / "sublink"
+        dir_link.symlink_to(real_vault / "sub")
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            rc_real = rerank.main(
+                ["--vault", str(link_vault), "query", "--candidates", str(link_vault / "sub" / "real.json")]
+            )
+            rc_leaf = rerank.main(
+                ["--vault", str(link_vault), "query", "--candidates", str(link_vault / "sub" / "link.json")]
+            )
+            rc_dir = rerank.main(
+                ["--vault", str(link_vault), "query", "--candidates", str(link_vault / "sublink" / "real.json")]
+            )
+        assert_eq("real candidates under symlinked ancestor accepted", rerank.EXIT_OK, rc_real)
+        assert_eq("leaf symlink candidates under symlinked ancestor rejected", rerank.EXIT_CANDIDATES, rc_leaf)
+        assert_eq("dir symlink candidates under symlinked ancestor rejected", rerank.EXIT_CANDIDATES, rc_dir)
+
+
+def test_rerank_embed_errors_are_sanitized_and_narrowed():
+    candidates = [
+        {"chunk_id": "c-001:0", "bm25_score": 5.0, "path": ".vault-meta/chunks/c-001/chunk-000.json"}
+    ]
+    stderr = io.StringIO()
+    with (
+        unittest.mock.patch.object(
+            rerank, "ollama_alive", return_value=(True, [rerank.DEFAULT_MODEL])
+        ),
+        unittest.mock.patch.object(
+            rerank, "local_model_proof", return_value=local_proof()
+        ),
+        unittest.mock.patch.object(
+            rerank, "embed_one", side_effect=OSError("bad\x1b[31m\n\x00line")
+        ),
+        contextlib.redirect_stderr(stderr),
+    ):
+        out = rerank.rerank("query", candidates, top_k=1)
+    assert_eq("transport OSError falls back to noop", "noop-embed-error", out[0]["rerank_source"])
+    assert_true("logged error strips escape and NUL", "\x1b" not in stderr.getvalue() and "\x00" not in stderr.getvalue())
+
+    with (
+        unittest.mock.patch.object(
+            rerank, "ollama_alive", return_value=(True, [rerank.DEFAULT_MODEL])
+        ),
+        unittest.mock.patch.object(
+            rerank, "local_model_proof", return_value=local_proof()
+        ),
+        unittest.mock.patch.object(rerank, "embed_one", side_effect=KeyError("unexpected")),
+    ):
+        try:
+            rerank.rerank("query", candidates, top_k=1)
+        except KeyError:
+            pass
+        else:
+            raise Fail("FAIL non-transport KeyError must not be swallowed by rerank")
+
+
+def test_retrieve_reports_top_level_stale_count_and_sanitizes_output():
+    if _skip_without_write_confinement("test_retrieve_reports_top_level_stale_count_and_sanitizes_output"):
+        return
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sandbox = Path(tmpdir)
+        (sandbox / ".obsidian").mkdir()
+        chunks_dir = sandbox / ".vault-meta" / "chunks" / "c-000040"
+        chunks_dir.mkdir(parents=True)
+        page_dir = sandbox / "wiki" / "concepts"
+        page_dir.mkdir(parents=True)
+        page_text = "unique_horizon_token body"
+        page = page_dir / "Horizon.md"
+        page.write_text(page_text, encoding="utf-8")
+        (chunks_dir / "chunk-000.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "page_path": "wiki/concepts/Horizon.md",
+                    "page_address": "c-000040",
+                    "chunk_index": 0,
+                    "raw_text": page_text,
+                    "contextualized_text": page_text,
+                    "prefix": "",
+                    "prefix_source": "synthetic",
+                    "char_count": len(page_text),
+                    "body_hash": sha256_text(page_text),
+                    "page_body_hash": sha256_text(page_text),
+                    "created_at": "2026-05-17T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [sys.executable, str(BM25), "--vault", str(sandbox), "build"],
+            env=sandbox_env(sandbox),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        # First verify query sanitization on a healthy hit
+        healthy = subprocess.run(
+            [
+                sys.executable,
+                str(RETRIEVE),
+                "--vault",
+                str(sandbox),
+                "unique_horizon_token \u202e\x9b",
+                "--no-rerank",
+            ],
+            env=sandbox_env(sandbox),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        healthy_out = json.loads(healthy.stdout)
+        assert_true("query strips bidi and C1 controls", "\u202e" not in healthy_out["query"] and "\x9b" not in healthy_out["query"])
+        assert_true("healthy response omits stale_candidates_skipped", "stale_candidates_skipped" not in healthy_out)
+
+        # Now delete the page so 100% of hits are stale, without --explain
+        page.unlink()
+        stale = subprocess.run(
+            [
+                sys.executable,
+                str(RETRIEVE),
+                "--vault",
+                str(sandbox),
+                "unique_horizon_token",
+                "--no-rerank",
+            ],
+            env=sandbox_env(sandbox),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        stale_out = json.loads(stale.stdout)
+        assert_eq("top-level stale_candidates_skipped without --explain", 1, stale_out.get("stale_candidates_skipped"))
+        assert_true("100% stale logs stderr warning", "WARN:" in stale.stderr and "stale" in stale.stderr)
+
+
 def main():
     print("=== test_retrieve.py ===")
+    test_rerank_save_cache_evicts_oldest_entries_under_byte_cap()
+    test_rerank_candidates_rejects_symlinks_and_duplicate_keys()
+    test_rerank_embed_errors_are_sanitized_and_narrowed()
+    test_retrieve_reports_top_level_stale_count_and_sanitizes_output()
     test_import_sibling_resolves_hyphenated_names()
     test_chunk_snippet_short()
     test_chunk_snippet_truncates_with_ellipsis()
+    test_chunk_snippet_strips_c1_bidi_and_invisible_unicode()
     test_cosine_identical()
     test_cosine_orthogonal()
     test_cosine_anti_parallel()

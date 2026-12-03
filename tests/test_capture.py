@@ -516,6 +516,7 @@ def test_queue_rejects_malformed_entries_and_mismatched_actions() -> None:
                 }
             ],
         }
+        queue.path.parent.mkdir(parents=True, exist_ok=True)
         queue.path.write_text(json.dumps(malformed), encoding="utf-8")
         expect_code("QUEUE_INVALID", queue.list)
 
@@ -1047,6 +1048,7 @@ def test_queue_primary_and_backup_symlinks_are_never_read() -> None:
             ),
             encoding="utf-8",
         )
+        queue.path.parent.mkdir(parents=True, exist_ok=True)
         queue.path.symlink_to(outside)
         try:
             queue.list()
@@ -1212,6 +1214,151 @@ def test_cli_capture_uses_one_recoverable_binary_transaction() -> None:
         ]
 
 
+def test_queue_list_is_strictly_read_only_and_prune_removes_terminal_entries() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        queue = CaptureQueue(vault)
+        # Empty vault: list() must not create .vault-meta or acquire the write lock.
+        original_acquire = CaptureQueueLock.acquire
+
+        def forbid_lock(_self):
+            raise AssertionError("CaptureQueue.list() must not acquire CaptureQueueLock")
+
+        CaptureQueueLock.acquire = forbid_lock  # type: ignore[method-assign]
+        try:
+            assert queue.list() == []
+            assert not (vault / ".vault-meta").exists()
+        finally:
+            CaptureQueueLock.acquire = original_acquire  # type: ignore[method-assign]
+
+        # Seed 4 terminal entries and 1 queued entry.
+        for idx in range(5):
+            entry = queue.enqueue(
+                "filesystem",
+                f"inbox/doc-{idx}.md",
+                idempotency_key=f"key-{idx}",
+            )
+            if idx < 4:
+                claimed = queue.claim(entry["id"], worker="test")
+                assert claimed is not None
+                queue.complete(
+                    entry["id"],
+                    claimed["claim"]["token"],
+                    {"stored_path": f".raw/captured/doc-{idx}.md"},
+                )
+
+        # Even with a populated queue, list() stays strictly read-only.
+        CaptureQueueLock.acquire = forbid_lock  # type: ignore[method-assign]
+        try:
+            listed = queue.list()
+            assert len(listed) == 5
+        finally:
+            CaptureQueueLock.acquire = original_acquire  # type: ignore[method-assign]
+
+        preview = queue.prune(keep_last=2, apply=False)
+        assert preview["status"] == "dry-run"
+        assert preview["prunable_count"] == 2
+        assert preview["pruned_count"] == 0
+        assert preview["retained_count"] == 3
+        assert len(queue.list()) == 5
+
+        applied = queue.prune(keep_last=2, apply=True)
+        assert applied["status"] == "pruned"
+        assert applied["pruned_count"] == 2
+        assert applied["retained_count"] == 3
+        remaining = queue.list()
+        assert len(remaining) == 3
+        assert any(item["state"] == "queued" for item in remaining)
+
+
+def test_audit_remediations_for_ipv6_ssrf_filenames_and_queue_edges() -> None:
+    from claude_obsidian.capture import validate_https_url
+
+    # VULN-006: reject NAT64 RFC 6052 and deprecated IPv4-compatible IPv6 literals.
+    for blocked_url in (
+        "https://[64:ff9b::169.254.169.254]/latest/meta-data/",
+        "https://[64:ff9b:1::10.0.0.1]/",
+        "https://[::127.0.0.1]/",
+    ):
+        expect_code("URL_PRIVATE_HOST", lambda u=blocked_url: validate_https_url(u))
+
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+
+        # VULN-019: reject CONIN$ and NTFS colon characters in filenames.
+        for bad_name in ("CONIN$.md", "note:stream.md"):
+            bad_path = vault / "inbox" / bad_name
+            bad_path.write_text("hi\n", encoding="utf-8")
+            expect_code(
+                "UNSAFE_FILENAME",
+                lambda p=bad_path: capture_module.sniff_metadata(p),
+            )
+
+        # MED-3: multiline fail error normalizes cleanly; mismatched idempotency_key conflicts.
+        queue = CaptureQueue(vault)
+        item = queue.enqueue("filesystem", "inbox/a.md", idempotency_key="fixed-key")
+        try:
+            queue.enqueue("filesystem", "inbox/different.md", idempotency_key="fixed-key")
+        except CaptureConflict as exc:
+            assert exc.code == "QUEUE_IDEMPOTENCY_CONFLICT"
+        else:
+            raise AssertionError("reused idempotency_key with different source must conflict")
+        claimed = queue.claim(item["id"], worker="w")
+        assert claimed is not None
+        failed = queue.fail(item["id"], claimed["claim"]["token"], "line1\nline2\tmore")
+        assert failed["error"]["message"] == "line1 line2 more"
+
+
+def test_ipv6_6to4_teredo_epub_sniff_and_queue_lock_close_before_rmdir() -> None:
+    import zipfile
+    from claude_obsidian.capture import validate_https_url
+
+    # 6to4 embedding 127.0.0.1 and Teredo embedding client 127.0.0.1 must be blocked.
+    for blocked_url in (
+        "https://[2002:7f00:0001::1]/",
+        "https://[2001:0000:0102:0304:0000:0000:80ff:fffe]/",
+    ):
+        expect_code("URL_PRIVATE_HOST", lambda u=blocked_url: validate_https_url(u))
+
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+
+        # Malformed ZIP with .epub extension degrades cleanly without raising.
+        bad_epub = vault / "inbox" / "broken.epub"
+        bad_epub.write_bytes(b"PK\x03\x04not-a-real-zip")
+        bad_meta = capture_module.sniff_metadata(bad_epub)
+        assert bad_meta["kind"] == "binary", bad_meta
+
+        # Oversized mimetype (> 64 bytes) in a real ZIP does not classify as epub.
+        big_epub = vault / "inbox" / "oversized-mime.epub"
+        with zipfile.ZipFile(big_epub, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("mimetype", "application/epub+zip" + " " * 60)
+        big_meta = capture_module.sniff_metadata(big_epub)
+        assert big_meta["kind"] == "binary", big_meta
+
+        # CaptureQueueLock closes its lock directory FD before os.rmdir() (#181).
+        if hasattr(os, "O_DIRECTORY") and os.rmdir in os.supports_dir_fd:
+            real_rmdir = capture_module.os.rmdir
+            saw_closed_before_rmdir = False
+            qlock = CaptureQueueLock(vault)
+            qlock.acquire()
+            assert qlock._lock_fd is not None
+
+            def checking_rmdir(path, *, dir_fd=None):
+                nonlocal saw_closed_before_rmdir
+                if path == "queue.lock":
+                    assert qlock._lock_fd is None, "lock_fd must be closed before os.rmdir"
+                    saw_closed_before_rmdir = True
+                return real_rmdir(path, dir_fd=dir_fd)
+
+            capture_module.os.rmdir = checking_rmdir
+            try:
+                qlock.release()
+            finally:
+                capture_module.os.rmdir = real_rmdir
+            assert saw_closed_before_rmdir
+
+
 def main() -> None:
     multiprocessing.set_start_method("fork" if os.name != "nt" else "spawn", force=True)
     test_adapter_claims_are_honest()
@@ -1248,6 +1395,9 @@ def main() -> None:
     test_queue_entry_count_is_bounded_before_mutation()
     test_deletion_is_review_only()
     test_cli_capture_uses_one_recoverable_binary_transaction()
+    test_queue_list_is_strictly_read_only_and_prune_removes_terminal_entries()
+    test_audit_remediations_for_ipv6_ssrf_filenames_and_queue_edges()
+    test_ipv6_6to4_teredo_epub_sniff_and_queue_lock_close_before_rmdir()
     print("All capture tests passed.")
 
 

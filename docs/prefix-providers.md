@@ -95,6 +95,28 @@ and [response types](https://github.com/ollama/ollama/blob/d1ed3fd13ac73f60cff00
 checked 2026-10-17. Mocked protocol tests are separate from live server
 compatibility. No minimum released Ollama version has been established.
 
+### Verifying and disabling Ollama cloud routing
+
+To check whether your local Ollama server satisfies the local-only preflight,
+query its status endpoint directly:
+
+```bash
+curl -fsS http://127.0.0.1:11434/api/status
+```
+
+The response must include `"cloud": {"disabled": true}`. If `cloud.disabled` is
+`false` or absent, disable cloud features in your Ollama server configuration
+(for example, turn off cloud routing in Ollama's server settings or restart the
+daemon with cloud routing disabled), then re-run the `/api/status` check to
+confirm `cloud.disabled` is `true`.
+
+When `cloud.disabled` is not `true`, every Ollama caller fails closed before
+sending any query, chunk, or page text so private vault notes are never routed
+to an external cloud model: prefix generation falls back to deterministic
+synthetic prefixes, reranking falls back to BM25 order, and semantic tiling
+exits with status 10 (or 12 once local proof has started) without uploading
+page bodies.
+
 ## An explicitly approved cloud provider
 
 `--allow-egress` permits direct Anthropic API requests when

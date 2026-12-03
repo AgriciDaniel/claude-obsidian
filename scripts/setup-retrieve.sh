@@ -82,9 +82,12 @@ echo "Vault: $VAULT"
 echo "Product helpers: $PLUGIN_ROOT/scripts"
 
 if $CHECK; then
-  python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" stats 2>/dev/null || {
-    echo "READY: retrieval helpers are installed; vault index is not built yet."
-  }
+  index_path="$VAULT/.vault-meta/bm25/index.json"
+  if [ -e "$index_path" ] || [ -L "$index_path" ]; then
+    python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" stats
+    exit 0
+  fi
+  echo "READY: retrieval helpers are installed; vault index is not built yet."
   exit 0
 fi
 
@@ -100,7 +103,17 @@ if ! $APPLY; then
 fi
 
 python3 "$PLUGIN_ROOT/scripts/contextual-prefix.py" "${prefix_args[@]}"
+if [ ! -d "$VAULT/.vault-meta/chunks" ]; then
+  echo "Retrieval state built with 0 chunks (no indexable wiki pages yet)."
+  exit 0
+fi
 python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" build
+
+doc_count="$(python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" stats | python3 -c 'import json, sys; print(int(json.load(sys.stdin)["doc_count"]))')"
+if [ "$doc_count" -eq 0 ]; then
+  echo "Retrieval state built with 0 chunks (no indexable wiki pages yet)."
+  exit 0
+fi
 
 retrieve_args=(--vault "$VAULT" "wiki" --top 1 --no-rerank)
 $ALLOW_REMOTE_OLLAMA && retrieve_args+=(--allow-remote-ollama)

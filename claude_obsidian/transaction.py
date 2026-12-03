@@ -14,7 +14,6 @@ import hmac
 import json
 import os
 import re
-import socket
 import stat
 import tempfile
 import time
@@ -24,14 +23,28 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .json_utils import parse_finite_json_float
+from .errors import (
+    TransactionConflict,
+    TransactionError,
+    TransactionRecoveryError,
+    TransactionValidationError,
+)
+from .fs_confined import fsync_directory_fd
+from .json_utils import strict_json_loads as _strict_json_loads
 from .limits import (
     CANONICAL_LEDGER_PATHS,
     MAX_CANONICAL_LEDGER_BYTES,
     MAX_TRANSACTION_RUNTIME_JSON_BYTES,
     ledger_capacity_message,
 )
+from .locks import (
+    build_lock_owner_metadata,
+    guard_termination,
+    may_reap_lock_owner,
+    process_alive as _process_alive,
+)
 from .paths import (
+    RESERVED_WINDOWS_DEVICE_NAMES as _RESERVED_DEVICE_NAMES,
     VaultSelectionError,
     assert_unaliased_directory,
     assert_within,
@@ -47,6 +60,8 @@ from .paths import (
 BUNDLE_SCHEMA = "claude-obsidian.transaction.v1"
 RESULT_SCHEMA = "claude-obsidian.transaction-result.v1"
 JOURNAL_SCHEMA = "claude-obsidian.transaction-journal.v1"
+ACTIVE_STATE_SCHEMA = "claude-obsidian.active-transactions.v1"
+ACTIVE_STATE_NAME = "active-transactions.json"
 OPERATION_TYPES = {
     "base",
     "save",
@@ -68,6 +83,7 @@ OPERATION_TYPES = {
 # them, even when it uses the otherwise intentionally broad ``generic`` type.
 _RESERVED_WRITE_PATHS = {
     ".git",
+    ".vault-meta/active-transactions.json",
     ".vault-meta/transactions",
     ".vault-meta/mutation.lock",
     ".vault-meta/locks",
@@ -80,6 +96,7 @@ _RESERVED_WRITE_PATHS = {
 _RESERVED_WRITE_PREFIXES = (
     # Process-owned lock and compatibility-lock families.  Prefix matching also
     # protects their quarantine/reaper variants (for example ``.address.lock.d``).
+    ".vault-meta/.active-transactions.json",
     ".vault-meta/.address.lock",
     ".vault-meta/.bm25.lock",
     ".vault-meta/.embed-cache.lock",
@@ -160,54 +177,6 @@ MAX_RECOVERY_BACKUP_BYTES = MAX_TRANSACTION_FILE_BYTES
 MAX_RECOVERY_TOTAL_BACKUP_BYTES = MAX_TRANSACTION_TOTAL_BYTES
 
 
-class TransactionError(RuntimeError):
-    exit_code = 1
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
-
-
-class TransactionConflict(TransactionError):
-    exit_code = 75
-
-
-class TransactionValidationError(TransactionError):
-    exit_code = 2
-
-
-class TransactionRecoveryError(TransactionError):
-    exit_code = 3
-
-
-def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Build one JSON object while rejecting parser-dependent ambiguity."""
-
-    value: dict[str, Any] = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError(f"duplicate JSON object key: {key}")
-        value[key] = item
-    return value
-
-
-def _strict_json_loads(value: str) -> Any:
-    def reject_constant(constant: str) -> None:
-        raise ValueError(f"non-finite JSON number is not permitted: {constant}")
-
-    try:
-        return json.loads(
-            value,
-            object_pairs_hook=_reject_duplicate_json_keys,
-            parse_constant=reject_constant,
-            parse_float=parse_finite_json_float,
-        )
-    except RecursionError as exc:
-        # Deeply nested input exhausts the decoder stack. Report it as the
-        # malformed JSON it is so every caller's ValueError path stays bounded.
-        raise ValueError("JSON nesting exceeds the supported depth") from exc
-
-
 def _portable_name_key(value: str) -> str:
     """Return a post-casefold NFC key for cross-platform policy identity."""
 
@@ -216,20 +185,10 @@ def _portable_name_key(value: str) -> str:
 
 # Portable-vault write-path rules (enforced on every platform so an inspect
 # verdict means the same thing everywhere).  ``:`` names an NTFS alternate data
-# stream — invisible to directory enumeration, so the alias audit could never
+# stream - invisible to directory enumeration, so the alias audit could never
 # see it; the rest are Win32-invalid filename characters.  Mirrors the capture
 # layer's filename policy (capture._RESERVED_WINDOWS_NAMES).
 _UNPORTABLE_PATH_CHARACTERS = frozenset(':<>|?*"')
-_RESERVED_DEVICE_NAMES = frozenset(
-    {
-        "CON",
-        "PRN",
-        "AUX",
-        "NUL",
-        *(f"COM{i}" for i in range(1, 10)),
-        *(f"LPT{i}" for i in range(1, 10)),
-    }
-)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -314,7 +273,7 @@ def _normalize_vault_path(value: Any, *, existing: bool = False) -> str:
 def _assert_portable_write_path(value: str) -> None:
     """Reject NEW write destinations that portable filesystems cannot host.
 
-    Applies only where a plan proposes writes — never to reads of existing
+    Applies only where a plan proposes writes, never to reads of existing
     vault content, so pre-existing files with historically accepted names stay
     readable, indexable, and recoverable.
     """
@@ -332,7 +291,7 @@ def _assert_portable_write_path(value: str) -> None:
             continue
         if component.endswith((".", " ")):
             # Win32 strips trailing dots/spaces at the syscall boundary, so such
-            # a name silently aliases its stripped form — an alias class the
+            # a name silently aliases its stripped form, an alias class the
             # casefold audit cannot observe.  Reject it everywhere.
             raise TransactionValidationError(
                 "UNPORTABLE_WRITE_PATH",
@@ -487,7 +446,7 @@ def _open_parent_directory(
                 if not create:
                     raise
                 os.mkdir(part, 0o755, dir_fd=descriptor)
-                os.fsync(descriptor)
+                fsync_directory_fd(descriptor)
                 child = os.open(part, flags, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = child
@@ -597,11 +556,12 @@ def _safe_hash(
     *,
     root_fd: int | None = None,
     meta_fd: int | None = None,
+    existing: bool = False,
 ) -> str | None:
     if root_fd is None:
-        normalized, path = _safe_vault_path(vault_root, relative)
+        normalized, path = _safe_vault_path(vault_root, relative, existing=existing)
     else:
-        normalized = _normalize_vault_path(relative)
+        normalized = _normalize_vault_path(relative, existing=existing)
         path = vault_root.joinpath(*PurePosixPath(normalized).parts)
     if root_fd is None and not _supports_confined_dirfd():
         try:
@@ -632,6 +592,7 @@ def _safe_hash(
                 create=False,
                 root_fd=root_fd,
                 meta_fd=meta_fd,
+                existing=existing,
             )
         except FileNotFoundError:
             return None
@@ -923,7 +884,7 @@ def _atomic_vault_write(
             src_dir_fd=parent_descriptor,
             dst_dir_fd=parent_descriptor,
         )
-        os.fsync(parent_descriptor)
+        fsync_directory_fd(parent_descriptor)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -1034,7 +995,7 @@ def _confined_vault_unlink(
                 f"rollback target changed during verification: {normalized}",
             )
         os.unlink(leaf, dir_fd=parent_descriptor)
-        os.fsync(parent_descriptor)
+        fsync_directory_fd(parent_descriptor)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -1155,8 +1116,8 @@ def _is_leaf_itself(parent: int | Path, name: str, self_lstat: os.stat_result) -
     Deliberate tolerance: two directory entries naming the same object (a
     case-insensitive volume's single entry, or a same-parent bind mount) are
     one vault, so treating them as a CASEFOLD_PATH_ALIAS would reject the
-    vault itself.  Distinct objects — including a junction pointing at the
-    vault, whose reparse point lstats with its own identity — still flag.
+    vault itself.  Distinct objects (including a junction pointing at the
+    vault, whose reparse point lstats with its own identity) still flag.
     """
 
     try:
@@ -1363,7 +1324,7 @@ def _fsync_directory(path: Path) -> None:
     except OSError:
         return
     try:
-        os.fsync(descriptor)
+        fsync_directory_fd(descriptor)
     finally:
         os.close(descriptor)
 
@@ -1389,20 +1350,6 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
 
 def atomic_json(path: Path, value: Any) -> None:
     atomic_write(path, _json_bytes(value))
-
-
-def _process_alive(pid: int) -> bool | None:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return None
-    return True
 
 
 class _LockIdentityChanged(RuntimeError):
@@ -1433,7 +1380,7 @@ def _require_lock_dirfd_support() -> None:
 
 _UNSUPPORTED_PLATFORM_MESSAGE = (
     "vault writes require directory-descriptor confinement (WSL/Linux or "
-    "supported macOS); on native Windows run this command inside WSL — "
+    "supported macOS); on native Windows run this command inside WSL; "
     "read-only inspection and dry-runs work natively; if WSL itself "
     "misbehaves, see docs/windows-wsl.md"
 )
@@ -1514,10 +1461,7 @@ def _open_lock_parent_from_root_fd(
             if create:
                 try:
                     os.mkdir(component, mode=0o700, dir_fd=current)
-                    try:
-                        os.fsync(current)
-                    except OSError:
-                        pass
+                    fsync_directory_fd(current)
                 except FileExistsError:
                     pass
             following = os.open(component, flags, dir_fd=current)
@@ -1656,7 +1600,7 @@ def _write_lock_owner_at(lock_fd: int, value: Mapping[str, Any]) -> None:
             src_dir_fd=lock_fd,
             dst_dir_fd=lock_fd,
         )
-        os.fsync(lock_fd)
+        fsync_directory_fd(lock_fd)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -1666,7 +1610,13 @@ def _write_lock_owner_at(lock_fd: int, value: Mapping[str, Any]) -> None:
             pass
 
 
-def _remove_lock_directory_at(parent_fd: int, name: str, lock_fd: int) -> None:
+def _remove_lock_directory_at(
+    parent_fd: int,
+    name: str,
+    lock_fd: int,
+    *,
+    close_before_rmdir: Callable[[], None] | None = None,
+) -> None:
     """Remove only the pinned lock and never a replacement at its public name."""
 
     if not _lock_entry_matches(parent_fd, name, lock_fd):
@@ -1675,17 +1625,13 @@ def _remove_lock_directory_at(parent_fd: int, name: str, lock_fd: int) -> None:
         os.unlink("owner.json", dir_fd=lock_fd)
     except FileNotFoundError:
         pass
-    try:
-        os.fsync(lock_fd)
-    except OSError:
-        pass
+    fsync_directory_fd(lock_fd)
     if not _lock_entry_matches(parent_fd, name, lock_fd):
         raise _LockIdentityChanged(f"lock directory identity changed: {name}")
+    if close_before_rmdir is not None:
+        close_before_rmdir()
     os.rmdir(name, dir_fd=parent_fd)
-    try:
-        os.fsync(parent_fd)
-    except OSError:
-        pass
+    fsync_directory_fd(parent_fd)
 
 
 @dataclass
@@ -1718,38 +1664,16 @@ class MutationLock:
         return _read_lock_owner_at(lock_fd)
 
     def _may_reap(self, now: float, lock_fd: int) -> bool:
-        owner = self._owner(lock_fd)
-        if owner is None:
-            # A missing or unreadable owner record is ambiguous: the creating
-            # process may be paused between mkdir() and its atomic owner write.
-            # Only the explicit recovery override may resolve that ambiguity.
-            if not self.force_stale_lock:
-                return False
-            try:
-                age = now - os.fstat(lock_fd).st_mtime
-            except OSError:
-                return False
-            return age > self.stale_after
-        started = owner.get("started_epoch")
-        pid = owner.get("pid")
-        host = owner.get("host")
-        if not isinstance(started, (int, float)) or not isinstance(pid, int):
-            return False
-        same_host = isinstance(host, str) and host == socket.gethostname()
-        alive = _process_alive(pid) if same_host else None
-        if self.force_stale_lock and same_host and alive is False:
-            # An explicit override may reap a confirmed-dead same-host owner
-            # immediately: age alone must never be what stands between an
-            # operator and a lock whose owner is provably gone on this host.
-            return True
-        age = now - float(started)
-        if age <= self.stale_after:
-            return False
-        if self.force_stale_lock:
-            return True
-        if not same_host:
-            return False
-        return alive is False
+        return may_reap_lock_owner(
+            self._owner(lock_fd),
+            now=now,
+            lock_fd=lock_fd,
+            stale_after=self.stale_after,
+            force_stale_lock=self.force_stale_lock,
+            root_fd=self._root_fd,
+            caller_holds_flock=self._advisory_locked,
+            alive_checker=_process_alive,
+        )
 
     def duplicate_parent_fd(self) -> int:
         """Duplicate the exact held ``.vault-meta`` namespace for a child lock."""
@@ -1972,10 +1896,7 @@ class MutationLock:
             while True:
                 try:
                     os.mkdir("mutation.lock", mode=0o700, dir_fd=parent_fd)
-                    try:
-                        os.fsync(parent_fd)
-                    except OSError:
-                        pass
+                    fsync_directory_fd(parent_fd)
                 except FileExistsError:
                     observed_owner: dict[str, Any] = {}
                     try:
@@ -1987,6 +1908,7 @@ class MutationLock:
                     except OSError:
                         existing_fd = None
                     if existing_fd is not None:
+                        existing_closed = False
                         try:
                             observed_owner = self._owner(existing_fd) or {}
                             if self._may_reap(time.time(), existing_fd):
@@ -2011,9 +1933,19 @@ class MutationLock:
                                         "LOCK_OWNERSHIP_LOST",
                                         "mutation lock changed during stale-lock quarantine",
                                     )
+
+                                def _close_existing() -> None:
+                                    nonlocal existing_closed
+                                    if not existing_closed:
+                                        existing_closed = True
+                                        os.close(existing_fd)
+
                                 try:
                                     _remove_lock_directory_at(
-                                        parent_fd, quarantine_name, existing_fd
+                                        parent_fd,
+                                        quarantine_name,
+                                        existing_fd,
+                                        close_before_rmdir=_close_existing,
                                     )
                                 except _LockIdentityChanged as exc:
                                     raise TransactionError(
@@ -2026,7 +1958,8 @@ class MutationLock:
                                     pass
                                 continue
                         finally:
-                            os.close(existing_fd)
+                            if not existing_closed:
+                                os.close(existing_fd)
                     if time.monotonic() >= deadline:
                         raise TransactionConflict(
                             "LOCK_TIMEOUT",
@@ -2052,18 +1985,27 @@ class MutationLock:
                         "LOCK_OWNERSHIP_LOST",
                         "new mutation lock was concurrently replaced",
                     )
-                owner = {
-                    "schema": "claude-obsidian.mutation-lock.v1",
-                    "pid": os.getpid(),
-                    "token": self.token,
-                    "host": socket.gethostname(),
-                    "started_epoch": time.time(),
-                }
+                owner = build_lock_owner_metadata(
+                    schema="claude-obsidian.mutation-lock.v1",
+                    token=self.token,
+                    root_fd=root_fd,
+                    flock_held=self._advisory_locked,
+                )
+                def _close_lock_fd() -> None:
+                    if self._lock_fd is not None:
+                        os.close(self._lock_fd)
+                        self._lock_fd = None
+
                 try:
                     _write_lock_owner_at(lock_fd, owner)
                 except Exception:
                     try:
-                        _remove_lock_directory_at(parent_fd, "mutation.lock", lock_fd)
+                        _remove_lock_directory_at(
+                            parent_fd,
+                            "mutation.lock",
+                            lock_fd,
+                            close_before_rmdir=_close_lock_fd,
+                        )
                     except (OSError, _LockIdentityChanged):
                         pass
                     raise
@@ -2090,8 +2032,19 @@ class MutationLock:
                 raise TransactionError(
                     "LOCK_OWNERSHIP_LOST", "mutation lock owner changed before release"
                 )
+
+            def _close_lock_fd() -> None:
+                if self._lock_fd is not None:
+                    os.close(self._lock_fd)
+                    self._lock_fd = None
+
             try:
-                _remove_lock_directory_at(parent_fd, "mutation.lock", lock_fd)
+                _remove_lock_directory_at(
+                    parent_fd,
+                    "mutation.lock",
+                    lock_fd,
+                    close_before_rmdir=_close_lock_fd,
+                )
             except _LockIdentityChanged as exc:
                 raise TransactionError(
                     "LOCK_OWNERSHIP_LOST", "mutation lock path changed before release"
@@ -2140,10 +2093,7 @@ def _open_runtime_directory_at(
     if create:
         try:
             os.mkdir(component, mode=mode, dir_fd=parent_fd)
-            try:
-                os.fsync(parent_fd)
-            except OSError:
-                pass
+            fsync_directory_fd(parent_fd)
         except FileExistsError:
             pass
     flags = (
@@ -2341,7 +2291,7 @@ def _atomic_runtime_write_at(
             src_dir_fd=directory_fd,
             dst_dir_fd=directory_fd,
         )
-        os.fsync(directory_fd)
+        fsync_directory_fd(directory_fd)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -2379,6 +2329,7 @@ def _remove_pinned_runtime_tree_at(
     *,
     remaining: list[int] | None = None,
     depth: int = 0,
+    close_before_rmdir: Callable[[], None] | None = None,
 ) -> None:
     """Recursively remove only a pinned runtime tree, never a replacement alias."""
 
@@ -2416,6 +2367,14 @@ def _remove_pinned_runtime_tree_at(
             child_fd = _open_runtime_directory_at(
                 directory_fd, child_name, create=False
             )
+            child_closed = False
+
+            def _close_child() -> None:
+                nonlocal child_closed
+                if not child_closed:
+                    child_closed = True
+                    os.close(child_fd)
+
             try:
                 if not _lock_entry_matches(directory_fd, child_name, child_fd):
                     raise _LockIdentityChanged(
@@ -2427,20 +2386,23 @@ def _remove_pinned_runtime_tree_at(
                     child_fd,
                     remaining=remaining,
                     depth=depth + 1,
+                    close_before_rmdir=_close_child,
                 )
             finally:
-                os.close(child_fd)
+                _close_child()
         else:
             os.unlink(child_name, dir_fd=directory_fd)
     if not _lock_entry_matches(parent_fd, component, directory_fd):
         raise _LockIdentityChanged(
             f"runtime directory changed before removal: {component}"
         )
+    # Close handles pointing at the directory before rmdir so Windows-backed
+    # mounts (WSL2 9p/DrvFs, SMB, synced folders) do not fail with EBUSY or
+    # leave delete-pending phantom directories behind.
+    if close_before_rmdir is not None:
+        close_before_rmdir()
     os.rmdir(component, dir_fd=parent_fd)
-    try:
-        os.fsync(parent_fd)
-    except OSError:
-        pass
+    fsync_directory_fd(parent_fd)
 
 
 @dataclass
@@ -2510,11 +2472,13 @@ class _OperationStore:
 
     def close(self) -> None:
         if self.backups_fd is not None:
-            os.close(self.backups_fd)
+            fd = self.backups_fd
             self.backups_fd = None
+            os.close(fd)
         if self.fd >= 0:
-            os.close(self.fd)
+            fd = self.fd
             self.fd = -1
+            os.close(fd)
 
     def __enter__(self) -> "_OperationStore":
         return self
@@ -2563,6 +2527,57 @@ class _RuntimeStore:
             label="transactions runtime",
         )
 
+    def read_active_state(self) -> dict[str, Any] | None:
+        if _runtime_entry_metadata(self.meta_fd, ACTIVE_STATE_NAME) is None:
+            return None
+        try:
+            doc = _read_runtime_json_at(
+                self.meta_fd,
+                ACTIVE_STATE_NAME,
+                label="active transactions state",
+                limit=256 * 1024,
+            )
+        except TransactionRecoveryError:
+            return None
+        if (
+            not isinstance(doc, dict)
+            or doc.get("schema") != ACTIVE_STATE_SCHEMA
+            or not isinstance(doc.get("active"), list)
+        ):
+            return None
+        validated: list[str] = []
+        for item in doc["active"]:
+            if not isinstance(item, str):
+                return None
+            try:
+                validated.append(safe_operation_id(item))
+            except TransactionValidationError:
+                return None
+        return {**doc, "active": validated}
+
+    def write_active_state(self, active: list[str]) -> None:
+        deduped = sorted(set(active))
+        payload = {
+            "schema": ACTIVE_STATE_SCHEMA,
+            "active": deduped,
+        }
+        _atomic_runtime_json_at(self.meta_fd, ACTIVE_STATE_NAME, payload)
+
+    def mark_active(self, operation_id: str) -> None:
+        state = self.read_active_state()
+        current = list(state["active"]) if state is not None else []
+        if operation_id not in current:
+            current.append(operation_id)
+        self.write_active_state(current)
+
+    def clear_active(self, operation_id: str) -> None:
+        state = self.read_active_state()
+        if state is None:
+            self.write_active_state([])
+            return
+        remaining = [item for item in state["active"] if item != operation_id]
+        self.write_active_state(remaining)
+
     def assert_current(self) -> None:
         if self.transactions_fd is not None and not _lock_entry_matches(
             self.meta_fd, "transactions", self.transactions_fd
@@ -2599,8 +2614,19 @@ class _RuntimeStore:
                 "CORRUPT_RUNTIME_STATE", "transactions runtime is unavailable"
             )
         try:
+            if operation.backups_fd is not None:
+                if not _lock_entry_matches(operation.fd, "backups", operation.backups_fd):
+                    raise _LockIdentityChanged(
+                        f"runtime backups changed before removal: {operation.name}"
+                    )
+                backups_fd = operation.backups_fd
+                operation.backups_fd = None
+                os.close(backups_fd)
             _remove_pinned_runtime_tree_at(
-                self.transactions_fd, operation.name, operation.fd
+                self.transactions_fd,
+                operation.name,
+                operation.fd,
+                close_before_rmdir=operation.close,
             )
         except (OSError, _LockIdentityChanged) as exc:
             raise TransactionRecoveryError(
@@ -2739,6 +2765,28 @@ def _load_bundle(
     return bundle, bundle_dir
 
 
+def _validate_declared_sha256_format(
+    raw: Mapping[str, Any], relative: str
+) -> str | None:
+    declared_hash = raw.get("sha256")
+    if "content_file" in raw and declared_hash is None:
+        raise TransactionValidationError(
+            "CONTENT_HASH_REQUIRED",
+            f"content_file writes require a declared SHA-256: {relative}",
+        )
+    if declared_hash is not None and (
+        not isinstance(declared_hash, str)
+        or len(declared_hash) != 64
+        or declared_hash != declared_hash.lower()
+        or any(character not in "0123456789abcdef" for character in declared_hash)
+    ):
+        raise TransactionValidationError(
+            "INVALID_CONTENT_HASH",
+            f"declared hash must be lowercase SHA-256: {relative}",
+        )
+    return declared_hash
+
+
 def _raw_write_bytes(raw: Mapping[str, Any], bundle_dir: Path) -> bytes:
     has_inline = "content" in raw
     has_file = "content_file" in raw
@@ -2767,16 +2815,54 @@ def _raw_write_bytes(raw: Mapping[str, Any], bundle_dir: Path) -> bytes:
         )
     source = Path(supplied)
     if not source.is_absolute():
-        source = bundle_dir / source
+        if ".." in source.parts:
+            raise TransactionValidationError(
+                "CONTENT_FILE_TRAVERSAL",
+                f"relative content_file may not traverse parent directories: {supplied}",
+            )
+        base_dir = canonical(bundle_dir)
+        cursor = base_dir
+        for part in source.parts[:-1]:
+            if part in {"", "."}:
+                continue
+            cursor = cursor / part
+            try:
+                parent_meta = cursor.lstat()
+            except OSError as exc:
+                raise TransactionValidationError(
+                    "CONTENT_FILE_MISSING",
+                    f"cannot inspect content file parent {cursor}: {exc}",
+                ) from exc
+            if stat.S_ISLNK(parent_meta.st_mode) or is_name_surrogate(parent_meta):
+                raise TransactionValidationError(
+                    "CONTENT_FILE_SYMLINK",
+                    f"content file parent may not be a symlink: {cursor}",
+                )
+        source = base_dir / source
+        relative_base_dir: Path | None = base_dir
+    elif ".." in source.parts:
+        raise TransactionValidationError(
+            "CONTENT_FILE_TRAVERSAL",
+            f"content_file may not contain parent traversal segments: {supplied}",
+        )
+    else:
+        relative_base_dir = None
     try:
         metadata = source.lstat()
     except OSError as exc:
         raise TransactionValidationError(
             "CONTENT_FILE_MISSING", f"cannot inspect content file {source}: {exc}"
         ) from exc
-    if stat.S_ISLNK(metadata.st_mode):
+    if stat.S_ISLNK(metadata.st_mode) or is_name_surrogate(metadata):
         raise TransactionValidationError(
             "CONTENT_FILE_SYMLINK", f"content file may not be a symlink: {source}"
+        )
+    if relative_base_dir is not None and not source.resolve(strict=False).is_relative_to(
+        relative_base_dir
+    ):
+        raise TransactionValidationError(
+            "CONTENT_FILE_TRAVERSAL",
+            f"relative content_file escapes bundle directory: {supplied}",
         )
     if not stat.S_ISREG(metadata.st_mode):
         raise TransactionValidationError(
@@ -3103,6 +3189,16 @@ def _expand_managed_metadata(
                     "INVALID_ADDRESS_REQUEST",
                     "address request path must name a bundle write",
                 )
+            parsed_rel = PurePosixPath(relative)
+            if (
+                len(parsed_rel.parts) < 2
+                or parsed_rel.parts[0] != "wiki"
+                or parsed_rel.suffix.lower() != ".md"
+            ):
+                raise TransactionValidationError(
+                    "INVALID_ADDRESS_REQUEST",
+                    f"address request must target a canonical wiki Markdown page: {relative}",
+                )
             if relative in seen_requests:
                 raise TransactionValidationError(
                     "DUPLICATE_ADDRESS_REQUEST",
@@ -3140,8 +3236,15 @@ def _expand_managed_metadata(
                     f"{relative} is mapped to {address}, not requested prefix {prefix}",
                 )
             raw = by_path[relative]
+            declared_hash = _validate_declared_sha256_format(raw, relative)
+            raw_bytes = _raw_write_bytes(raw, bundle_dir)
+            if declared_hash is not None and declared_hash != sha256_bytes(raw_bytes):
+                raise TransactionValidationError(
+                    "CONTENT_HASH_MISMATCH",
+                    f"declared hash does not match content for {relative}",
+                )
             try:
-                markdown = _raw_write_bytes(raw, bundle_dir).decode("utf-8")
+                markdown = raw_bytes.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise TransactionValidationError(
                     "ADDRESS_CONTENT_NOT_TEXT",
@@ -3150,6 +3253,7 @@ def _expand_managed_metadata(
             raw.pop("content_file", None)
             raw["content"] = _inject_address(markdown, address, relative)
             raw.pop("sha256", None)
+        _validate_address_map(vault_root, addresses)
         writes.append(
             {
                 "path": ".vault-meta/address-counter.txt",
@@ -3188,10 +3292,17 @@ def _validate_markdown(data: bytes, relative_path: str) -> None:
         raise TransactionValidationError(
             "INVALID_MARKDOWN", f"{relative_path} is not UTF-8"
         ) from exc
-    if text.startswith("---\n") and "\n---\n" not in text[4:]:
-        raise TransactionValidationError(
-            "INVALID_MARKDOWN", f"{relative_path} has unterminated frontmatter"
-        )
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    if not normalized.startswith("---\n"):
+        return
+    rest = normalized[4:]
+    # Accept empty frontmatter (---\n---), EOF-terminated closer, and YAML `...`.
+    for line in rest.split("\n"):
+        if line in {"---", "..."}:
+            return
+    raise TransactionValidationError(
+        "INVALID_MARKDOWN", f"{relative_path} has unterminated frontmatter"
+    )
 
 
 def _validate_json(data: bytes, relative_path: str) -> None:
@@ -3550,6 +3661,7 @@ def _prepare_writes(
                 "RAW_IS_CREATE_ONLY",
                 f"raw source payloads cannot be replaced: {relative}",
             )
+        declared_hash = _validate_declared_sha256_format(raw, relative)
         content = _raw_write_bytes(raw, bundle_dir)
         if normalized in CANONICAL_LEDGER_PATHS and len(content) > MAX_CANONICAL_LEDGER_BYTES:
             raise TransactionValidationError(
@@ -3563,22 +3675,6 @@ def _prepare_writes(
                 f"transaction content exceeds {MAX_TRANSACTION_TOTAL_BYTES} bytes",
             )
         content_hash = sha256_bytes(content)
-        declared_hash = raw.get("sha256")
-        if "content_file" in raw and declared_hash is None:
-            raise TransactionValidationError(
-                "CONTENT_HASH_REQUIRED",
-                f"content_file writes require a declared SHA-256: {relative}",
-            )
-        if declared_hash is not None and (
-            not isinstance(declared_hash, str)
-            or len(declared_hash) != 64
-            or declared_hash != declared_hash.lower()
-            or any(character not in "0123456789abcdef" for character in declared_hash)
-        ):
-            raise TransactionValidationError(
-                "INVALID_CONTENT_HASH",
-                f"declared hash must be lowercase SHA-256: {relative}",
-            )
         if declared_hash is not None and declared_hash != content_hash:
             raise TransactionValidationError(
                 "CONTENT_HASH_MISMATCH",
@@ -3688,9 +3784,9 @@ def _assert_read_preconditions(
     casefolded: dict[str, str] = {}
     for raw_path, digest in raw.items():
         path = (
-            _normalize_vault_path(raw_path)
+            _normalize_vault_path(raw_path, existing=True)
             if root_fd is not None
-            else _safe_vault_path(vault_root, raw_path)[0]
+            else _safe_vault_path(vault_root, raw_path, existing=True)[0]
         )
         folded = _portable_name_key(path)
         prior = casefolded.get(folded)
@@ -3718,6 +3814,7 @@ def _assert_read_preconditions(
                 path,
                 root_fd=root_fd,
                 meta_fd=meta_fd,
+                existing=True,
             )
         except TransactionValidationError:
             raise
@@ -3977,15 +4074,8 @@ def _read_recovery_backup_at(directory_fd: int, name: str, *, label: str) -> byt
         raise TransactionRecoveryError("CORRUPT_JOURNAL", str(exc)) from exc
 
 
-def _validated_recovery_writes(
-    vault_root: Path,
-    transaction: _OperationStore,
-    journal: Mapping[str, Any],
-    *,
-    root_fd: int,
-    meta_fd: int,
-) -> list[RecoveryWrite]:
-    """Preflight the complete journal and all backups before rollback mutates."""
+def _validated_journal_writes(journal: Mapping[str, Any]) -> list[RecoveryWrite]:
+    """Validate journal write entries in pure CPU without reading backups or scanning vault dirs."""
 
     writes = journal.get("writes")
     operation_type = journal.get("operation_type")
@@ -4002,26 +4092,9 @@ def _validated_recovery_writes(
         raise TransactionRecoveryError(
             "CORRUPT_JOURNAL", "journal exceeds the supported write-count limit"
         )
-    needs_backups = any(
-        isinstance(entry, dict) and entry.get("original_sha256") is not None
-        for entry in writes
-    )
-    backup_metadata = _runtime_entry_metadata(transaction.fd, "backups")
-    backup_fd = transaction.backups_fd
-    if backup_fd is None and (needs_backups or backup_metadata is not None):
-        if backup_metadata is None or not stat.S_ISDIR(backup_metadata.st_mode):
-            raise TransactionRecoveryError(
-                "CORRUPT_JOURNAL", "journal backup path is not a safe directory"
-            )
-        backup_fd = transaction.open_backups(create=False)
-        if backup_fd is None:
-            raise TransactionRecoveryError(
-                "CORRUPT_JOURNAL", "journal backup directory is unavailable"
-            )
 
     validated: list[RecoveryWrite] = []
     seen_casefold: dict[str, str] = {}
-    total_backup_bytes = 0
     for index, entry in enumerate(writes):
         if not isinstance(entry, dict):
             raise TransactionRecoveryError(
@@ -4071,18 +4144,6 @@ def _validated_recovery_writes(
                 f"journal write {index} has a non-portable path",
             )
         relative = supplied_path
-        try:
-            _assert_no_existing_portable_alias(
-                vault_root,
-                relative,
-                root_fd=root_fd,
-                meta_fd=meta_fd,
-            )
-        except TransactionValidationError as exc:
-            raise TransactionRecoveryError(
-                "CORRUPT_JOURNAL",
-                f"journal write {index} conflicts with a portable vault path alias",
-            ) from exc
         try:
             _validate_operation_write_scope(
                 str(operation_type), relative, write_mode=mode, journal_replay=True
@@ -4137,9 +4198,63 @@ def _validated_recovery_writes(
                 "CORRUPT_JOURNAL",
                 f"journal write {index} violates raw create-only policy",
             )
+        validated.append(
+            RecoveryWrite(
+                relative_path=relative,
+                original_sha256=original_hash,
+                new_sha256=new_hash,
+                original_mode=original_mode,
+                new_mode=new_mode,
+                backup_content=None,
+            )
+        )
+    return validated
+
+
+def _validated_recovery_writes(
+    vault_root: Path,
+    transaction: _OperationStore,
+    journal: Mapping[str, Any],
+    *,
+    root_fd: int,
+    meta_fd: int,
+) -> list[RecoveryWrite]:
+    """Preflight the complete journal and all backups before rollback mutates."""
+
+    metadata_writes = _validated_journal_writes(journal)
+    needs_backups = any(entry.original_sha256 is not None for entry in metadata_writes)
+    backup_metadata = _runtime_entry_metadata(transaction.fd, "backups")
+    backup_fd = transaction.backups_fd
+    if backup_fd is None and (needs_backups or backup_metadata is not None):
+        if backup_metadata is None or not stat.S_ISDIR(backup_metadata.st_mode):
+            raise TransactionRecoveryError(
+                "CORRUPT_JOURNAL", "journal backup path is not a safe directory"
+            )
+        backup_fd = transaction.open_backups(create=False)
+        if backup_fd is None:
+            raise TransactionRecoveryError(
+                "CORRUPT_JOURNAL", "journal backup directory is unavailable"
+            )
+
+    validated: list[RecoveryWrite] = []
+    total_backup_bytes = 0
+    for index, entry in enumerate(metadata_writes):
+        expected_backup = f"{index:04d}.original"
+        try:
+            _assert_no_existing_portable_alias(
+                vault_root,
+                entry.relative_path,
+                root_fd=root_fd,
+                meta_fd=meta_fd,
+            )
+        except TransactionValidationError as exc:
+            raise TransactionRecoveryError(
+                "CORRUPT_JOURNAL",
+                f"journal write {index} conflicts with a portable vault path alias",
+            ) from exc
 
         backup_content: bytes | None = None
-        if original_hash is not None:
+        if entry.original_sha256 is not None:
             if backup_fd is None:
                 raise TransactionRecoveryError(
                     "CORRUPT_JOURNAL", "required transaction backups are unavailable"
@@ -4155,7 +4270,7 @@ def _validated_recovery_writes(
                     "CORRUPT_JOURNAL",
                     "transaction backups exceed the recovery size limit",
                 )
-            if sha256_bytes(backup_content) != original_hash:
+            if sha256_bytes(backup_content) != entry.original_sha256:
                 raise TransactionRecoveryError(
                     "CORRUPT_JOURNAL",
                     f"transaction backup {expected_backup} is corrupt",
@@ -4170,11 +4285,11 @@ def _validated_recovery_writes(
             )
         validated.append(
             RecoveryWrite(
-                relative_path=relative,
-                original_sha256=original_hash,
-                new_sha256=new_hash,
-                original_mode=original_mode,
-                new_mode=new_mode,
+                relative_path=entry.relative_path,
+                original_sha256=entry.original_sha256,
+                new_sha256=entry.new_sha256,
+                original_mode=entry.original_mode,
+                new_mode=entry.new_mode,
                 backup_content=backup_content,
             )
         )
@@ -4416,14 +4531,11 @@ def _validate_result_journal_correlation(
 
 
 def _validate_replay_evidence(
-    vault_root: Path,
     operation: _OperationStore,
     result: Mapping[str, Any],
     *,
     operation_id: str,
     operation_type: str,
-    root_fd: int,
-    meta_fd: int,
 ) -> None:
     """Bind completed replay to its retained journal and expanded write plan."""
 
@@ -4447,9 +4559,7 @@ def _validate_replay_evidence(
         or result.get("operation_type") != operation_type
     ):
         corrupt("completed replay has an invalid journal or result identity")
-    writes = _validated_recovery_writes(
-        vault_root, operation, journal, root_fd=root_fd, meta_fd=meta_fd
-    )
+    writes = _validated_journal_writes(journal)
     _validate_result_journal_correlation(operation_id, result, journal, writes)
     saved = _read_runtime_json_at(
         operation.fd, "bundle.json", label=f"transaction {operation_id} bundle",
@@ -4505,10 +4615,17 @@ def _recover_incomplete_locked(
     vault_root: Path,
     lock: MutationLock,
     runtime: _RuntimeStore,
+    *,
+    only_operation_names: Sequence[str] | None = None,
 ) -> list[str]:
     recovered: list[str] = []
     _assert_transaction_namespaces(lock, runtime)
-    for operation_name in runtime.operation_names():
+    target_names = (
+        list(only_operation_names)
+        if only_operation_names is not None
+        else runtime.operation_names()
+    )
+    for operation_name in target_names:
         safe_operation_id(operation_name)
         if runtime.transactions_fd is None:
             break
@@ -4547,13 +4664,7 @@ def _recover_incomplete_locked(
                     f"transaction {operation_name} has an invalid journal",
                 )
             if result_exists:
-                writes = _validated_recovery_writes(
-                    vault_root,
-                    operation,
-                    journal,
-                    root_fd=runtime.root_fd,
-                    meta_fd=runtime.meta_fd,
-                )
+                writes = _validated_journal_writes(journal)
                 result = operation.read_json(
                     "changed-paths.json",
                     label=f"transaction {operation_name} result",
@@ -4608,13 +4719,20 @@ def _recover_incomplete_locked(
                         "COMPLETE_RESULT_MISSING",
                         f"transaction {operation_name} completed without a recoverable result",
                     )
-                writes = _validated_recovery_writes(
-                    vault_root,
-                    operation,
-                    journal,
-                    root_fd=runtime.root_fd,
-                    meta_fd=runtime.meta_fd,
-                )
+                writes = _validated_journal_writes(journal)
+                for index, entry in enumerate(writes):
+                    try:
+                        _assert_no_existing_portable_alias(
+                            vault_root,
+                            entry.relative_path,
+                            root_fd=runtime.root_fd,
+                            meta_fd=runtime.meta_fd,
+                        )
+                    except TransactionValidationError as exc:
+                        raise TransactionRecoveryError(
+                            "CORRUPT_JOURNAL",
+                            f"journal write {index} conflicts with a portable vault path alias",
+                        ) from exc
                 hashes = {entry.relative_path: entry.new_sha256 for entry in writes}
                 if any(
                     _safe_hash(
@@ -4667,13 +4785,260 @@ def recover_incomplete(
     if mutation_lock is None:
         with MutationLock(vault) as held_lock:
             with _RuntimeStore.from_lock(held_lock, create=False) as runtime:
-                return _recover_incomplete_locked(vault, held_lock, runtime)
+                recovered = _recover_incomplete_locked(vault, held_lock, runtime)
+                if runtime.transactions_fd is not None:
+                    runtime.write_active_state([])
+                return recovered
     if mutation_lock.vault_root != vault or not mutation_lock.acquired:
         raise TransactionError(
             "LOCK_NOT_HELD", "recovery requires the held lock for the selected vault"
         )
     with _RuntimeStore.from_lock(mutation_lock, create=False) as runtime:
-        return _recover_incomplete_locked(vault, mutation_lock, runtime)
+        recovered = _recover_incomplete_locked(vault, mutation_lock, runtime)
+        if runtime.transactions_fd is not None:
+            runtime.write_active_state([])
+        return recovered
+
+
+def prune_transactions(
+    vault_root: Path | str,
+    *,
+    keep_last: int = 64,
+    apply: bool = False,
+    timeout: float = 10.0,
+    stale_after: float = 3600.0,
+) -> dict[str, Any]:
+    """Prune oldest completed or rolled-back transaction dirs without hitting the 4,096 cap.
+
+    Never removes active/incomplete journals or any operation with a pending Git
+    checkpoint (``checkpoint.pending.json``).
+    """
+
+    if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
+        raise TransactionValidationError(
+            "INVALID_PRUNE_KEEP", "keep_last must be a non-negative integer"
+        )
+    vault = canonical(vault_root)
+    if not apply:
+        # Strictly read-only dry-run: works on read-only mounts and native
+        # Windows without creating .vault-meta/ or taking MutationLock.
+        tx_dir = vault / ".vault-meta" / "transactions"
+        if (
+            (vault / ".vault-meta").is_symlink()
+            or tx_dir.is_symlink()
+            or not tx_dir.is_dir()
+        ):
+            return {
+                "schema": "claude-obsidian.transaction-prune.v1",
+                "status": "noop",
+                "total_operations": 0,
+                "prunable_count": 0,
+                "pruned_count": 0,
+                "retained_count": 0,
+            }
+        active_ids_ro: set[str] = set()
+        try:
+            active_raw = read_vault_regular(
+                vault,
+                f".vault-meta/{ACTIVE_STATE_NAME}",
+                limit=256 * 1024,
+                missing_ok=True,
+            )
+            if active_raw is not None:
+                active_doc = _strict_json_loads(active_raw.decode("utf-8"))
+                if isinstance(active_doc, dict) and isinstance(
+                    active_doc.get("active"), list
+                ):
+                    active_ids_ro = {
+                        item
+                        for item in active_doc["active"]
+                        if isinstance(item, str)
+                    }
+        except (TransactionError, UnicodeDecodeError, ValueError):
+            pass
+        entries_ro: list[tuple[float, str, bool]] = []
+        with os.scandir(tx_dir) as iterator:
+            for entry in iterator:
+                name = entry.name
+                if name.startswith("."):
+                    continue
+                try:
+                    safe_operation_id(name)
+                except TransactionValidationError:
+                    continue
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                op_path = tx_dir / name
+                pending_cp = op_path / "checkpoint.pending.json"
+                final_cp = op_path / "checkpoint.json"
+                has_pending_cp = (
+                    (pending_cp.exists() or pending_cp.is_symlink())
+                    and not (final_cp.is_file() and not final_cp.is_symlink())
+                )
+                prunable = False
+                sort_epoch = 0.0
+                if name not in active_ids_ro and not has_pending_cp:
+                    try:
+                        journal_raw = read_vault_regular(
+                            vault,
+                            f".vault-meta/transactions/{name}/journal.json",
+                            limit=MAX_TRANSACTION_RUNTIME_JSON_BYTES,
+                            missing_ok=True,
+                        )
+                    except TransactionError:
+                        journal_raw = None
+                    journal = None
+                    if journal_raw is not None:
+                        try:
+                            journal = _strict_json_loads(journal_raw.decode("utf-8"))
+                        except (UnicodeDecodeError, ValueError):
+                            journal = None
+                    state = journal.get("state") if isinstance(journal, dict) else None
+                    has_receipt = (op_path / "changed-paths.json").is_file() and not (
+                        op_path / "changed-paths.json"
+                    ).is_symlink()
+                    is_terminal = state == "rolled-back" or (
+                        state == "complete" and has_receipt
+                    )
+                    if isinstance(journal, dict) and is_terminal:
+                        prunable = True
+                        raw_epoch = None
+                        for epoch_key in ("completed_epoch", "created_epoch", "started_epoch"):
+                            candidate_epoch = journal.get(epoch_key)
+                            if isinstance(candidate_epoch, (int, float)) and not isinstance(candidate_epoch, bool):
+                                raw_epoch = float(candidate_epoch)
+                                break
+                        if raw_epoch is not None:
+                            sort_epoch = raw_epoch
+                        else:
+                            try:
+                                sort_epoch = entry.stat(follow_symlinks=False).st_mtime
+                            except OSError:
+                                sort_epoch = 0.0
+                entries_ro.append((sort_epoch, name, prunable))
+        prunable_ro = sorted(
+            [(epoch, name) for epoch, name, ok in entries_ro if ok],
+            key=lambda item: (item[0], item[1]),
+        )
+        to_prune_ro = [
+            name
+            for _epoch, name in (
+                prunable_ro[:-keep_last] if keep_last > 0 else prunable_ro
+            )
+        ]
+        return {
+            "schema": "claude-obsidian.transaction-prune.v1",
+            "status": "dry-run",
+            "total_operations": len(entries_ro),
+            "prunable_count": len(to_prune_ro),
+            "pruned_count": 0,
+            "retained_count": len(entries_ro) - len(to_prune_ro),
+        }
+    _require_write_platform()
+    with MutationLock(vault, timeout=timeout, stale_after=stale_after) as lock:
+        with _RuntimeStore.from_lock(lock, create=False) as runtime:
+            if runtime.transactions_fd is None:
+                return {
+                    "schema": "claude-obsidian.transaction-prune.v1",
+                    "status": "noop",
+                    "total_operations": 0,
+                    "prunable_count": 0,
+                    "pruned_count": 0,
+                    "retained_count": 0,
+                }
+            # Stream directly through a fresh descriptor without MAX_TRANSACTION_RUNTIME_ENTRIES
+            # so vaults that already passed 4,096 legacy operations can unbrick.
+            active_state = runtime.read_active_state()
+            active_ids = (
+                set(active_state["active"]) if active_state is not None else set()
+            )
+            scan_fd = _open_runtime_directory_at(
+                runtime.meta_fd, "transactions", create=False
+            )
+            entries_info: list[tuple[float, str, bool]] = []
+            try:
+                with os.scandir(scan_fd) as iterator:
+                    for entry in iterator:
+                        name = entry.name
+                        if name.startswith("."):
+                            continue
+                        try:
+                            safe_operation_id(name)
+                        except TransactionValidationError:
+                            continue
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        op = runtime.open_operation(name, create=False)
+                        if op is None:
+                            continue
+                        with op:
+                            has_pending_cp = op.exists("checkpoint.pending.json") and not op.exists("checkpoint.json")
+                            prunable = False
+                            sort_epoch = 0.0
+                            if (
+                                name not in active_ids
+                                and not has_pending_cp
+                                and op.exists("journal.json")
+                            ):
+                                try:
+                                    journal = op.read_json(
+                                        "journal.json", label=f"transaction {name} journal"
+                                    )
+                                except TransactionRecoveryError:
+                                    journal = None
+                                state = journal.get("state") if isinstance(journal, dict) else None
+                                is_terminal = (
+                                    state == "rolled-back"
+                                    or (state == "complete" and op.exists("changed-paths.json"))
+                                )
+                                if isinstance(journal, dict) and is_terminal:
+                                    prunable = True
+                                    raw_epoch = None
+                                    for epoch_key in ("completed_epoch", "created_epoch", "started_epoch"):
+                                        candidate_epoch = journal.get(epoch_key)
+                                        if isinstance(candidate_epoch, (int, float)) and not isinstance(candidate_epoch, bool):
+                                            raw_epoch = float(candidate_epoch)
+                                            break
+                                    if raw_epoch is not None:
+                                        sort_epoch = raw_epoch
+                                    else:
+                                        try:
+                                            sort_epoch = os.fstat(op.fd).st_mtime
+                                        except OSError:
+                                            sort_epoch = 0.0
+                            entries_info.append((sort_epoch, name, prunable))
+            finally:
+                try:
+                    os.close(scan_fd)
+                except OSError:
+                    pass
+
+            prunable_ops = sorted(
+                [(epoch, name) for epoch, name, ok in entries_info if ok],
+                key=lambda item: (item[0], item[1]),
+            )
+            to_prune = [
+                name
+                for _epoch, name in (
+                    prunable_ops[:-keep_last] if keep_last > 0 else prunable_ops
+                )
+            ]
+            pruned = 0
+            for name in to_prune:
+                op = runtime.open_operation(name, create=False)
+                if op is None:
+                    continue
+                with op:
+                    runtime.remove_operation(op)
+                    pruned += 1
+            return {
+                "schema": "claude-obsidian.transaction-prune.v1",
+                "status": "pruned" if pruned else "noop",
+                "total_operations": len(entries_info),
+                "prunable_count": len(to_prune),
+                "pruned_count": pruned,
+                "retained_count": len(entries_info) - pruned,
+            }
 
 
 def inspect_bundle(
@@ -4829,7 +5194,7 @@ def apply_bundle(
             )
 
     vault_label = str(vault)
-    with MutationLock(
+    with guard_termination(), MutationLock(
         vault,
         timeout=timeout,
         stale_after=stale_after,
@@ -4888,9 +5253,10 @@ def apply_bundle(
                                 "the completed transaction differs from the approved vault-bound plan",
                             )
                         _validate_replay_evidence(
-                            vault, prior_operation, prior,
-                            operation_id=operation_id, operation_type=operation_type,
-                            root_fd=runtime.root_fd, meta_fd=runtime.meta_fd,
+                            prior_operation,
+                            prior,
+                            operation_id=operation_id,
+                            operation_type=operation_type,
                         )
                         _validate_completed_result(
                             vault,
@@ -4903,10 +5269,31 @@ def apply_bundle(
                         _assert_transaction_namespaces(
                             mutation_lock, runtime, prior_operation
                         )
-                        _recover_incomplete_locked(vault, mutation_lock, runtime)
+                        replay_active = runtime.read_active_state()
+                        if replay_active is not None:
+                            _recover_incomplete_locked(
+                                vault,
+                                mutation_lock,
+                                runtime,
+                                only_operation_names=replay_active["active"],
+                            )
+                        else:
+                            _recover_incomplete_locked(vault, mutation_lock, runtime)
+                        runtime.write_active_state([])
                         return prior
 
-            _recover_incomplete_locked(vault, mutation_lock, runtime)
+            active_state = runtime.read_active_state()
+            if active_state is not None:
+                _recover_incomplete_locked(
+                    vault,
+                    mutation_lock,
+                    runtime,
+                    only_operation_names=active_state["active"],
+                )
+                runtime.write_active_state([])
+            else:
+                _recover_incomplete_locked(vault, mutation_lock, runtime)
+                runtime.write_active_state([])
             _assert_transaction_namespaces(mutation_lock, runtime)
             bundle = _expand_managed_metadata(
                 vault,
@@ -4936,18 +5323,20 @@ def apply_bundle(
                             f"{operation_id}",
                         )
 
+            runtime.mark_active(operation_id)
             operation = runtime.open_operation(operation_id, create=True)
             if operation is None:
+                runtime.clear_active(operation_id)
                 raise TransactionRecoveryError(
                     "CORRUPT_RUNTIME_STATE", "cannot create transaction runtime"
                 )
             with operation:
-                backups_fd = operation.open_backups(create=True)
-                if backups_fd is None:
-                    raise TransactionRecoveryError(
-                        "CORRUPT_RUNTIME_STATE", "cannot create transaction backups"
-                    )
                 try:
+                    backups_fd = operation.open_backups(create=True)
+                    if backups_fd is None:
+                        raise TransactionRecoveryError(
+                            "CORRUPT_RUNTIME_STATE", "cannot create transaction backups"
+                        )
                     prepared = _prepare_writes(
                         vault,
                         bundle,
@@ -4996,6 +5385,7 @@ def apply_bundle(
                     _assert_transaction_namespaces(mutation_lock, runtime, operation)
                 except BaseException:
                     runtime.remove_operation(operation)
+                    runtime.clear_active(operation_id)
                     raise
 
                 operation.write_json("journal.json", journal)
@@ -5080,6 +5470,7 @@ def apply_bundle(
                         meta_fd=runtime.meta_fd,
                         pending_write_started=pending_write_started,
                     )
+                    runtime.clear_active(operation_id)
                     raise
 
                 try:
@@ -5100,10 +5491,12 @@ def apply_bundle(
                         root_fd=runtime.root_fd,
                         meta_fd=runtime.meta_fd,
                     )
+                    runtime.clear_active(operation_id)
                     raise
                 operation.write_json("changed-paths.json", result)
                 journal["state"] = "complete"
                 journal["completed_epoch"] = time.time()
                 operation.write_json("journal.json", journal)
+                runtime.clear_active(operation_id)
                 _assert_transaction_namespaces(mutation_lock, runtime, operation)
                 return result

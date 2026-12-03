@@ -21,6 +21,7 @@ from claude_obsidian.contracts import (
     evaluate_capabilities,
     validate_contracts,
 )
+from claude_obsidian.paths import supports_confined_dirfd
 from claude_obsidian.transaction import OPERATION_TYPES
 from claude_obsidian.vault_ops import build_vault_bundle
 
@@ -113,7 +114,7 @@ class CanonicalContractTests(unittest.TestCase):
     def test_canonical_core_capabilities_report_only_behavioral_verification(
         self,
     ) -> None:
-        if os.name == "nt":
+        if not supports_confined_dirfd():
             self.skipTest(
                 "wiki/wiki-lint verifiers exercise vault mutation, which native "
                 "Windows refuses by design (UNSUPPORTED_PLATFORM), so verified "

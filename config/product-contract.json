@@ -23,6 +23,16 @@
       ]
     },
     {
+      "id": "antigravity",
+      "support_level": "compatible",
+      "implementation_paths": [
+        "AGENTS.md",
+        "GEMINI.md",
+        "scripts/setup-multi-agent.sh",
+        "skills"
+      ]
+    },
+    {
       "id": "claude-code",
       "support_level": "native",
       "implementation_paths": [
@@ -43,6 +53,7 @@
       "id": "cursor",
       "support_level": "compatible",
       "implementation_paths": [
+        ".cursor/rules/claude-obsidian.mdc",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]
@@ -51,6 +62,7 @@
       "id": "gemini-cli",
       "support_level": "compatible",
       "implementation_paths": [
+        "GEMINI.md",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]
@@ -67,6 +79,16 @@
       "id": "windsurf",
       "support_level": "compatible",
       "implementation_paths": [
+        ".windsurf/rules/claude-obsidian.md",
+        "scripts/setup-multi-agent.sh",
+        "skills"
+      ]
+    },
+    {
+      "id": "zcode",
+      "support_level": "compatible",
+      "implementation_paths": [
+        "ZCODE.md",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]
@@ -76,6 +98,14 @@
     {
       "id": "agent-skills-link",
       "host": "agent-skills-compatible",
+      "implementation_paths": [
+        "scripts/setup-multi-agent.sh",
+        "skills"
+      ]
+    },
+    {
+      "id": "antigravity-skills-link",
+      "host": "antigravity",
       "implementation_paths": [
         "scripts/setup-multi-agent.sh",
         "skills"
@@ -134,6 +164,14 @@
     {
       "id": "windsurf-workspace-skills-link",
       "host": "windsurf",
+      "implementation_paths": [
+        "scripts/setup-multi-agent.sh",
+        "skills"
+      ]
+    },
+    {
+      "id": "zcode-skills-link",
+      "host": "zcode",
       "implementation_paths": [
         "scripts/setup-multi-agent.sh",
         "skills"

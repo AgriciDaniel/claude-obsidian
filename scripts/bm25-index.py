@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bm25-index.py — sparse BM25 inverted index over contextualized wiki chunks.
+"""bm25-index.py: sparse BM25 inverted index over contextualized wiki chunks.
 
 Pure stdlib (no rank_bm25 dep). Standard Okapi BM25 with k1=1.5, b=0.75.
 Indexes the `contextualized_text` field of every chunk under .vault-meta/chunks/,
@@ -11,7 +11,7 @@ Concurrency:
 
 Index schema (.vault-meta/bm25/index.json):
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "params": {"k1": 1.5, "b": 0.75},
   "doc_count": 1234,
   "avg_dl": 487.5,
@@ -42,12 +42,14 @@ Build interface:
   bm25-index.py stats               # print index stats
 
 Exit codes:
-  0 — success
-  1 — lock acquisition failed
-  2 — usage error
-  3 — index file missing or corrupt (query mode)
-  4 — chunks directory missing
+  0: success
+  1: lock acquisition failed
+  2: usage error
+  3: index file missing or corrupt (query mode)
+  4: chunks directory missing
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -69,6 +71,8 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.fs_confined import fsync_directory_fd, read_confined_regular_bytes
+from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import (
     MutationLock,
@@ -118,7 +122,7 @@ def configure_vault(explicit=None):
 K1 = 1.5
 B = 0.75
 
-# Small high-frequency-stopword list (English). Conservative — keep recall high.
+# Small high-frequency-stopword list (English). Conservative to keep recall high.
 STOPWORDS = frozenset("""
 a an and are as at be by for from has have he her him his i if in is it its
 of on or that the their them they this to was were will with you your
@@ -163,13 +167,11 @@ EXIT_USAGE = 2
 EXIT_INDEX_MISSING = 3
 EXIT_NO_CHUNKS = 4
 
-# Schema 2 denotes the finalized pre-release CJK n-gram tokenizer, including
-# NFKC normalization and bounded unigrams. No schema-2 artifact was published
-# before these semantics were finalized. Schema 1 indexes must be rebuilt:
-# querying an old vocabulary with new query tokens would otherwise silently
-# lose CJK recall. Indexes are disposable derived state and load_index() emits
-# an exact rebuild command when validation rejects an older schema.
-INDEX_SCHEMA_VERSION = 2
+# Schema 3 adds Arabic diacritic/tatweel stripping and Alef variant folding
+# on top of Schema 2's NFKC + CJK n-gram tokenizer. Older schema indexes must
+# be rebuilt so query normalization matches indexed vocabulary keys.
+INDEX_SCHEMA_VERSION = 3
+MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_INDEX_COUNT = 2_147_483_647
 MAX_K1 = 100.0
 # Generated chunks contain at most 4,000 raw characters plus a 1,000-character
@@ -274,7 +276,7 @@ def _pinned_chunk_documents(meta_fd):
                         assert raw is not None
                         data = json.loads(raw.decode("utf-8"))
                     except (UnicodeDecodeError, json.JSONDecodeError, OSError, TransactionError) as exc:
-                        log(f"  skip (unreadable): {CHUNKS_DIR / address / name} — {exc}")
+                        log(f"  skip (unreadable): {CHUNKS_DIR / address / name} - {exc}")
                         continue
                     yield address, name, data
             finally:
@@ -330,6 +332,22 @@ def _require_term_capacity(current_count, added_count):
         )
 
 
+_ARABIC_DIACRITICS_RE = re.compile(r"[\u0640\u064b-\u065f\u0670\u06d6-\u06ed]")
+_ARABIC_ALEF_TABLE = str.maketrans({
+    "\u0622": "\u0627",  # ALEF WITH MADDA ABOVE -> ALEF
+    "\u0623": "\u0627",  # ALEF WITH HAMZA ABOVE -> ALEF
+    "\u0625": "\u0627",  # ALEF WITH HAMZA BELOW -> ALEF
+    "\u0671": "\u0627",  # ALEF WASLA -> ALEF
+})
+
+
+def _normalize_arabic_for_bm25(text: str) -> str:
+    """Strip Arabic diacritics/tatweel and fold Alef variants for BM25 recall."""
+    if not any("\u0600" <= ch <= "\u06ff" for ch in text):
+        return text
+    return _ARABIC_DIACRITICS_RE.sub("", text).translate(_ARABIC_ALEF_TABLE)
+
+
 def tokenize(text):
     """NFKC-normalize and segment text within input and term growth ceilings."""
     if not isinstance(text, str):
@@ -345,6 +363,7 @@ def tokenize(text):
             "NFKC-normalized tokenizer input exceeds the "
             f"{MAX_TOKEN_INPUT_CHARS}-character limit"
         )
+    normalized = _normalize_arabic_for_bm25(normalized)
     for match in TOKEN_RE.finditer(normalized):
         token = match.group(0).lower()
         for run, is_cjk in _script_runs(token):
@@ -469,7 +488,7 @@ def discover_chunks(*, meta_fd=None, vault_root_fd=None):
             try:
                 data = json.loads(chunk_file.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError) as e:
-                log(f"  skip (unreadable): {chunk_file} — {e}")
+                log(f"  skip (unreadable): {chunk_file} - {e}")
                 continue
             candidates.append((chunk_file.parent.name, chunk_file.name, data))
     else:
@@ -489,10 +508,10 @@ def discover_chunks(*, meta_fd=None, vault_root_fd=None):
             vault_root_fd=vault_root_fd,
         )
         if not current:
-            log(f"  skip (stale): {chunk_file} — {reason}")
+            log(f"  skip (stale): {chunk_file} - {reason}")
             continue
         chunk_id = f"{address}:{idx}"
-        rel_path = str(chunk_file.relative_to(rel_root))
+        rel_path = chunk_file.relative_to(rel_root).as_posix()
         yield chunk_id, rel_path, text, data
 
 
@@ -512,7 +531,7 @@ def build_index(*, meta_fd=None, vault_root_fd=None):
             tokens = tokenize(text)
         except TokenGrowthLimitError as exc:
             log(
-                f"  skip (token growth limit): {rel_path} — {exc}. "
+                f"  skip (token growth limit): {rel_path} - {exc}. "
                 "Regenerate bounded chunks with contextual-prefix.py, then rebuild."
             )
             continue
@@ -558,8 +577,24 @@ def write_index(index, *, meta_fd=None):
     BM25_DIR.mkdir(parents=True, exist_ok=True)
     tmp = INDEX_PATH.with_suffix(f".{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        payload = json.dumps(index, ensure_ascii=False).encode("utf-8")
+        with open(tmp, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, INDEX_PATH)
+        if os.name != "nt" and hasattr(os, "O_DIRECTORY"):
+            dir_fd = os.open(
+                BM25_DIR,
+                os.O_RDONLY
+                | os.O_DIRECTORY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0),
+            )
+            try:
+                fsync_directory_fd(dir_fd)
+            finally:
+                os.close(dir_fd)
     finally:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
@@ -595,9 +630,14 @@ def validate_index(index):
         raise IndexValidationError("index root must be an object")
 
     schema_version = _require_field(index, "schema_version")
-    if not _is_int(schema_version) or schema_version != INDEX_SCHEMA_VERSION:
+    if not _is_int(schema_version):
         raise IndexValidationError(
             f"schema_version must be integer {INDEX_SCHEMA_VERSION}"
+        )
+    if schema_version != INDEX_SCHEMA_VERSION:
+        raise IndexValidationError(
+            f"outdated or unsupported schema_version {schema_version} "
+            f"(expected integer {INDEX_SCHEMA_VERSION}; rebuild required)"
         )
 
     params = _require_field(index, "params")
@@ -719,17 +759,33 @@ def corrupt_index(reason):
 
 
 def load_index():
-    if not INDEX_PATH.is_file():
+    if not INDEX_PATH.exists() and not INDEX_PATH.is_symlink():
         log(f"ERR: no index at {INDEX_PATH}. Run `bm25-index.py build` first.")
         sys.exit(EXIT_INDEX_MISSING)
     try:
-        raw = INDEX_PATH.read_text(encoding="utf-8")
-    except OSError:
-        corrupt_index("index is unreadable")
+        # Use lexical ancestry (never resolve() on INDEX_PATH.parent) so a
+        # symlinked .vault-meta/bm25 directory cannot bypass confinement.
+        if INDEX_PATH.is_relative_to(VAULT_ROOT):
+            confinement_root = VAULT_ROOT
+        elif INDEX_PATH.is_relative_to(META_DIR.parent):
+            confinement_root = META_DIR.parent
+        else:
+            corrupt_index("index path is outside the selected vault")
+        raw_bytes = read_confined_regular_bytes(
+            confinement_root, INDEX_PATH, limit=MAX_INDEX_BYTES
+        )
+    except ValueError as exc:
+        corrupt_index(str(exc))
+    if raw_bytes is None:
+        corrupt_index("index is unreadable or not a confined regular file")
     try:
-        index = json.loads(raw)
-    except json.JSONDecodeError:
-        corrupt_index("index is not valid JSON")
+        raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        corrupt_index("index is not valid UTF-8")
+    try:
+        index = strict_json_loads(raw)
+    except (json.JSONDecodeError, ValueError) as exc:
+        corrupt_index(f"index is not valid JSON: {exc}")
     try:
         return validate_index(index)
     except IndexValidationError as exc:
@@ -808,10 +864,15 @@ def main():
     sub.add_parser("stats", help="Print index stats.")
 
     raw_argv = sys.argv[1:]
+    if "--" in raw_argv:
+        sep = raw_argv.index("--")
+        head_argv, tail_argv = raw_argv[:sep], raw_argv[sep:]
+    else:
+        head_argv, tail_argv = raw_argv, []
     vault_parser = argparse.ArgumentParser(add_help=False)
     vault_parser.add_argument("--vault")
-    vault_args, remaining = vault_parser.parse_known_args(raw_argv)
-    args = parser.parse_args(remaining)
+    vault_args, remaining_head = vault_parser.parse_known_args(head_argv)
+    args = parser.parse_args(remaining_head + tail_argv)
     if not configure_vault(vault_args.vault):
         return EXIT_USAGE
 

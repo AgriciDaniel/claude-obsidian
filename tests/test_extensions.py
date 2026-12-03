@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from claude_obsidian.errors import TransactionValidationError
 from claude_obsidian.extensions import dragonscale_bundle
 from claude_obsidian.transaction import apply_bundle, inspect_bundle
 
@@ -59,6 +60,21 @@ class ExtensionTests(unittest.TestCase):
             second = self.bundle(vault, "dragonscale-second")
             self.assertEqual([], second["writes"])
             self.assertEqual("42\n", (meta / "address-counter.txt").read_text())
+
+    def test_symlinked_target_is_not_silently_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            vault = self.vault(base)
+            outside = base / "outside.txt"
+            outside.write_text("99\n", encoding="utf-8")
+            meta = vault / ".vault-meta"
+            meta.mkdir()
+            (meta / "address-counter.txt").symlink_to(outside)
+            bundle = self.bundle(vault)
+            planned_paths = [write["path"] for write in bundle["writes"]]
+            self.assertIn(".vault-meta/address-counter.txt", planned_paths)
+            with self.assertRaises(TransactionValidationError):
+                inspect_bundle(vault, bundle)
 
 
 if __name__ == "__main__":

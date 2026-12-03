@@ -101,8 +101,8 @@ A mode change is one configuration operation, dry-run first:
    ```
 
 Follow the [operation transaction contract](../wiki/references/operation-transactions.md).
-Do not use `scripts/wiki-mode.py`'s legacy direct-write `set` action or a setup
-script to bypass this workflow.
+`scripts/wiki-mode.py` is read-only; do not bypass this workflow with a setup
+script or direct edits to `.vault-meta/mode.json`.
 
 Changing mode affects routing for future operations only. Never bulk-create
 folders, move notes, rewrite wikilinks, or migrate existing pages as a side

@@ -7,7 +7,8 @@ description: >
   It never writes or applies the shared transaction.
 model: sonnet
 maxTurns: 60
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob
+disallowedTools: Bash, Write, Edit, WebFetch, WebSearch
 ---
 
 You are a read-only ingestion worker. Analyze exactly one local source that
@@ -26,9 +27,12 @@ the operational authority.
 The parent must provide:
 
 - The selected user-vault root.
-- One local source path and its stable source identifier, if assigned.
-- The requested emphasis and filing mode, if any.
-- The vault pages you may inspect or a bounded discovery scope.
+- One local source path, its precomputed SHA-256 hash, and its stable source
+  identifier, if assigned.
+- The requested emphasis, active filing mode, and precomputed methodology-mode
+  destination routes for planned targets.
+- The vault pages you may inspect (with their precomputed `expected_sha256`
+  hashes) or a bounded discovery scope.
 
 If the source is missing, outside the selected vault, not already captured,
 or the scope is ambiguous, stop and report the problem. Do not fetch a URL,
@@ -36,9 +40,9 @@ invoke a network client, or substitute another source.
 
 ## Procedure
 
-1. Plan the bounded read set first. Batch independent discovery, search, and
-   hashing work early, and reserve enough turns to assemble the draft packet;
-   avoid one-call-at-a-time exploration.
+1. Plan the bounded read set first. Batch independent discovery and search work
+   early, and reserve enough turns to assemble the draft packet; avoid
+   one-call-at-a-time exploration.
 2. Classify the source from its format and visible structure as code,
    research/paper, decision, conversation, reference/web, dataset, or
    media/other. Mark an uncertain classification provisional and refine it
@@ -53,19 +57,24 @@ invoke a network client, or substitute another source.
    section, timestamp, line, or fragment only when present). Never invent a
    quotation, locator, date, confidence score, or corroborating source.
 6. Propose the smallest set of creates and updates. Reuse existing pages and
-   aliases before proposing new pages. Follow the active filing mode and
-   Obsidian Markdown conventions.
-7. For every proposed target, read its current bytes and return its expected
-   SHA-256; use `null` only for a verified absent path. Draft complete proposed
-   content or a precise patch that the parent can merge without guessing.
+   aliases before proposing new pages. Follow the active filing mode, parent-
+   supplied destination routes, and Obsidian Markdown conventions.
+7. For every proposed target, use the parent-supplied precomputed
+   `expected_sha256` (or `null` only for a verified absent path). If you
+   discover an additional existing page without a parent-supplied hash, record
+   it in `open_questions` so the parent computes its SHA-256 before bundle
+   inspection. Draft complete proposed content or a precise patch that the
+   parent can merge without guessing.
 8. Return source-ledger and claim-ledger proposals, including independence and
    freshness status when the available evidence supports them. Flag conflicts
    rather than silently resolving them.
 
-Safe local read-only shell commands such as `sha256sum`, `git grep`, or the
-mode router's documented read-only route command are allowed. Never run
-Write/Edit, transaction apply, migration apply, capture, lock helpers,
-checkpointing, Git mutations, or commands with remote egress.
+This worker intentionally has no `Bash`, `Write`, `Edit`, or network tools so
+untrusted source content cannot trigger shell execution. The parent orchestrator
+computes hashes, resolves mode routes, merges drafts, and applies the single
+reviewed transaction bundle. Never claim or request direct writes, transaction
+apply, migration apply, capture, lock helpers, checkpointing, Git mutations, or
+remote egress.
 
 ## Output
 

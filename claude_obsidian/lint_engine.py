@@ -195,6 +195,12 @@ class _Link:
     markdown_relative: bool
 
 
+def _name_key(value: str) -> str:
+    # macOS and iCloud store names decomposed (NFD) while links typed in
+    # Obsidian are composed (NFC); Obsidian treats both spellings as one name.
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", value).casefold())
+
+
 def _path_sort_key(value: str) -> tuple[str, str]:
     return value.casefold(), value
 
@@ -463,7 +469,7 @@ def _normalize_heading(value: str, *, render_inline: bool = True) -> str:
     value = re.sub(r"[*_~`]+", "", value)
     value = _ATX_CLOSING_RE.sub("", value)
     value = _HEADING_BLOCK_ID_RE.sub("", value)
-    exact = " ".join(value.split()).casefold()
+    exact = _name_key(" ".join(value.split()))
     # A heading made only of stripped characters keeps its exact spelling.
     return " ".join(_HEADING_LINK_STRIPPED_RE.sub(" ", exact).split()) or exact
 
@@ -882,23 +888,42 @@ class _Resolver:
         self.source_paths = dict(source_paths or {})
         self.by_full: dict[str, list[_Target]] = {}
         self.by_without_link_suffix: dict[str, list[_Target]] = {}
-        self.by_basename: dict[str, list[_Target]] = {}
+        self.by_exact_basename: dict[str, list[_Target]] = {}
+        self.by_stem_basename: dict[str, list[_Target]] = {}
         self.by_alias: dict[str, list[_Target]] = {}
+        self._folded_targets: list[tuple[_Target, str, str | None]] = []
         for target in self.targets:
-            full = target._canonical_path.casefold()
+            full = _name_key(target._canonical_path)
             self.by_full.setdefault(full, []).append(target)
             name = PurePosixPath(target._canonical_path).name
-            self.by_basename.setdefault(name.casefold(), []).append(target)
+            self.by_exact_basename.setdefault(_name_key(name), []).append(target)
             without_link_suffix = target.without_link_suffix
+            folded_without_suffix: str | None = None
             if without_link_suffix is not None:
+                folded_without_suffix = _name_key(without_link_suffix)
                 self.by_without_link_suffix.setdefault(
-                    without_link_suffix.casefold(), []
+                    folded_without_suffix, []
                 ).append(target)
                 stem = PurePosixPath(without_link_suffix).name
-                self.by_basename.setdefault(stem.casefold(), []).append(target)
+                self.by_stem_basename.setdefault(_name_key(stem), []).append(target)
+            self._folded_targets.append((target, full, folded_without_suffix))
             if target.page:
                 for alias in target.page.frontmatter.aliases:
-                    self.by_alias.setdefault(alias.casefold(), []).append(target)
+                    self.by_alias.setdefault(_name_key(alias), []).append(target)
+
+    @staticmethod
+    def _prefer_markdown_stem(candidates: list[_Target]) -> list[_Target]:
+        """Prefer .md notes over .canvas/.base files on extensionless stem ties (#190)."""
+        if len(candidates) <= 1:
+            return candidates
+        markdown = [
+            target
+            for target in candidates
+            if PurePosixPath(target._canonical_path).suffix.casefold() == ".md"
+        ]
+        if markdown and len(markdown) < len(candidates):
+            return markdown
+        return candidates
 
     @staticmethod
     def _deduplicate(candidates: Iterable[_Target]) -> list[_Target]:
@@ -914,10 +939,14 @@ class _Resolver:
         normalized = posixpath.normpath(query.replace("\\", "/")).lstrip("/")
         if normalized in {"", "."}:
             return []
-        candidates: list[_Target] = []
-        candidates.extend(self.by_full.get(normalized.casefold(), ()))
-        candidates.extend(self.by_without_link_suffix.get(normalized.casefold(), ()))
-        return self._deduplicate(candidates)
+        key = _name_key(normalized)
+        exact_full = self._deduplicate(self.by_full.get(key, ()))
+        if exact_full and PurePosixPath(normalized).suffix:
+            return exact_full
+        stem_hits = self._prefer_markdown_stem(
+            self._deduplicate(self.by_without_link_suffix.get(key, ()))
+        )
+        return self._deduplicate([*exact_full, *stem_hits])
 
     def resolve(self, link: _Link) -> list[_Target]:
         raw, query_options = _link_queries(
@@ -930,22 +959,33 @@ class _Resolver:
                 return exact
 
         if "/" not in raw:
-            candidates: list[_Target] = []
-            candidates.extend(self.by_basename.get(raw.casefold(), ()))
-            candidates.extend(self.by_alias.get(raw.casefold(), ()))
-            return self._deduplicate(candidates)
-
-        suffix = posixpath.normpath(raw).casefold()
-        candidates = [
-            target
-            for target in self.targets
-            if target._canonical_path.casefold().endswith(f"/{suffix}")
-            or (
-                target.without_link_suffix is not None
-                and target.without_link_suffix.casefold().endswith(f"/{suffix}")
+            key = _name_key(raw)
+            exact_name = self._deduplicate(self.by_exact_basename.get(key, ()))
+            if exact_name and PurePosixPath(raw).suffix:
+                return exact_name
+            stem_hits = self._prefer_markdown_stem(
+                self._deduplicate(self.by_stem_basename.get(key, ()))
             )
-        ]
-        return self._deduplicate(candidates)
+            alias_hits = self._deduplicate(self.by_alias.get(key, ()))
+            return self._deduplicate([*exact_name, *stem_hits, *alias_hits])
+
+        suffix = _name_key(posixpath.normpath(raw))
+        exact_suffix = self._deduplicate(
+            target
+            for target, full, _folded_without_suffix in self._folded_targets
+            if full.endswith(f"/{suffix}")
+        )
+        if exact_suffix and PurePosixPath(suffix).suffix:
+            return exact_suffix
+        stem_suffix = self._prefer_markdown_stem(
+            self._deduplicate(
+                target
+                for target, _full, folded_without_suffix in self._folded_targets
+                if folded_without_suffix is not None
+                and folded_without_suffix.endswith(f"/{suffix}")
+            )
+        )
+        return self._deduplicate([*exact_suffix, *stem_suffix])
 
 
 def _allowlist_values(data: Any) -> list[str]:
@@ -997,9 +1037,9 @@ def _normalize_exclude_patterns(values: Sequence[str] | None) -> tuple[str, ...]
 def _is_excluded(relative: str, patterns: Sequence[str]) -> bool:
     if not patterns:
         return False
-    candidate = relative.casefold()
+    candidate = _name_key(relative)
     return any(
-        fnmatch.fnmatchcase(candidate, pattern.casefold()) for pattern in patterns
+        fnmatch.fnmatchcase(candidate, _name_key(pattern)) for pattern in patterns
     )
 
 
@@ -1071,17 +1111,17 @@ def _load_allowlist(
 
 def _is_allowlisted(link: _Link, patterns: Sequence[str]) -> bool:
     values = {
-        link.target.strip().casefold(),
-        link.file_part.strip().casefold(),
+        _name_key(link.target.strip()),
+        _name_key(link.file_part.strip()),
     }
     suffix = PurePosixPath(link.file_part.strip()).suffix
     if suffix.casefold() in _EXTENSIONLESS_WIKILINK_SUFFIXES:
-        values.add(link.file_part[: -len(suffix)].strip().casefold())
+        values.add(_name_key(link.file_part[: -len(suffix)].strip()))
     for pattern in patterns:
         normalized = pattern.strip()
         if normalized.startswith("[[") and normalized.endswith("]]"):
             normalized = _wikilink_target(normalized[2:-2])
-        normalized = normalized.casefold()
+        normalized = _name_key(normalized)
         if any(fnmatch.fnmatchcase(value, normalized) for value in values):
             return True
     return False
@@ -1512,8 +1552,16 @@ def _safe_report_text(value: str) -> str:
         codepoint = ord(character)
         if character == "\\":
             output.append("\\\\")
-        elif codepoint < 0x20 or codepoint == 0x7F or 0xD800 <= codepoint <= 0xDFFF:
-            output.append(f"\\u{codepoint:04x}")
+            continue
+        category = unicodedata.category(character)
+        if (
+            category in {"Cc", "Cs", "Zl", "Zp"}
+            or (category == "Cf" and character not in {"\u200c", "\u200d"})
+        ):
+            if codepoint <= 0xFFFF:
+                output.append(f"\\u{codepoint:04x}")
+            else:
+                output.append(f"\\U{codepoint:08x}")
         else:
             output.append(character)
     return "".join(output)
@@ -1822,7 +1870,7 @@ def lint_vault(
     duplicate_basenames: list[dict[str, Any]] = []
     basename_groups: dict[str, list[_Page]] = {}
     for page in wiki_pages:
-        basename_groups.setdefault(PurePosixPath(page.path).stem.casefold(), []).append(
+        basename_groups.setdefault(_name_key(PurePosixPath(page.path).stem), []).append(
             page
         )
     for group in basename_groups.values():
@@ -1943,7 +1991,7 @@ def lint_vault(
                 "Frontmatter value coverage describes the bounded parser subset, not full YAML semantics",
                 "PDF page counts and rendering are not checked",
                 "Base formulas, YAML anchors and complex view syntax require native validation",
-                "Same-stem Markdown, Base and Canvas precedence is unverified; ambiguity is retained",
+                "Extensionless wikilinks prefer Markdown notes over same-stem Base or Canvas files; Base versus Canvas ambiguity is retained",
             ],
         },
         **categories,

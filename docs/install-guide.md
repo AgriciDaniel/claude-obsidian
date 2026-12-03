@@ -64,12 +64,22 @@ bash scripts/setup-multi-agent.sh --apply
 ```
 
 It links each canonical `skills/<name>/` directory into the host's direct
-`<skill-root>/<name>/SKILL.md` discovery layout. Destinations are created only
-when absent; an existing skill or link is never replaced. Check readiness
-without writing:
+`<skill-root>/<name>/SKILL.md` discovery layout and deduplicates by resolved
+destination root. Codex and Gemini CLI both discover `~/.agents/skills/`, so the
+default install writes those 15 links once instead of creating a duplicate copy
+under `~/.gemini/skills/`. Destinations are created only when absent; an
+existing skill or link is never replaced. Check readiness without writing:
 
 ```bash
 bash scripts/setup-multi-agent.sh --check
+```
+
+Antigravity supports either user-level (`~/.gemini/config/skills/`) or
+workspace-local (`<workspace>/.agents/skills/`) discovery:
+
+```bash
+bash scripts/setup-multi-agent.sh --host antigravity --apply
+bash scripts/setup-multi-agent.sh --host antigravity --workspace <workspace> --apply
 ```
 
 Cursor and Windsurf use workspace-local discovery and require an explicit
@@ -91,12 +101,13 @@ You can also create equivalent per-skill links manually. For each `<name>` under
 the product's `skills/` directory, link that directory at:
 
 ```text
-Codex:     ~/.agents/skills/<name>          -> <product-repository>/skills/<name>
-OpenCode:  ~/.config/opencode/skills/<name> -> <product-repository>/skills/<name>
-Gemini:    ~/.gemini/skills/<name>          -> <product-repository>/skills/<name>
-ZCode:     ~/.zcode/skills/<name>           -> <product-repository>/skills/<name>
-Cursor:    <workspace>/.cursor/skills/<name>   -> <product-repository>/skills/<name>
-Windsurf:  <workspace>/.windsurf/skills/<name> -> <product-repository>/skills/<name>
+Codex / Gemini CLI:      ~/.agents/skills/<name>          -> <product-repository>/skills/<name>
+OpenCode:                ~/.config/opencode/skills/<name> -> <product-repository>/skills/<name>
+Antigravity (user):      ~/.gemini/config/skills/<name>   -> <product-repository>/skills/<name>
+Antigravity (workspace): <workspace>/.agents/skills/<name> -> <product-repository>/skills/<name>
+ZCode:                   ~/.zcode/skills/<name>           -> <product-repository>/skills/<name>
+Cursor:                  <workspace>/.cursor/skills/<name>   -> <product-repository>/skills/<name>
+Windsurf:                <workspace>/.windsurf/skills/<name> -> <product-repository>/skills/<name>
 ```
 
 ## Create a new vault
@@ -249,6 +260,33 @@ claude plugin install claude-obsidian@agricidaniel-claude-obsidian
 Restart Claude Code after either path. Managed settings that name
 `agricidaniel-obsidian` need an administrator change. See the
 [namespace migration](namespace-migration.md) for verification and rollback.
+
+For non-Claude hosts (Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor,
+and Windsurf), pull the updated product clone and re-check or refresh links:
+
+```bash
+git pull
+bash scripts/setup-multi-agent.sh --check
+bash scripts/setup-multi-agent.sh --apply
+```
+
+Pass the same `--host` and `--workspace` flags you used during installation.
+Existing skill symlinks automatically see updated skill text after `git pull`;
+`--apply` only adds links for any newly introduced skills without overwriting
+existing files.
+
+Gemini CLI links moved in 3.1.0 from `~/.gemini/skills/` to the shared
+`~/.agents/skills/` root that Codex also reads. `--apply` creates the new links
+but leaves the old ones in place, and `--check` does not report them. After
+upgrading, list `~/.gemini/skills/` and remove the per-skill symlinks that point
+into this product's `skills/` directory, so Gemini CLI does not discover the
+same skills from two roots:
+
+```bash
+find ~/.gemini/skills -maxdepth 1 -type l -lname '*/skills/*' -print
+```
+
+Review that list, then delete only the links that resolve into this product.
 
 Upgrade product code independently from the user vault. Before a migration or
 large ingest, make a normal backup or snapshot. Knowledge writes are journaled;

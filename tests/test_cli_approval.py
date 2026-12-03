@@ -322,6 +322,34 @@ class CliApprovalTests(unittest.TestCase):
             self.assertIn("PLAN_CHANGED", changed.stderr)
             self.assertFalse((vault / "wiki/A.md").exists())
 
+    def test_default_flag_dry_run_approval_hint_applies_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory) / "fresh-vault"
+            preview = self.invoke("init", str(vault))
+            self.assertEqual(0, preview.returncode, preview.stderr)
+            payload = json.loads(preview.stdout)
+            generated_at = payload["generated_at"]
+            operation_id = payload["operation_id"]
+            approval = payload["approved_plan_sha256"]
+            hint = payload["approval_hint"]
+            self.assertIn(f"--generated-at {generated_at}", hint)
+            self.assertIn(f"--operation-id {operation_id}", hint)
+            self.assertIn(f"--approved-plan-sha256 {approval} --apply", hint)
+
+            applied = self.invoke(
+                "init",
+                str(vault),
+                "--generated-at",
+                generated_at,
+                "--operation-id",
+                operation_id,
+                "--approved-plan-sha256",
+                approval,
+                "--apply",
+            )
+            self.assertEqual(0, applied.returncode, applied.stderr)
+            self.assertTrue((vault / "wiki/index.md").is_file())
+
     def test_migrate_reports_malformed_legacy_manifest_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             vault = Path(directory) / "vault"
@@ -333,6 +361,69 @@ class CliApprovalTests(unittest.TestCase):
             self.assertEqual(2, result.returncode)
             self.assertIn("ERR INVALID_PROVENANCE_LEDGER", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
+
+    def test_doctor_reports_stray_operation_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory) / "vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            (vault / "wiki").mkdir()
+            (vault / ".raw").mkdir()
+            known = vault / ".vault-meta/transactions/ingest-20261127-abc"
+            known.mkdir(parents=True)
+            (known / "journal.json").write_text('{"state":"complete"}', encoding="utf-8")
+            (vault / "ingest-20261127-abc").mkdir()
+            result = self.invoke("doctor", "--vault", str(vault))
+            self.assertEqual(0, result.returncode, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertIn("ingest-20261127-abc", payload["stray_operation_dirs"])
+
+    def test_transaction_prune_and_capture_queue_prune_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory) / "vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            (vault / "wiki").mkdir()
+            (vault / ".raw").mkdir()
+            tx = vault / ".vault-meta/transactions"
+            tx.mkdir(parents=True)
+            for idx in range(5):
+                op = tx / f"op-{idx:02d}"
+                op.mkdir()
+                (op / "journal.json").write_text(
+                    json.dumps({"state": "complete"}), encoding="utf-8"
+                )
+                (op / "changed-paths.json").write_text(
+                    json.dumps({"schema": "claude-obsidian.transaction-result.v1"}),
+                    encoding="utf-8",
+                )
+            preview = self.invoke(
+                "transaction", "prune", "--vault", str(vault), "--keep-last", "2"
+            )
+            self.assertEqual(0, preview.returncode, preview.stderr)
+            preview_payload = json.loads(preview.stdout)
+            self.assertEqual("dry-run", preview_payload["status"])
+            self.assertEqual(3, preview_payload["prunable_count"])
+            self.assertEqual(0, preview_payload["pruned_count"])
+            self.assertEqual(5, len([p for p in tx.iterdir() if p.is_dir()]))
+
+            applied = self.invoke(
+                "transaction",
+                "prune",
+                "--vault",
+                str(vault),
+                "--keep-last",
+                "2",
+                "--apply",
+            )
+            self.assertEqual(0, applied.returncode, applied.stderr)
+            applied_payload = json.loads(applied.stdout)
+            self.assertEqual(3, applied_payload["pruned_count"])
+            self.assertEqual(2, len([p for p in tx.iterdir() if p.is_dir()]))
+
+            q_preview = self.invoke(
+                "capture", "queue", "prune", "--vault", str(vault), "--keep-last", "2"
+            )
+            self.assertEqual(0, q_preview.returncode, q_preview.stderr)
+            self.assertEqual(0, json.loads(q_preview.stdout)["pruned_count"])
 
 
 if __name__ == "__main__":

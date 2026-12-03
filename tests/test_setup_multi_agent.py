@@ -44,7 +44,6 @@ class SetupMultiAgentTests(unittest.TestCase):
             roots = {
                 "codex": home / ".agents/skills",
                 "opencode": home / ".config/opencode/skills",
-                "gemini": home / ".gemini/skills",
             }
             expected = sorted(
                 path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md")
@@ -60,9 +59,91 @@ class SetupMultiAgentTests(unittest.TestCase):
                     self.assertTrue(link.is_symlink(), (host, skill_name))
                     self.assertEqual(ROOT / "skills" / skill_name, link.resolve())
             self.assertFalse((home / ".opencode").exists())
+            # Codex and Gemini share ~/.agents/skills; no duplicate ~/.gemini/skills copy.
+            self.assertFalse((home / ".gemini/skills").exists())
+            self.assertIn("DEDUPLICATED gemini", first.stdout)
             second = self.invoke(home, "--apply")
             self.assertEqual(0, second.returncode, second.stderr)
-            self.assertEqual(45, second.stdout.count("READY"))
+            self.assertEqual(30, second.stdout.count("READY"))
+            self.assertIn("DEDUPLICATED gemini", second.stdout)
+
+    def test_gemini_and_symlinked_roots_deduplicate_by_resolved_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            # Explicit --host gemini installs into ~/.agents/skills.
+            gemini_only = self.invoke(home, "--apply", "--host", "gemini")
+            self.assertEqual(0, gemini_only.returncode, gemini_only.stderr)
+            self.assertEqual(
+                15,
+                len(list((home / ".agents/skills").glob("*/SKILL.md"))),
+            )
+            self.assertFalse((home / ".gemini/skills").exists())
+
+            # A symlinked destination root for another host deduplicates cleanly.
+            (home / ".zcode").mkdir()
+            (home / ".zcode/skills").symlink_to(
+                home / ".agents/skills", target_is_directory=True
+            )
+            both = self.invoke(
+                home, "--apply", "--host", "codex", "--host", "zcode"
+            )
+            self.assertEqual(0, both.returncode, both.stderr)
+            self.assertEqual(15, both.stdout.count("READY"))
+            self.assertIn("DEDUPLICATED zcode", both.stdout)
+
+    def test_antigravity_user_and_workspace_scopes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            user_apply = self.invoke(base, "--apply", "--host", "antigravity")
+            self.assertEqual(0, user_apply.returncode, user_apply.stderr)
+            user_root = base / ".gemini/config/skills"
+            self.assertEqual(15, len(list(user_root.glob("*/SKILL.md"))))
+            self.assertTrue((user_root / "wiki").is_symlink())
+            self.assertEqual(ROOT / "skills/wiki", (user_root / "wiki").resolve())
+
+            workspace = base / "workspace"
+            workspace.mkdir()
+            ws_apply = self.invoke(
+                base,
+                "--apply",
+                "--host",
+                "antigravity",
+                "--workspace",
+                str(workspace),
+            )
+            self.assertEqual(0, ws_apply.returncode, ws_apply.stderr)
+            ws_root = workspace / ".agents/skills"
+            self.assertEqual(15, len(list(ws_root.glob("*/SKILL.md"))))
+            self.assertTrue((ws_root / "wiki").is_symlink())
+
+    def test_host_all_includes_zcode_and_antigravity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            workspace = base / "workspace"
+            workspace.mkdir()
+            result = self.invoke(
+                base,
+                "--apply",
+                "--host",
+                "all",
+                "--workspace",
+                str(workspace),
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            expected_roots = (
+                base / ".agents/skills",
+                base / ".config/opencode/skills",
+                base / ".zcode/skills",
+                workspace / ".agents/skills",
+                workspace / ".cursor/skills",
+                workspace / ".windsurf/skills",
+            )
+            for root in expected_roots:
+                self.assertEqual(
+                    15, len(list(root.glob("*/SKILL.md"))), str(root)
+                )
+            self.assertFalse((base / ".gemini/skills").exists())
+            self.assertIn("DEDUPLICATED gemini", result.stdout)
 
     def test_conflict_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -138,6 +219,14 @@ class SetupMultiAgentTests(unittest.TestCase):
                     host,
                 )
                 self.assertTrue((skill_root / "wiki").is_symlink())
+
+    def test_host_all_apply_without_workspace_fails_before_mutating_home(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            result = self.invoke(home, "--host", "all", "--apply")
+            self.assertEqual(2, result.returncode)
+            self.assertIn("requires --workspace PATH", result.stderr)
+            self.assertEqual([], list(home.iterdir()))
 
     def test_workspace_parent_symlinks_cannot_redirect_apply(self) -> None:
         for symlink_component in (".cursor", ".cursor/skills"):

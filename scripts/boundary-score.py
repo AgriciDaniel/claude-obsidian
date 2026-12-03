@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""boundary-score.py — DragonScale Mechanism 4: boundary-first autoresearch scorer.
+"""boundary-score.py: DragonScale Mechanism 4, boundary-first autoresearch scorer.
 
 Reads `wiki/**/*.md`, builds a wikilink graph, and emits per-page boundary
 scores to stdout (text) or as JSON for tooling.
@@ -39,6 +39,8 @@ Exit codes:
   2  usage error
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import math
@@ -53,6 +55,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.paths import VaultSelectionError, assert_within, resolve_vault_root
 
 VAULT_ROOT = Path.cwd().resolve()
@@ -178,7 +181,7 @@ def extract_wikilinks(body: str) -> set[str]:
     Fence handling: backtick AND tilde fences, with length tracking per
     CommonMark: the opening run sets (char, min_len); the closing line
     must use the SAME char with a run of SAME-OR-LONGER length. Indented
-    code blocks (4+ spaces) are intentionally NOT filtered — indented
+    code blocks (4+ spaces) are intentionally NOT filtered, because indented
     bullets in Obsidian often contain wikilinks.
     """
     cleaned: list[str] = []
@@ -223,17 +226,17 @@ def collect_pages() -> dict[str, dict]:
     if not WIKI_DIR.is_dir():
         return pages
     for md in sorted(WIKI_DIR.rglob("*.md")):
-        if md.is_symlink():
+        if md.is_symlink() or not md.is_relative_to(VAULT_ROOT):
             continue
         try:
-            md.resolve(strict=True).relative_to(WIKI_DIR.resolve())
-        except (OSError, ValueError):
+            raw = read_confined_regular_bytes(VAULT_ROOT, md, limit=MAX_BODY_BYTES)
+        except ValueError:
+            continue
+        if raw is None:
             continue
         try:
-            text = md.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        if len(text.encode("utf-8")) > MAX_BODY_BYTES:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
             continue
         fm, body = parse_frontmatter(text)
         if not included(md, fm):

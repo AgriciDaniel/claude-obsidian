@@ -228,18 +228,19 @@ function place_node(canvas, zone_label, new_w, new_h):
   if inside is empty:
     return (zone.x + padding, zone.y + padding)
 
-  # Rightmost point in zone
-  rightmost = max(n.x + n.width for n in inside)
+  # Rightmost point on the active (bottom-most) row in zone
+  last_row_y = max(n.y for n in inside)
+  last_row = [n for n in inside if n.y == last_row_y]
+  rightmost = max(n.x + n.width for n in last_row)
   next_x = rightmost + 40
 
   if next_x + new_w > zone.x + zone.width - padding:
-    # Overflow → new row
+    # Overflow -> new row
     bottom_of_row = max(n.y + n.height for n in inside)
     return (zone.x + padding, bottom_of_row + padding)
 
   # Same row
-  row_y = min(n.y for n in inside)  # align to top of existing row
-  return (next_x, row_y)
+  return (next_x, last_row_y)
 ```
 
 ---
@@ -252,7 +253,7 @@ function place_node(canvas, zone_label, new_w, new_h):
     {
       "id": "title-0001",
       "type": "text",
-      "text": "# Brand Reference\n\n**AI Marketing Hub** visual assets",
+      "text": "# Brand Reference\n\n**Example Vault** visual assets",
       "x": -920, "y": -2440, "width": 560, "height": 180, "color": "6"
     },
     {

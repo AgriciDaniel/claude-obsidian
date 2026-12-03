@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_tiling_check.py — unit tests for scripts/tiling-check.py.
+"""test_tiling_check.py: unit tests for scripts/tiling-check.py.
 
 Does NOT require ollama; tests cover parsing, cosine, inclusion logic,
 hash properties, cache schema, and the localhost-URL guard. Tests that
@@ -24,7 +24,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / "scripts" / "tiling-check.py"
-os.environ["CLAUDE_OBSIDIAN_VAULT"] = str(ROOT)
 
 spec = importlib.util.spec_from_file_location("tc", HELPER)
 tc = importlib.util.module_from_spec(spec)
@@ -675,9 +674,10 @@ def test_json_conversion_failures_use_controlled_cache_and_threshold_errors():
         thresholds.write_text("{}", encoding="utf-8")
         for failure in (ValueError("integer conversion limit"), RecursionError("nesting limit")):
             with (
+                mock.patch.object(tc, "VAULT_ROOT", Path(directory)),
                 mock.patch.object(tc, "CACHE_PATH", cache),
                 mock.patch.object(tc, "THRESHOLDS_PATH", thresholds),
-                mock.patch.object(tc.json, "load", side_effect=failure),
+                mock.patch.object(tc, "strict_json_loads", side_effect=failure),
             ):
                 try:
                     tc.load_cache(tc.DEFAULT_MODEL, DIGEST)
@@ -1065,8 +1065,148 @@ def test_request_deadline_bounds_slow_drip_transport():
     assert_true(f"slow-drip request stops near its deadline ({elapsed:.1f}s)", elapsed < 3.0)
 
 
+def test_confined_reads_and_url_and_error_hardening():
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        vault = base / "vault"
+        (vault / "wiki").mkdir(parents=True)
+        meta = vault / ".vault-meta"
+        meta.mkdir()
+        outside = base / "outside.json"
+        outside.write_text('{"version": 1, "bands": {"review": 0.8, "error": 0.9}}', encoding="utf-8")
+
+        cache_link = meta / "tiling-cache.json"
+        cache_link.symlink_to(outside)
+        thresh_link = meta / "tiling-thresholds.json"
+        thresh_link.symlink_to(outside)
+        with (
+            mock.patch.object(tc, "VAULT_ROOT", vault),
+            mock.patch.object(tc, "META_DIR", meta),
+            mock.patch.object(tc, "CACHE_PATH", cache_link),
+            mock.patch.object(tc, "THRESHOLDS_PATH", thresh_link),
+        ):
+            try:
+                tc.load_cache("m1", DIGEST)
+                raise Fail("FAIL symlinked cache must fail closed")
+            except SystemExit as exc:
+                assert_eq("symlinked cache exits 3", tc.EXIT_CACHE_CORRUPT, exc.code)
+            try:
+                tc.load_thresholds()
+                raise Fail("FAIL symlinked thresholds must fail closed")
+            except tc.ThresholdValidationError:
+                print("OK   symlinked thresholds rejected")
+
+        # Duplicate JSON key in thresholds fails strict parsing
+        thresh_link.unlink()
+        thresh_link.write_text(
+            '{"version": 1, "bands": {"review": 0.8, "review": 0.85, "error": 0.9}}',
+            encoding="utf-8",
+        )
+        with (
+            mock.patch.object(tc, "VAULT_ROOT", vault),
+            mock.patch.object(tc, "META_DIR", meta),
+            mock.patch.object(tc, "THRESHOLDS_PATH", thresh_link),
+        ):
+            try:
+                tc.load_thresholds()
+                raise Fail("FAIL duplicate keys in thresholds must fail closed")
+            except tc.ThresholdValidationError:
+                print("OK   duplicate JSON key in thresholds rejected")
+
+        # Unlink the symlinked cache and restore clean thresholds so main() reaches URL/model validation
+        cache_link.unlink()
+        thresh_link.unlink()
+
+        # Control bytes in OLLAMA_URL and oversized model name rejected in main()
+        original = (
+            tc.VAULT_ROOT,
+            tc.WIKI_DIR,
+            tc.META_DIR,
+            tc.CACHE_PATH,
+            tc.CACHE_LOCK,
+            tc.THRESHOLDS_PATH,
+        )
+        try:
+            err_ctrl = io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {"OLLAMA_URL": "http://127.0.0.1:11434\n"}),
+                contextlib.redirect_stderr(err_ctrl),
+            ):
+                rc_ctrl = tc.main(["--vault", str(vault), "--peek"])
+            assert_eq("control char in OLLAMA_URL exits usage", tc.EXIT_USAGE, rc_ctrl)
+            assert_true(
+                "control char in OLLAMA_URL names URL policy",
+                "credential-free http(s)" in err_ctrl.getvalue(),
+            )
+
+            err_model = io.StringIO()
+            with contextlib.redirect_stderr(err_model):
+                rc_long_model = tc.main(["--vault", str(vault), "--peek", "--model", "m" * 256])
+            assert_eq("oversized model name exits usage", tc.EXIT_USAGE, rc_long_model)
+            assert_true(
+                "oversized model names model validation",
+                "invalid --model" in err_model.getvalue(),
+            )
+        finally:
+            (
+                tc.VAULT_ROOT,
+                tc.WIKI_DIR,
+                tc.META_DIR,
+                tc.CACHE_PATH,
+                tc.CACHE_LOCK,
+                tc.THRESHOLDS_PATH,
+            ) = original
+
+        # Control bytes in embed errors are sanitized and non-transport exceptions propagate
+        (vault / "wiki" / "Note.md").write_text("hello", encoding="utf-8")
+        stderr_buf = io.StringIO()
+        with (
+            mock.patch.object(tc, "VAULT_ROOT", vault),
+            mock.patch.object(tc, "WIKI_DIR", vault / "wiki"),
+            mock.patch.object(tc, "META_DIR", meta),
+            mock.patch.object(tc, "CACHE_PATH", meta / "missing-cache.json"),
+            mock.patch.object(
+                tc, "load_thresholds",
+                return_value={"version": 1, "bands": {"review": 0.8, "error": 0.9}},
+            ),
+            mock.patch.object(tc, "detect_ollama", return_value=True),
+            mock.patch.object(tc, "detect_model", return_value=True),
+            mock.patch.object(tc, "local_model_proof", return_value=local_proof()),
+            mock.patch.object(tc, "embed", side_effect=OSError("bad\x1b[31m\n\x00msg")),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            rc_err = tc.run_check(False, None, "http://127.0.0.1:11434", "m1")
+        assert_eq("sanitized embed error returns incomplete", tc.EXIT_INCOMPLETE, rc_err)
+        assert_true(
+            "embed error strips control characters",
+            "\x1b" not in stderr_buf.getvalue() and "\x00" not in stderr_buf.getvalue(),
+        )
+        with (
+            mock.patch.object(tc, "VAULT_ROOT", vault),
+            mock.patch.object(tc, "WIKI_DIR", vault / "wiki"),
+            mock.patch.object(tc, "META_DIR", meta),
+            mock.patch.object(tc, "CACHE_PATH", meta / "missing-cache.json"),
+            mock.patch.object(
+                tc, "load_thresholds",
+                return_value={"version": 1, "bands": {"review": 0.8, "error": 0.9}},
+            ),
+            mock.patch.object(tc, "detect_ollama", return_value=True),
+            mock.patch.object(tc, "detect_model", return_value=True),
+            mock.patch.object(tc, "local_model_proof", return_value=local_proof()),
+            mock.patch.object(tc, "embed", side_effect=KeyError("unexpected")),
+        ):
+            try:
+                tc.run_check(False, None, "http://127.0.0.1:11434", "m1")
+            except KeyError:
+                print("OK   non-transport KeyError not swallowed")
+            else:
+                raise Fail("FAIL non-transport KeyError must not be swallowed")
+
+
 if __name__ == "__main__":
     try:
+        test_confined_reads_and_url_and_error_hardening()
         test_cosine()
         test_frontmatter()
         test_body_hash_model_scoped()

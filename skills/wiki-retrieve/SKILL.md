@@ -1,6 +1,6 @@
 ---
 name: wiki-retrieve
-description: "Build and query a vault-local contextual BM25 retrieval index with optional multilingual Nomic cosine reranking; use for retrieve, hybrid retrieval, BM25, rerank, contextual retrieval, chunk search, vault search, semantic search, find relevant passages, or retrieval diagnostics. Derived caches stay under .vault-meta, remote egress requires explicit consent, and unavailable reranking falls back deterministically."
+description: "Build, benchmark, diagnose, and query a vault-local contextual BM25 retrieval index with optional multilingual Nomic cosine reranking; use for retrieve index setup, hybrid retrieval, BM25, rerank, contextual prefixing, retrieval benchmarks, or chunk-search diagnostics. Route general vault Q&A to wiki-query and Obsidian CLI transport checks to wiki-cli. Derived caches stay under .vault-meta, remote egress requires explicit consent, and unavailable reranking falls back deterministically."
 ---
 
 # Retrieve relevant passages
@@ -79,7 +79,7 @@ older Ollama servers.
 Reranking and tiling use the same local-only proof before query, page, chunk,
 or embedding cache work. `--allow-remote-ollama` approves the endpoint, not
 cloud delegation by the server.
-See [prefix providers](../../docs/prefix-providers.md) for the exact policy,
+See `$PRODUCT_ROOT/docs/prefix-providers.md` for the exact policy,
 cloud model selection and verification limits. The reranker has its own model
 and endpoint policy; selecting local prefixes does not enable reranking.
 
@@ -135,7 +135,7 @@ python3 "$RERANK" --vault "$VAULT" "$QUERY" --model nomic-embed-text --peek
   benchmark produced them.
 
 Measure a prebuilt index against explicit labels with `bench --queries FILE
---vault VAULT`. See [offline retrieval evaluation](../../docs/retrieval-evaluation.md)
+--vault VAULT`. See `$PRODUCT_ROOT/docs/retrieval-evaluation.md`
 for recall, MRR, missing labels and negative cases. This is a read-only
 measurement and never silently rebuilds an index or calls a model.
 

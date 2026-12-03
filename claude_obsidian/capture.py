@@ -23,6 +23,7 @@ import time
 import unicodedata
 import uuid
 import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,9 +31,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from .json_utils import parse_finite_json_float
+from .fs_confined import fsync_directory_fd
+from .json_utils import strict_json_loads as _strict_json_loads
+from .locks import build_lock_owner_metadata, may_reap_lock_owner, process_alive as _process_alive
 
-from .paths import canonical, is_relative_to
+from .paths import RESERVED_WINDOWS_DEVICE_NAMES, canonical, is_relative_to, read_open_flags
 from .transaction import (
     BUNDLE_SCHEMA,
     TransactionValidationError,
@@ -89,16 +92,7 @@ _SAFE_CAPTURE_EXTENSIONS = (
         ".epub",
     }
 )
-_RESERVED_WINDOWS_NAMES = frozenset(
-    {
-        "CON",
-        "PRN",
-        "AUX",
-        "NUL",
-        *(f"COM{i}" for i in range(1, 10)),
-        *(f"LPT{i}" for i in range(1, 10)),
-    }
-)
+_UNPORTABLE_FILENAME_CHARS = frozenset(':<>|?*"')
 
 
 class CaptureError(RuntimeError):
@@ -136,26 +130,6 @@ def _json_bytes(value: Any) -> bytes:
     ).encode("utf-8")
 
 
-def _strict_json_loads(value: str) -> Any:
-    def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, item in pairs:
-            if key in result:
-                raise ValueError(f"duplicate JSON object key: {key}")
-            result[key] = item
-        return result
-
-    def reject_constant(constant: str) -> None:
-        raise ValueError(f"non-finite JSON number is not permitted: {constant}")
-
-    return json.loads(
-        value,
-        object_pairs_hook=reject_duplicates,
-        parse_constant=reject_constant,
-        parse_float=parse_finite_json_float,
-    )
-
-
 def _json_object(value: Mapping[str, Any] | None, *, field: str) -> dict[str, Any]:
     if value is None:
         return {}
@@ -174,20 +148,6 @@ def _json_object(value: Mapping[str, Any] | None, *, field: str) -> dict[str, An
             "QUEUE_VALUE_INVALID", f"{field} must be an object"
         )
     return cloned
-
-
-def _process_alive(pid: int) -> bool | None:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return None
-    return True
 
 
 def _safe_runtime_dir(vault_root: Path) -> Path:
@@ -378,7 +338,7 @@ def _atomic_runtime_write(runtime_fd: int, name: str, data: bytes) -> None:
             src_dir_fd=runtime_fd,
             dst_dir_fd=runtime_fd,
         )
-        os.fsync(runtime_fd)
+        fsync_directory_fd(runtime_fd)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -576,7 +536,8 @@ def _validate_filename(path: Path) -> None:
         )
     if (
         name.endswith((".", " "))
-        or name.split(".", 1)[0].upper() in _RESERVED_WINDOWS_NAMES
+        or any(char in _UNPORTABLE_FILENAME_CHARS for char in name)
+        or name.split(".", 1)[0].upper() in RESERVED_WINDOWS_DEVICE_NAMES
     ):
         raise CaptureValidationError(
             "UNSAFE_FILENAME", f"source filename is not portable: {name!r}"
@@ -725,50 +686,87 @@ def sniff_metadata(path: Path, *, digest: str | None = None) -> dict[str, Any]:
     if source.is_symlink():
         raise CaptureValidationError("SOURCE_SYMLINK", "symlink sources are forbidden")
     _validate_filename(source)
-    size = source.stat().st_size
-    with source.open("rb") as handle:
-        sample = handle.read(64 * 1024)
+    descriptor = -1
+    try:
+        descriptor = os.open(source, read_open_flags())
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise CaptureValidationError(
+                "SOURCE_SYMLINK", "symlink sources are forbidden"
+            ) from exc
+        if source.is_symlink():
+            raise CaptureValidationError(
+                "SOURCE_SYMLINK", "symlink sources are forbidden"
+            ) from exc
+        raise CaptureValidationError(
+            "SOURCE_UNREADABLE", f"cannot inspect source file: {exc}"
+        ) from exc
     suffix = source.suffix.lower()
     kind = "binary"
     media_type = "application/octet-stream"
     detected_by = "fallback"
     dimensions: tuple[int, int] | None = None
-    if sample.startswith(b"%PDF-"):
-        kind, media_type, detected_by = "pdf", "application/pdf", "magic"
-    elif (dimensions := _png_dimensions(sample)) is not None:
-        kind, media_type, detected_by = "image", "image/png", "magic"
-    elif sample.startswith(b"\xff\xd8\xff"):
-        kind, media_type, detected_by = "image", "image/jpeg", "magic"
-    elif (dimensions := _gif_dimensions(sample)) is not None:
-        kind, media_type, detected_by = "image", "image/gif", "magic"
-    elif sample.startswith((b"RIFF",)) and sample[8:12] == b"WEBP":
-        kind, media_type, detected_by = "image", "image/webp", "magic"
-    elif suffix == ".epub" and zipfile.is_zipfile(source):
-        try:
-            with zipfile.ZipFile(source) as archive:
-                info = archive.getinfo("mimetype")
-                marker = archive.read(info) if info.file_size <= 64 else b""
-            if marker == b"application/epub+zip":
-                kind, media_type, detected_by = (
-                    "epub",
-                    "application/epub+zip",
-                    "container",
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            meta = os.fstat(handle.fileno())
+            if not stat.S_ISREG(meta.st_mode):
+                raise CaptureValidationError(
+                    "SOURCE_NOT_REGULAR", "source must be a regular file"
                 )
-        except (KeyError, OSError, zipfile.BadZipFile):
-            pass
-    elif suffix in _TEXT_EXTENSIONS:
-        try:
-            sample.decode("utf-8")
-        except UnicodeDecodeError:
-            pass
-        else:
-            kind = "text"
-            media_type = mimetypes.types_map.get(suffix, "text/plain")
-            detected_by = "utf-8"
-    elif suffix in _MEDIA_EXTENSIONS:
-        kind = "media"
-        media_type = mimetypes.types_map.get(suffix, "application/octet-stream")
-        detected_by = "extension"
+            size = meta.st_size
+            sample = handle.read(64 * 1024)
+            if sample.startswith(b"%PDF-"):
+                kind, media_type, detected_by = "pdf", "application/pdf", "magic"
+            elif (dimensions := _png_dimensions(sample)) is not None:
+                kind, media_type, detected_by = "image", "image/png", "magic"
+            elif sample.startswith(b"\xff\xd8\xff"):
+                kind, media_type, detected_by = "image", "image/jpeg", "magic"
+            elif (dimensions := _gif_dimensions(sample)) is not None:
+                kind, media_type, detected_by = "image", "image/gif", "magic"
+            elif sample.startswith((b"RIFF",)) and sample[8:12] == b"WEBP":
+                kind, media_type, detected_by = "image", "image/webp", "magic"
+            elif suffix == ".epub":
+                try:
+                    handle.seek(0)
+                    with zipfile.ZipFile(handle) as archive:
+                        info = archive.getinfo("mimetype")
+                        if info.file_size <= 64:
+                            with archive.open(info) as member:
+                                marker = member.read(65)
+                        else:
+                            marker = b""
+                    if marker == b"application/epub+zip":
+                        kind, media_type, detected_by = (
+                            "epub",
+                            "application/epub+zip",
+                            "container",
+                        )
+                except (
+                    KeyError,
+                    OSError,
+                    zipfile.BadZipFile,
+                    RuntimeError,
+                    NotImplementedError,
+                    zlib.error,
+                ):
+                    pass
+            elif suffix in _TEXT_EXTENSIONS:
+                try:
+                    sample.decode("utf-8")
+                except UnicodeDecodeError:
+                    pass
+                else:
+                    kind = "text"
+                    media_type = mimetypes.types_map.get(suffix, "text/plain")
+                    detected_by = "utf-8"
+            elif suffix in _MEDIA_EXTENSIONS:
+                kind = "media"
+                media_type = mimetypes.types_map.get(suffix, "application/octet-stream")
+                detected_by = "extension"
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
     result: dict[str, Any] = {
         "name": source.name,
         "extension": suffix,
@@ -1063,6 +1061,28 @@ def _normalize_host(host: str) -> str:
 _NUMERIC_OR_HEX_LABEL = re.compile(r"(?:[0-9]+|0x[0-9a-f]+)")
 
 
+_FORBIDDEN_IPV6_EMBED_NETWORKS = (
+    ipaddress.ip_network("64:ff9b::/96"),      # RFC 6052 well-known NAT64
+    ipaddress.ip_network("64:ff9b:1::/48"),    # RFC 8215 local-use NAT64
+    ipaddress.ip_network("::/96"),             # deprecated IPv4-compatible IPv6
+)
+
+
+def _is_public_ip(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if not address.is_global or address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_reserved or address.is_unspecified:
+        return False
+    if isinstance(address, ipaddress.IPv6Address):
+        if any(address in network for network in _FORBIDDEN_IPV6_EMBED_NETWORKS):
+            return False
+        for embedded in (address.ipv4_mapped, address.sixtofour):
+            if embedded is not None and not _is_public_ip(embedded):
+                return False
+        teredo = address.teredo
+        if teredo is not None and any(not _is_public_ip(part) for part in teredo):
+            return False
+    return True
+
+
 def _validate_public_host(host: str) -> str:
     normalized = _normalize_host(host)
     if normalized == "localhost" or normalized.endswith(
@@ -1086,7 +1106,7 @@ def _validate_public_host(host: str) -> str:
                 "numeric or hex-encoded URL hosts are forbidden",
             )
     else:
-        if not address.is_global:
+        if not _is_public_ip(address):
             raise CaptureValidationError(
                 "URL_PRIVATE_HOST", f"non-public IP is forbidden: {address}"
             )
@@ -1489,32 +1509,16 @@ class CaptureQueueLock:
         return _read_lock_owner_at(lock_fd)
 
     def _may_reap(self, now: float, lock_fd: int) -> bool:
-        owner = self._owner(lock_fd)
-        if owner is None:
-            # The lock creator may still be between mkdir() and the owner write.
-            # Unknown ownership therefore requires the explicit recovery flag.
-            if not self.force_stale_lock:
-                return False
-            try:
-                return now - os.fstat(lock_fd).st_mtime > self.stale_after
-            except OSError:
-                return False
-        pid, started = owner.get("pid"), owner.get("started_epoch")
-        if not isinstance(pid, int) or not isinstance(started, (int, float)):
-            return False
-        same_host = owner.get("host") == socket.gethostname()
-        alive = _process_alive(pid) if same_host else None
-        if self.force_stale_lock and same_host and alive is False:
-            # An explicit override may reap a confirmed-dead same-host owner
-            # immediately: age alone must never be what stands between an
-            # operator and a queue lock whose owner is provably gone on this
-            # host.
-            return True
-        if now - float(started) <= self.stale_after:
-            return False
-        if self.force_stale_lock:
-            return True
-        return same_host and alive is False
+        return may_reap_lock_owner(
+            self._owner(lock_fd),
+            now=now,
+            lock_fd=lock_fd,
+            stale_after=self.stale_after,
+            force_stale_lock=self.force_stale_lock,
+            root_fd=self._root_fd,
+            caller_holds_flock=self._advisory_locked,
+            alive_checker=_process_alive,
+        )
 
     def acquire(self) -> None:
         if self.acquired:
@@ -1563,10 +1567,7 @@ class CaptureQueueLock:
             while True:
                 try:
                     os.mkdir("queue.lock", mode=0o700, dir_fd=parent_fd)
-                    try:
-                        os.fsync(parent_fd)
-                    except OSError:
-                        pass
+                    fsync_directory_fd(parent_fd)
                 except FileExistsError:
                     observed_owner: dict[str, Any] = {}
                     try:
@@ -1576,6 +1577,7 @@ class CaptureQueueLock:
                     except OSError:
                         existing_fd = None
                     if existing_fd is not None:
+                        existing_closed = False
                         try:
                             observed_owner = self._owner(existing_fd) or {}
                             if self._may_reap(time.time(), existing_fd):
@@ -1600,9 +1602,19 @@ class CaptureQueueLock:
                                         "QUEUE_LOCK_OWNERSHIP_LOST",
                                         "capture queue lock changed during stale-lock quarantine",
                                     )
+
+                                def _close_existing() -> None:
+                                    nonlocal existing_closed
+                                    if not existing_closed:
+                                        existing_closed = True
+                                        os.close(existing_fd)
+
                                 try:
                                     _remove_lock_directory_at(
-                                        parent_fd, quarantine_name, existing_fd
+                                        parent_fd,
+                                        quarantine_name,
+                                        existing_fd,
+                                        close_before_rmdir=_close_existing,
                                     )
                                 except _LockIdentityChanged as exc:
                                     raise CaptureConflict(
@@ -1615,7 +1627,8 @@ class CaptureQueueLock:
                                     pass
                                 continue
                         finally:
-                            os.close(existing_fd)
+                            if not existing_closed:
+                                os.close(existing_fd)
                     if time.monotonic() >= deadline:
                         raise CaptureConflict(
                             "QUEUE_LOCK_TIMEOUT",
@@ -1642,18 +1655,27 @@ class CaptureQueueLock:
                         "QUEUE_LOCK_OWNERSHIP_LOST",
                         "new capture queue lock was concurrently replaced",
                     )
-                owner = {
-                    "schema": "claude-obsidian.capture-lock.v1",
-                    "pid": os.getpid(),
-                    "host": socket.gethostname(),
-                    "token": self.token,
-                    "started_epoch": time.time(),
-                }
+                owner = build_lock_owner_metadata(
+                    schema="claude-obsidian.capture-lock.v1",
+                    token=self.token,
+                    root_fd=root_fd,
+                    flock_held=self._advisory_locked,
+                )
+                def _close_lock_fd() -> None:
+                    if self._lock_fd is not None:
+                        os.close(self._lock_fd)
+                        self._lock_fd = None
+
                 try:
                     _write_lock_owner_at(lock_fd, owner)
                 except Exception as exc:
                     try:
-                        _remove_lock_directory_at(parent_fd, "queue.lock", lock_fd)
+                        _remove_lock_directory_at(
+                            parent_fd,
+                            "queue.lock",
+                            lock_fd,
+                            close_before_rmdir=_close_lock_fd,
+                        )
                     except (OSError, _LockIdentityChanged):
                         pass
                     raise CaptureError(
@@ -1705,8 +1727,18 @@ class CaptureQueueLock:
                 raise CaptureConflict(
                     "QUEUE_LOCK_OWNERSHIP_LOST", "capture queue lock owner changed"
                 )
+            def _close_lock_fd() -> None:
+                if self._lock_fd is not None:
+                    os.close(self._lock_fd)
+                    self._lock_fd = None
+
             try:
-                _remove_lock_directory_at(parent_fd, "queue.lock", lock_fd)
+                _remove_lock_directory_at(
+                    parent_fd,
+                    "queue.lock",
+                    lock_fd,
+                    close_before_rmdir=_close_lock_fd,
+                )
             except _LockIdentityChanged as exc:
                 raise CaptureConflict(
                     "QUEUE_LOCK_OWNERSHIP_LOST",
@@ -1740,7 +1772,11 @@ class CaptureQueue:
         force_stale_lock: bool = False,
     ):
         self.vault_root = canonical(vault_root)
-        self.runtime = _safe_runtime_dir(self.vault_root)
+        if not self.vault_root.is_dir():
+            raise CaptureValidationError(
+                "VAULT_MISSING", f"vault is not a directory: {self.vault_root}"
+            )
+        self.runtime = self.vault_root / ".vault-meta" / "capture"
         self.path = self.runtime / "queue.json"
         self.backup_path = self.runtime / "queue.previous.json"
         self.timeout = timeout
@@ -1888,19 +1924,102 @@ class CaptureQueue:
                 self._write_runtime(runtime_fd, "queue.previous.json", current)
         self._write_runtime(runtime_fd, "queue.json", serialized)
 
+    def _read_readonly_document(self, relative: str) -> dict[str, Any] | None:
+        try:
+            raw = read_vault_regular(self.vault_root, relative, limit=MAX_QUEUE_BYTES)
+        except TransactionValidationError as exc:
+            if exc.code != "VAULT_FILE_TOO_LARGE":
+                raise
+            raise CaptureValidationError(
+                "QUEUE_SIZE_LIMIT",
+                f"capture queue exceeds the {MAX_QUEUE_BYTES}-byte limit",
+            ) from exc
+        if raw is None:
+            return None
+        try:
+            value = _strict_json_loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            raise CaptureValidationError(
+                "QUEUE_INVALID", f"cannot read capture queue: {exc}"
+            ) from exc
+        document = self._validate_document(value)
+        if len(_json_bytes(document)) > MAX_QUEUE_BYTES:
+            raise CaptureValidationError(
+                "QUEUE_SIZE_LIMIT",
+                "capture queue exceeds the canonical serialized-size limit",
+            )
+        return document
+
     def list(self, *, state: str | None = None) -> list[dict[str, Any]]:
+        """Read-only confined queue listing; never takes the write lock or mutates disk."""
+
         if state is not None and state not in QUEUE_STATES:
             raise CaptureValidationError(
                 "QUEUE_STATE_INVALID", f"unknown queue state: {state}"
             )
+        try:
+            document = self._read_readonly_document(".vault-meta/capture/queue.json")
+        except CaptureValidationError:
+            backup = self._read_readonly_document(".vault-meta/capture/queue.previous.json")
+            if backup is None:
+                raise
+            document = backup
+        if document is None:
+            document = self._empty()
+        values = [
+            entry
+            for entry in document["entries"]
+            if state is None or entry["state"] == state
+        ]
+        return cast(list[dict[str, Any]], json.loads(json.dumps(values)))
+
+    def prune(self, *, keep_last: int = 256, apply: bool = False) -> dict[str, Any]:
+        """Prune oldest terminal (completed/failed) queue entries while preserving active items."""
+
+        if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
+            raise CaptureValidationError(
+                "QUEUE_PRUNE_INVALID", "keep_last must be a non-negative integer"
+            )
+        if not apply:
+            entries = self.list()
+            terminal = [e for e in entries if e["state"] in {"completed", "failed"}]
+            to_drop = terminal[:-keep_last] if keep_last > 0 else terminal
+            return {
+                "status": "dry-run",
+                "total_entries": len(entries),
+                "prunable_count": len(to_drop),
+                "pruned_count": 0,
+                "retained_count": len(entries) - len(to_drop),
+            }
         with self._locked_runtime() as runtime_fd:
             document = self._load_locked(runtime_fd, recover=True)
-            values = [
-                entry
-                for entry in document["entries"]
-                if state is None or entry["state"] == state
+            entries = document["entries"]
+            terminal_indices = [
+                idx for idx, entry in enumerate(entries) if entry["state"] in {"completed", "failed"}
             ]
-            return cast(list[dict[str, Any]], json.loads(json.dumps(values)))
+            drop_indices = set(
+                terminal_indices[:-keep_last] if keep_last > 0 else terminal_indices
+            )
+            if not drop_indices:
+                return {
+                    "status": "noop",
+                    "total_entries": len(entries),
+                    "prunable_count": 0,
+                    "pruned_count": 0,
+                    "retained_count": len(entries),
+                }
+            document["entries"] = [
+                entry for idx, entry in enumerate(entries) if idx not in drop_indices
+            ]
+            document["revision"] = int(document["revision"]) + 1
+            self._save_locked(runtime_fd, document)
+            return {
+                "status": "pruned",
+                "total_entries": len(entries),
+                "prunable_count": len(drop_indices),
+                "pruned_count": len(drop_indices),
+                "retained_count": len(document["entries"]),
+            }
 
     def enqueue(
         self,
@@ -1971,6 +2090,24 @@ class CaptureQueue:
             document = self._load_locked(runtime_fd, recover=True)
             for entry in document["entries"]:
                 if entry["idempotency_key"] == key:
+                    same_adapter = entry["adapter"] == adapter
+                    same_identity = (
+                        entry["source_sha256"] == source_sha256
+                        if (
+                            idempotency_key is None
+                            and source_sha256 is not None
+                            and entry["source_sha256"] is not None
+                        )
+                        else (
+                            entry["source"] == source
+                            and entry["source_sha256"] == source_sha256
+                        )
+                    )
+                    if not (same_adapter and same_identity):
+                        raise CaptureConflict(
+                            "QUEUE_IDEMPOTENCY_CONFLICT",
+                            f"idempotency key already bound to different payload: {key}",
+                        )
                     return cast(dict[str, Any], json.loads(json.dumps(entry)))
             now = _utc_now()
             item_id = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
@@ -2091,7 +2228,16 @@ class CaptureQueue:
         *,
         retryable: bool = True,
     ) -> dict[str, Any]:
-        if not isinstance(error, str) or not error or len(error) > 4096:
+        if not isinstance(error, str):
+            raise CaptureValidationError(
+                "QUEUE_ERROR_INVALID", "error must be a bounded non-empty string"
+            )
+        normalized_error = re.sub(r"[\r\n\t]+", " ", error).strip()
+        if (
+            not normalized_error
+            or len(normalized_error) > 4096
+            or any(unicodedata.category(char).startswith("C") for char in normalized_error)
+        ):
             raise CaptureValidationError(
                 "QUEUE_ERROR_INVALID", "error must be a bounded non-empty string"
             )
@@ -2099,7 +2245,7 @@ class CaptureQueue:
             document = self._load_locked(runtime_fd, recover=True)
             entry = self._entry(document, item_id)
             self._assert_claim(entry, token)
-            desired = {"message": error, "retryable": bool(retryable)}
+            desired = {"message": normalized_error, "retryable": bool(retryable)}
             if entry["state"] == "failed":
                 if entry.get("error") != desired:
                     raise CaptureConflict(

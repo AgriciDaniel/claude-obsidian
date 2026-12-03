@@ -8,10 +8,10 @@ exists, and how to unstick WSL when it misbehaves.
 
 | Capability | WSL / Linux / macOS | Native Windows (incl. Git Bash) |
 |---|---|---|
-| Inspection, dry-run previews, retrieval | Yes | Yes |
+| Inspection, dry-run previews, retrieval, read-only `capture queue list` | Yes | Yes |
 | Vault writes (`transaction apply`, `init`, `adopt`, `migrate`, `capture apply`, `mode set`) | Yes | No: refused with `UNSUPPORTED_PLATFORM` |
-| Capture queue commands (including read-only `capture queue list`) | Yes | No: currently refused; tracked in [#151](https://github.com/AgriciDaniel/claude-obsidian/issues/151) |
-| Git checkpoints (`checkpoint`) | Linux and macOS only | No |
+| Mutating capture queue commands (`enqueue`, `claim`, `complete`, `fail`, `prune`) | Yes | No: refused with `UNSUPPORTED_PLATFORM`; tracked in [#151](https://github.com/AgriciDaniel/claude-obsidian/issues/151) |
+| Git checkpoints (`checkpoint`) | Yes (WSL, Linux, and macOS) | No |
 | Bash setup scripts and shell test suites | Yes | No (POSIX-only) |
 | Claude Code hooks (`SessionStart`, `Stop`) | Yes (works out of the box) | Partial: requires `python3` on `PATH`; see [below](#claude-code-hooks-and-python3-on-windows) |
 
@@ -72,6 +72,7 @@ roughly in the order worth trying:
 | WSL worked before and stopped after an update or software change | Do not assume a cause. Update Windows and WSL, then follow Microsoft's WSL troubleshooting flow. |
 | Approval hash from a native dry-run fails inside WSL with `PLAN_CHANGED` | By design: the approval hash binds the reviewing environment's filesystem identity. Run the dry-run review inside WSL when the apply will happen there; a natively produced `approved_plan_sha256` cannot be replayed from WSL. |
 | Writes fail with `UNSAFE_VAULT_IDENTITY` mentioning stable file identity | The vault sits on FAT/exFAT or an unsupported network share. Move it to NTFS, or keep it inside the WSL filesystem. |
+| Empty stray operation directories appear at the vault root on `/mnt/c` with iCloud Drive or cloud sync | WSL2 DrvFs (`/mnt/c`) plus desktop cloud-sync clients (such as iCloud Drive for Windows) can race directory renames and leave empty folders matching `.vault-meta/transactions/<op_id>` ([#181](https://github.com/AgriciDaniel/claude-obsidian/issues/181)). Run `claude-obsidian doctor` to spot `stray_operation_dirs`, verify they are empty before deleting, and move active vaults off `/mnt/c` cloud-synced folders into native WSL storage. |
 
 WSL troubleshooting checklist:
 

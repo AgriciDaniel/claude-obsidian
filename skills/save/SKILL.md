@@ -109,8 +109,8 @@ the same bundle must be linked from an active catalog write that is also
 declared in `workflow.catalogs`: list `wiki/index.md` beside the new MOC, or
 link it from an existing declared MOC. An undeclared index write does not
 count. Log and hot-cache writes remain required; keep the hot cache at most
-500 words and 32 KiB. See the
-[workflow acceptance guide](../../docs/workflow-acceptance.md).
+500 words and 8 KiB. See `$PRODUCT_ROOT/docs/workflow-acceptance.md` for the
+workflow acceptance guide.
 
 Show the note title, destination, create/replace modes, and changed paths after
 inspection. Apply only the reviewed scope. Report the resulting operation ID and

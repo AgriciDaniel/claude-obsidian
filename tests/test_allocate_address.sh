@@ -21,6 +21,14 @@ address: c-000500
 EOF
 [ "$(bash "$ALLOC" --vault "$TMP" --peek)" = "501" ]
 
+cat > "$TMP/wiki/Legacy.md" <<'EOF'
+---
+address: l-000600
+---
+# Legacy
+EOF
+[ "$(bash "$ALLOC" --vault "$TMP" --peek)" = "601" ]
+
 set +e
 bash "$ALLOC" --vault "$TMP" allocate > /dev/null 2> "$TMP/error"
 rc=$?

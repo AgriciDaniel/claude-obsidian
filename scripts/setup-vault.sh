@@ -144,7 +144,7 @@ fi
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE="$PLUGIN_ROOT/scripts/claude-obsidian.py"
-VAULT="${VAULT_INPUT:-${POSITIONAL_VAULT:-$PWD}}"
+EXPLICIT_VAULT="${VAULT_INPUT:-$POSITIONAL_VAULT}"
 
 if [ "$MODE" = "check" ]; then
   $ACTION_EXPLICIT && fail_usage "--check cannot be combined with --init or --adopt"
@@ -153,8 +153,13 @@ if [ "$MODE" = "check" ]; then
     "--check cannot be combined with --approved-plan-sha256"
   [ -z "$GENERATED_AT" ] || fail_usage "--check cannot be combined with --generated-at"
   [ -z "$OPERATION_ID" ] || fail_usage "--check cannot be combined with --operation-id"
-  exec python3 "$CORE" doctor --vault "$VAULT"
+  if [ -n "$EXPLICIT_VAULT" ]; then
+    exec python3 "$CORE" doctor --vault "$EXPLICIT_VAULT"
+  fi
+  exec python3 "$CORE" doctor
 fi
+
+VAULT="${EXPLICIT_VAULT:-$PWD}"
 
 if [ "$ACTION" = "auto" ]; then
   if [ -d "$VAULT" ]; then

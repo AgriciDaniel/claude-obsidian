@@ -19,6 +19,18 @@ A typical user-vault ignore policy includes:
 .trash/
 .DS_Store
 .vault-meta/
+.mcp.json
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+.git-credentials
 ```
 
 Transaction bundles, recovery journals, queues, and derived chunks may contain

@@ -26,11 +26,20 @@ class SetupWrapperTests(unittest.TestCase):
         return vault
 
     def invoke(
-        self, script: Path, vault: Path, *arguments: str
+        self,
+        script: Path,
+        vault: Path,
+        *arguments: str,
+        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        environment = os.environ.copy()
+        environment.pop("CLAUDE_OBSIDIAN_VAULT", None)
+        if env:
+            environment.update(env)
         return subprocess.run(
             ["bash", str(script), *arguments],
             cwd=vault,
+            env=environment,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -38,7 +47,10 @@ class SetupWrapperTests(unittest.TestCase):
         )
 
     def fake_core_invocation(
-        self, parent: Path, *arguments: str
+        self,
+        parent: Path,
+        *arguments: str,
+        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         fake_bin = parent / "fake-bin"
         fake_bin.mkdir(exist_ok=True)
@@ -49,6 +61,9 @@ class SetupWrapperTests(unittest.TestCase):
         )
         fake_python.chmod(0o755)
         environment = os.environ.copy()
+        environment.pop("CLAUDE_OBSIDIAN_VAULT", None)
+        if env:
+            environment.update(env)
         environment["PATH"] = f"{fake_bin}{os.pathsep}{environment.get('PATH', '')}"
         return subprocess.run(
             ["bash", str(SETUP_VAULT), *arguments],
@@ -100,6 +115,13 @@ class SetupWrapperTests(unittest.TestCase):
             self.assertEqual(
                 ["doctor", "--vault", str(existing)],
                 check.stdout.splitlines()[1:],
+            )
+
+            implicit_check = self.fake_core_invocation(base, "--check")
+            self.assertEqual(0, implicit_check.returncode, implicit_check.stderr)
+            self.assertEqual(
+                ["doctor"],
+                implicit_check.stdout.splitlines()[1:],
             )
 
             applied = self.fake_core_invocation(
@@ -160,7 +182,12 @@ class SetupWrapperTests(unittest.TestCase):
             self.assertEqual(4, len(missing_payload["missing_paths"]))
             self.assertFalse((vault / ".vault-meta").exists())
 
-            common = ("--generated-at", "2026-07-11T12:00:00Z")
+            common = (
+                "--generated-at",
+                "2026-07-11T12:00:00Z",
+                "--operation-id",
+                "dragonscale-roundtrip-01",
+            )
             preview = self.invoke(DRAGONSCALE, vault, *common)
             approval = json.loads(preview.stdout)["approved_plan_sha256"]
             applied = self.invoke(
@@ -184,6 +211,8 @@ class SetupWrapperTests(unittest.TestCase):
                 "para",
                 "--generated-at",
                 "2026-07-11T12:00:00Z",
+                "--operation-id",
+                "mode-roundtrip-01",
             )
             preview = self.invoke(MODE, vault, *common)
             self.assertEqual(0, preview.returncode, preview.stderr)
@@ -201,6 +230,24 @@ class SetupWrapperTests(unittest.TestCase):
                 (vault / ".vault-meta/mode.json").read_text(encoding="utf-8")
             )
             self.assertEqual("para", mode["mode"])
+
+    def test_setup_vault_check_honors_claude_obsidian_vault_env(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            vault = self.vault(base)
+            outside = base / "outside"
+            outside.mkdir()
+            result = self.invoke(
+                SETUP_VAULT,
+                outside,
+                "--check",
+                env={"CLAUDE_OBSIDIAN_VAULT": str(vault)},
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(str(vault.resolve()), payload["vault_root"])
+            self.assertEqual("environment", payload["selection_source"])
 
 
 if __name__ == "__main__":

@@ -977,6 +977,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(workflow_module._links_to('[[' * 50000, 'wiki/x.md', 'wiki/index.md'))
         self.assertLess(time.monotonic() - started, 5.0)
 
+    def test_catalog_wikilink_handles_table_escaped_pipe_alias(self):
+        from claude_obsidian import workflow as workflow_module
+        table = "| Page | Notes |\n| --- | --- |\n| [[concepts/Alpha\\|Alpha Display]] | ok |\n"
+        self.assertTrue(
+            workflow_module._links_to(table, 'wiki/concepts/Alpha.md', 'wiki/index.md')
+        )
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

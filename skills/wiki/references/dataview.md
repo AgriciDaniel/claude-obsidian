@@ -22,7 +22,7 @@ Dataview's `file` fields are not Bases formula syntax.
 The query is a declarative display example, not a Python executable test. Offline
 checks validate its source scope and referenced properties against shipped
 fixture notes. Native Dataview rendering still requires the plugin and a
-versioned app observation; see [native-conformance.md](../../../docs/native-conformance.md).
+versioned app observation; see `$PRODUCT_ROOT/docs/native-conformance.md`.
 
 Do not execute `dataviewjs` or imported queries during ingestion or normal
 query/lint work. Preserve existing DQL and executable blocks byte-for-byte on

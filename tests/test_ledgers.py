@@ -432,6 +432,7 @@ def test_migration_original_plan_rejects_uninspectable_locator() -> None:
             *,
             root_fd: int | None = None,
             meta_fd: int | None = None,
+            existing: bool = False,
         ) -> str | None:
             if relative == locator:
                 raise PermissionError("synthetic permission denial")
@@ -440,6 +441,7 @@ def test_migration_original_plan_rejects_uninspectable_locator() -> None:
                 relative,
                 root_fd=root_fd,
                 meta_fd=meta_fd,
+                existing=existing,
             )
 
         transaction_module._safe_hash = denied_safe_hash

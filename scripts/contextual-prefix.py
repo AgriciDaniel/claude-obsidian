@@ -79,6 +79,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import stat
 import time
 import unicodedata
@@ -95,15 +96,19 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.errors import TerminationRequested
 from claude_obsidian.json_utils import strict_json_loads
+from claude_obsidian.locks import guard_termination
 from claude_obsidian.ollama import (
     NoRedirectHandler,
     OllamaLocalProofError,
     normalize_model_digest,
+    normalize_ollama_url,
     open_direct,
     prove_local_model,
     read_json_object,
     validate_model_response,
+    validate_ollama_model_name,
 )
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.url_safety import url_credential_issue
@@ -412,8 +417,89 @@ def chunk_record_matches(
     )
 
 
-def stale_chunks_for_page(page_path, chunk_dir, active_paths, *, meta_fd=None):
+def build_chunk_page_index(*, meta_fd=None):
+    """Index existing chunk files once per run so stale detection is O(C) not O(P*C)."""
+    by_dir = {}
+    by_page = {}
+    owner_by_path = {}
+    untrusted = set()
+    if meta_fd is None:
+        if not CHUNKS_DIR.is_dir():
+            return {
+                "by_dir": by_dir,
+                "by_page": by_page,
+                "owner_by_path": owner_by_path,
+                "untrusted": untrusted,
+            }
+        candidates = list(CHUNKS_DIR.glob("*/chunk-*.json"))
+        chunks_root = CHUNKS_DIR.resolve()
+    else:
+        candidates = _pinned_chunk_paths(meta_fd)
+        chunks_root = None
+
+    for candidate in candidates:
+        by_dir.setdefault(candidate.parent, set()).add(candidate)
+        if meta_fd is None:
+            if candidate.is_symlink():
+                untrusted.add(candidate)
+                continue
+            try:
+                candidate.resolve(strict=True).relative_to(chunks_root)
+            except (OSError, ValueError):
+                untrusted.add(candidate)
+                continue
+        try:
+            record = (
+                strict_json_loads(candidate.read_text(encoding="utf-8"))
+                if meta_fd is None
+                else _read_pinned_runtime(candidate, meta_fd)
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError, TransactionError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        owner = record.get("page_path")
+        if isinstance(owner, str) and owner:
+            by_page.setdefault(owner, set()).add(candidate)
+            owner_by_path[candidate] = owner
+    return {
+        "by_dir": by_dir,
+        "by_page": by_page,
+        "owner_by_path": owner_by_path,
+        "untrusted": untrusted,
+    }
+
+
+def _record_chunk_written(chunk_index, chunk_path, page_rel):
+    """Keep incremental chunk index consistent when a path is written or reassigned."""
+    old_owner = chunk_index["owner_by_path"].get(chunk_path)
+    if old_owner is not None and old_owner != page_rel:
+        chunk_index["by_page"].get(old_owner, set()).discard(chunk_path)
+    chunk_index["owner_by_path"][chunk_path] = page_rel
+    chunk_index["by_dir"].setdefault(chunk_path.parent, set()).add(chunk_path)
+    chunk_index["by_page"].setdefault(page_rel, set()).add(chunk_path)
+    chunk_index["untrusted"].discard(chunk_path)
+
+
+def _record_chunk_removed(chunk_index, stale_path, page_rel):
+    """Evict a deleted chunk from every index map, including any prior owner."""
+    old_owner = chunk_index["owner_by_path"].pop(stale_path, None)
+    if old_owner is not None:
+        chunk_index["by_page"].get(old_owner, set()).discard(stale_path)
+    chunk_index["by_page"].get(page_rel, set()).discard(stale_path)
+    chunk_index["by_dir"].get(stale_path.parent, set()).discard(stale_path)
+    chunk_index["untrusted"].discard(stale_path)
+
+
+def stale_chunks_for_page(page_path, chunk_dir, active_paths, *, meta_fd=None, chunk_index=None):
     """Find surplus chunks for a page, including records under an old address."""
+    if chunk_index is not None:
+        stale = (
+            set(chunk_index["by_dir"].get(chunk_dir, ()))
+            | set(chunk_index["by_page"].get(page_path, ()))
+            | set(chunk_index["untrusted"])
+        ) - active_paths
+        return stale
     if meta_fd is None:
         stale = set(chunk_dir.glob("chunk-*.json")) - active_paths
         if not CHUNKS_DIR.is_dir():
@@ -496,6 +582,28 @@ def reconcile_chunk_store(active_paths, peek=False, *, meta_fd=None):
     return remove_stale_chunks(stale, peek=peek, meta_fd=meta_fd)
 
 
+def _vault_relative_path(path: Path) -> Path:
+    """Return ``path`` relative to ``VAULT_ROOT`` without resolving in-vault symlinks.
+
+    When the vault sits under a symlinked system ancestor (such as macOS ``/var`` ->
+    ``/private/var`` or a symlinked home/Documents folder), match the shallowest
+    ancestor of ``path`` that resolves to ``VAULT_ROOT`` so interior and leaf
+    symlinks inside the vault remain intact for confinement checks.
+    """
+    try:
+        return path.relative_to(VAULT_ROOT)
+    except ValueError:
+        pass
+    if path.is_absolute():
+        for ancestor in reversed(path.parents):
+            try:
+                if ancestor.resolve() == VAULT_ROOT:
+                    return path.relative_to(ancestor)
+            except OSError:
+                continue
+    return path.relative_to(VAULT_ROOT)
+
+
 def read_page(path, *, root_fd=None):
     if root_fd is None:
         if not path.is_file():
@@ -506,7 +614,7 @@ def read_page(path, *, root_fd=None):
         raw = path.read_bytes()
         return _decode_page_utf8(raw, path)
     try:
-        relative = path.relative_to(VAULT_ROOT).as_posix()
+        relative = _vault_relative_path(path).as_posix()
         raw = read_vault_regular(
             VAULT_ROOT,
             relative,
@@ -551,7 +659,7 @@ def derive_synthetic_address(page_path):
     the historical six-hex form. Distinct from allocator addresses; used only
     for derived chunk filing.
     """
-    rel = page_path.relative_to(VAULT_ROOT).as_posix()
+    rel = _vault_relative_path(page_path).as_posix()
     return "syn-" + hashlib.sha256(rel.encode("utf-8")).hexdigest()
 
 
@@ -564,8 +672,8 @@ def preflight_unique_addresses(page_paths, *, root_fd=None):
         address = fm.get("address") or derive_synthetic_address(page_path)
         prior = seen.get(address)
         if prior is not None:
-            first = prior.relative_to(VAULT_ROOT).as_posix()
-            second = page_path.relative_to(VAULT_ROOT).as_posix()
+            first = _vault_relative_path(prior).as_posix()
+            second = _vault_relative_path(page_path).as_posix()
             log(
                 f"ERR: duplicate page address {address}: {first} and {second}; "
                 "no chunks were changed"
@@ -805,8 +913,13 @@ def _anthropic_payload(page_title, page_body, chunk_text, *, model=None, envelop
         key: value for key, value in profile.items() if key != "cache_min_tokens"
     }
     payload.update({
-        "system": [{"type": "text", "text": system_msg}, page_block],
-        "messages": [{"role": "user", "content": chunk_data}],
+        "system": [{"type": "text", "text": system_msg}],
+        "messages": [
+            {
+                "role": "user",
+                "content": [page_block, {"type": "text", "text": chunk_data}],
+            }
+        ],
     })
     return payload
 
@@ -890,34 +1003,18 @@ def anthropic_api_prefix(
 
 
 def validate_ollama_config(url, model, *, allow_remote=False):
-    """Apply the existing localhost guard, with an exact root endpoint policy."""
-    if not isinstance(allow_remote, bool):
-        raise ValueError("remote Ollama consent must be a boolean")
-    if not isinstance(url, str) or any(ord(character) < 33 for character in url):
-        raise ValueError("Ollama URL contains whitespace or controls")
-    try:
-        parsed = urllib.parse.urlsplit(url)
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError("invalid Ollama URL") from exc
-    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
-            or url_credential_issue(parsed) or parsed.query or parsed.fragment
-            or parsed.path not in {"", "/"}):
-        raise ValueError("Ollama URL must be a credential-free HTTP(S) root without query or fragment")
-    host = parsed.hostname.lower()
-    if host == "localhost":
-        host = "127.0.0.1"
-    if host not in {"127.0.0.1", "::1"} and not allow_remote:
-        raise ValueError("remote Ollama URL requires --allow-remote-ollama")
-    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*:[A-Za-z0-9][A-Za-z0-9._-]*", model):
-        raise ValueError("local Ollama requires an explicit model:tag")
-    if "cloud" in model.rsplit(":", 1)[1].lower():
-        raise ValueError("cloud model tags are unavailable in local prefix mode")
-    netloc = f"[{host}]" if ":" in host else host
-    if port is not None:
-        netloc += f":{port}"
-    return {"url": urllib.parse.urlunsplit((parsed.scheme, netloc, "", "", "")),
-            "model": model, "allow_remote": bool(allow_remote)}
+    """Apply the shared localhost guard, with an exact root endpoint policy."""
+    normalized_url = normalize_ollama_url(
+        url, allow_remote=allow_remote, allow_base_path=False
+    )
+    validated_model = validate_ollama_model_name(
+        model, require_explicit_tag=True, forbid_cloud=True
+    )
+    return {
+        "url": normalized_url,
+        "model": validated_model,
+        "allow_remote": bool(allow_remote),
+    }
 
 
 def _ollama_json(config, endpoint, payload=None):
@@ -1168,6 +1265,7 @@ def process_page(
     root_fd=None,
     meta_fd=None,
     ollama_request=None,
+    chunk_index=None,
 ):
     body = read_page(page_path, root_fd=root_fd)
     fm, content = parse_frontmatter(body)
@@ -1183,7 +1281,7 @@ def process_page(
     tier = pick_prefix_tier(force_synthetic, allow_egress=allow_egress, local_ollama=local_ollama)
     prefix_profile = prefix_profile_for(tier, anthropic_model=anthropic_model, ollama_config=ollama_config)
     progress = (progress_label + " ") if progress_label else ""
-    page_rel = str(page_path.relative_to(VAULT_ROOT))
+    page_rel = _vault_relative_path(page_path).as_posix()
     # Local mode without a current proof (preflight failed, or peek skipped
     # it): no request can be made, so existing records from the same local
     # endpoint and model stay authoritative for unchanged chunks.
@@ -1249,6 +1347,7 @@ def process_page(
         chunk_dir,
         active_paths,
         meta_fd=meta_fd,
+        chunk_index=chunk_index,
     )
     if not chunks:
         if stale_paths and not peek:
@@ -1258,6 +1357,9 @@ def process_page(
             f"(empty after frontmatter strip). Removing derived chunks for this page."
         )
         removed = remove_stale_chunks(stale_paths, peek=peek, meta_fd=meta_fd)
+        if chunk_index is not None and not peek:
+            for stale_path in stale_paths:
+                _record_chunk_removed(chunk_index, stale_path, page_rel)
         return {
             "address": address,
             "written": [],
@@ -1396,6 +1498,11 @@ def process_page(
         written.append(chunk_path.name)
 
     removed = remove_stale_chunks(stale_paths, peek=peek, meta_fd=meta_fd)
+    if chunk_index is not None and not peek:
+        for chunk_path, _data in staged:
+            _record_chunk_written(chunk_index, chunk_path, page_rel)
+        for stale_path in stale_paths:
+            _record_chunk_removed(chunk_index, stale_path, page_rel)
     log(
         f"   wrote={len(written)}  skipped(unchanged)={skipped}  removed(stale)={removed}"
     )
@@ -1470,6 +1577,7 @@ def process_selection(args, pages, *, root_fd=None, meta_fd=None):
     total_skipped = 0
     total_removed = 0
     active_paths = set()
+    chunk_index = build_chunk_page_index(meta_fd=meta_fd)
     for i, page in enumerate(files, 1):
         result = process_page(
             page,
@@ -1485,6 +1593,7 @@ def process_selection(args, pages, *, root_fd=None, meta_fd=None):
             root_fd=root_fd,
             meta_fd=meta_fd,
             ollama_request=ollama_request,
+            chunk_index=chunk_index,
         )
         total_written += len(result["written"])
         total_skipped += result["skipped"]
@@ -1619,7 +1728,7 @@ def main():
             )
             return EXIT_USAGE
         try:
-            _safe_vault_path(VAULT_ROOT, pages[0].relative_to(VAULT_ROOT).as_posix())
+            _safe_vault_path(VAULT_ROOT, _vault_relative_path(pages[0]).as_posix())
         except (ValueError, TransactionError) as exc:
             log(f"ERR: explicit page path may not traverse symlinks: {exc}")
             return EXIT_USAGE
@@ -1638,7 +1747,7 @@ def main():
         # Prefix generation and BM25 publication share the vault-wide writer
         # lock. This prevents an index builder from observing and publishing a
         # partially reconciled chunk generation.
-        with MutationLock(VAULT_ROOT, timeout=0.0) as mutation_lock:
+        with guard_termination(), MutationLock(VAULT_ROOT, timeout=0.0) as mutation_lock:
             root_fd = mutation_lock.duplicate_root_fd()
             meta_fd = mutation_lock.duplicate_parent_fd()
             try:
@@ -1654,6 +1763,9 @@ def main():
     except TransactionError as exc:
         log(f"ERR {exc.code}: {exc}")
         return EXIT_LOCK
+    except TerminationRequested as exc:
+        log(f"ERR TERMINATED: {exc}")
+        return 128 + int(getattr(signal, "SIGTERM", 15))
 
 
 if __name__ == "__main__":

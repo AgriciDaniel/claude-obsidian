@@ -262,6 +262,87 @@ def test_platform_flag_helpers_degrade_without_posix_flags() -> None:
     assert not is_same_object(fake_real, fake_zero)
 
 
+def test_workspace_config_rejects_deeply_nested_json_cleanly() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        project = Path(td) / "project"
+        project.mkdir()
+        nested = "[" * 2000 + "]" * 2000
+        (project / ".claude-obsidian.json").write_text(nested, encoding="utf-8")
+        try:
+            resolve_vault_root(start=project, environ={}, plugin_root=Path(td) / "plugin")
+        except VaultSelectionError as exc:
+            assert exc.code == "INVALID_WORKSPACE_CONFIG", exc.code
+        else:
+            raise AssertionError("deeply nested workspace config must raise VaultSelectionError")
+
+
+def test_read_confined_regular_bytes_handles_symlinked_root_with_absolute_path() -> None:
+    from claude_obsidian.fs_confined import read_confined_regular_bytes
+
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        real_root = base / "real-vault"
+        real_root.mkdir()
+        (real_root / "note.md").write_text("hello\n", encoding="utf-8")
+        alias_root = base / "alias-vault"
+        alias_root.symlink_to(real_root, target_is_directory=True)
+        # Absolute path built from the symlinked root must resolve inside it.
+        data = read_confined_regular_bytes(alias_root, alias_root / "note.md", limit=1024)
+        assert data == b"hello\n", data
+        # Interior symlinks inside the vault must still fail closed.
+        outside = base / "outside.md"
+        outside.write_text("secret\n", encoding="utf-8")
+        (real_root / "escape.md").symlink_to(outside)
+        assert (
+            read_confined_regular_bytes(alias_root, alias_root / "escape.md", limit=1024)
+            is None
+        )
+
+
+def test_locks_process_alive_returns_indeterminate_on_windows() -> None:
+    import claude_obsidian.locks as locks_module
+
+    saved_name = locks_module.os.name
+    try:
+        locks_module.os.name = "nt"
+        assert locks_module.process_alive(os.getpid()) is None
+    finally:
+        locks_module.os.name = saved_name
+
+
+def test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors() -> None:
+    import errno
+    from unittest import mock
+    from claude_obsidian.fs_confined import fsync_directory_fd
+
+    with tempfile.TemporaryDirectory() as td:
+        if os.name != "nt" and hasattr(os, "O_DIRECTORY"):
+            fd = os.open(td, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fsync_directory_fd(fd)
+            finally:
+                os.close(fd)
+
+    for name in ("EINVAL", "ENOTSUP", "EOPNOTSUPP", "EROFS"):
+        code = getattr(errno, name, None)
+        if code is None:
+            continue
+        with mock.patch("claude_obsidian.fs_confined.os.fsync", side_effect=OSError(code, name)):
+            fsync_directory_fd(3)
+
+    for name in ("EIO", "ENOSPC"):
+        code = getattr(errno, name, None)
+        if code is None:
+            continue
+        with mock.patch("claude_obsidian.fs_confined.os.fsync", side_effect=OSError(code, name)):
+            try:
+                fsync_directory_fd(3)
+            except OSError as exc:
+                assert exc.errno == code, (name, exc.errno)
+            else:
+                raise AssertionError(f"fsync_directory_fd must propagate {name}")
+
+
 def main() -> None:
     test_precedence_and_config()
     test_plugin_root_rejected_implicitly_and_explicitly()
@@ -273,6 +354,10 @@ def main() -> None:
     test_workspace_config_rejects_ambiguous_or_nonregular_authority()
     test_product_tree_exclusion_uses_portable_case_and_unicode_identity()
     test_platform_flag_helpers_degrade_without_posix_flags()
+    test_workspace_config_rejects_deeply_nested_json_cleanly()
+    test_read_confined_regular_bytes_handles_symlinked_root_with_absolute_path()
+    test_locks_process_alive_returns_indeterminate_on_windows()
+    test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors()
     print("All path tests passed.")
 
 

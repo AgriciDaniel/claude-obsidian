@@ -30,7 +30,8 @@ vault at or above the current directory. Fail closed when no vault is selected.
    `CLAUDE.md` when present; release artifacts intentionally omit it.
 2. Read the selected skill completely.
 3. Read only the references that skill routes to.
-4. Resolve the user vault. If `wiki/hot.md` exists, read it silently.
+4. Only after the user invokes a vault workflow, resolve the user vault and read
+   `wiki/hot.md` when present (never read vault files unsolicited at session start).
 5. For a new vault, run `python3 scripts/claude-obsidian.py init PATH` first;
    apply only after reviewing the dry run. Use `adopt` for an existing vault.
 

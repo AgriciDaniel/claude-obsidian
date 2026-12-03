@@ -6,6 +6,8 @@ import argparse
 import hmac
 import json
 import os
+import shlex
+import signal
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -27,12 +29,18 @@ from .capture import (
 )
 from .checkpoint import checkpoint_operation
 from .contracts import evaluate_capabilities, validate_contracts
+from .errors import TerminationRequested
 from .extensions import dragonscale_bundle
 from .gates import evaluate_release_gates
 from .hook_adapter import emit_session_start, emit_stop_status, force_utf8_stdio
 from .ledgers import LedgerValidationError, migration_bundle, strict_json_loads
 from .lint_engine import lint_vault, render_markdown
-from .mode_config import validate_mode_folders
+from .mode_config import (
+    DEFAULT_MODE_CONFIG,
+    VALID_MODES as MODE_NAMES,
+    ZETTEL_ID_FORMAT,
+    validate_mode_folders,
+)
 from .package_validation import validate_package
 from .paths import (
     VaultSelection,
@@ -49,6 +57,7 @@ from .transaction import (
     _require_write_platform,
     apply_bundle,
     inspect_bundle,
+    prune_transactions,
     read_vault_regular,
     recover_incomplete,
     sha256_bytes,
@@ -71,14 +80,22 @@ def _emit(value: Any, *, pretty: bool = True) -> None:
 
 
 def _approval_fields(
-    vault_root: Path, operation: dict[str, Any], generated_at: str
+    vault_root: Path,
+    operation: dict[str, Any],
+    generated_at: str,
+    *,
+    plan: dict[str, Any] | None = None,
 ) -> dict[str, str]:
-    approval_hash = str(inspect_bundle(vault_root, operation)["approval_sha256"])
+    reviewed = plan if plan is not None else inspect_bundle(vault_root, operation)
+    approval_hash = str(reviewed["approval_sha256"])
+    operation_id = str(operation["operation_id"])
     return {
         "approved_plan_sha256": approval_hash,
         "generated_at": generated_at,
+        "operation_id": operation_id,
         "approval_hint": (
-            "review the operation, then repeat the exact pinned command with "
+            "review the operation, then repeat the command with "
+            f"--generated-at {shlex.quote(generated_at)} --operation-id {operation_id} "
             f"--approved-plan-sha256 {approval_hash} --apply"
         ),
     }
@@ -144,6 +161,42 @@ def _plain_directory_state(path: Path) -> bool | None:
     return True
 
 
+def _find_stray_operation_dirs(root: Path, metadata: Path) -> list[str]:
+    """Detect empty stray dirs at vault root or .vault-meta/ matching a known op_id (#181)."""
+
+    tx_root = metadata / "transactions"
+    if not _plain_directory_state(tx_root):
+        return []
+    try:
+        with os.scandir(tx_root) as tx_entries:
+            op_names = {
+                entry.name
+                for entry in tx_entries
+                if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+            }
+    except OSError:
+        return []
+    if not op_names:
+        return []
+    strays: list[str] = []
+    for base, prefix in ((root, ""), (metadata, ".vault-meta/")):
+        try:
+            with os.scandir(base) as entries:
+                for entry in entries:
+                    if entry.name not in op_names or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    try:
+                        with os.scandir(entry.path) as child_iter:
+                            is_empty = next(child_iter, None) is None
+                    except OSError:
+                        is_empty = False
+                    if is_empty:
+                        strays.append(f"{prefix}{entry.name}")
+        except OSError:
+            continue
+    return sorted(strays)
+
+
 def command_doctor(args: argparse.Namespace) -> int:
     selection = _selection(args)
     root = selection.root
@@ -162,6 +215,9 @@ def command_doctor(args: argparse.Namespace) -> int:
         and _plain_directory_state(metadata / "transactions") is not False
         and lock_state is not False
     )
+    stray_operation_dirs = (
+        _find_stray_operation_dirs(root, metadata) if safe_metadata else []
+    )
     checks = {
         "vault_exists": root.is_dir(),
         "obsidian_config": (root / ".obsidian").is_dir(),
@@ -171,7 +227,7 @@ def command_doctor(args: argparse.Namespace) -> int:
         "runtime_state_safe": runtime_state_safe,
         "mutation_lock_held": lock_state is True,
     }
-    report = {
+    report: dict[str, Any] = {
         "schema": "claude-obsidian.doctor.v1",
         "version": __version__,
         "vault_root": str(root),
@@ -182,6 +238,8 @@ def command_doctor(args: argparse.Namespace) -> int:
             value for key, value in checks.items() if key != "mutation_lock_held"
         ),
     }
+    if stray_operation_dirs:
+        report["stray_operation_dirs"] = stray_operation_dirs
     _emit(report)
     return 0 if report["ok"] else 1
 
@@ -230,6 +288,20 @@ def command_transaction_recover(args: argparse.Namespace) -> int:
 def command_transaction_inspect(args: argparse.Namespace) -> int:
     selection = _selection(args)
     _emit(inspect_bundle(selection.root, args.bundle))
+    return 0
+
+
+def command_transaction_prune(args: argparse.Namespace) -> int:
+    selection = _selection(args)
+    _emit(
+        prune_transactions(
+            selection.root,
+            keep_last=args.keep_last,
+            apply=args.apply,
+            timeout=args.timeout,
+            stale_after=args.stale_after,
+        )
+    )
     return 0
 
 
@@ -624,34 +696,9 @@ def command_capture_queue_recover(args: argparse.Namespace) -> int:
     return 0
 
 
-MODE_NAMES = ("generic", "lyt", "para", "zettelkasten")
-ZETTEL_ID_FORMAT = "YYYYMMDDHHMMSSffffff-UUID4HEX"
-DEFAULT_MODE_CONFIG: dict[str, Any] = {
-    "schema_version": 1,
-    "mode": "generic",
-    "configured_at": None,
-    "config": {
-        "lyt": {"moc_folder": "wiki/mocs/", "notes_folder": "wiki/notes/"},
-        "para": {
-            "projects_folder": "wiki/projects/",
-            "areas_folder": "wiki/areas/",
-            "resources_folder": "wiki/resources/",
-            "archives_folder": "wiki/archives/",
-        },
-        "zettelkasten": {
-            "id_format": ZETTEL_ID_FORMAT,
-            "no_folders": True,
-            "root_folder": "wiki/",
-        },
-        "generic": {
-            "sources_folder": "wiki/sources/",
-            "entities_folder": "wiki/entities/",
-            "concepts_folder": "wiki/concepts/",
-            "sessions_folder": "wiki/sessions/",
-            "questions_folder": "wiki/questions/",
-        },
-    },
-}
+def command_capture_queue_prune(args: argparse.Namespace) -> int:
+    _emit(_capture_queue(args).prune(keep_last=args.keep_last, apply=args.apply))
+    return 0
 
 
 def _load_mode_document(root: Path) -> tuple[dict[str, Any], str | None]:
@@ -737,7 +784,7 @@ def command_mode_set(args: argparse.Namespace) -> int:
                 "mode": args.mode,
                 "plan": plan,
                 "operation": operation,
-                **_approval_fields(root, operation, timestamp),
+                **_approval_fields(root, operation, timestamp, plan=plan),
             }
         )
         return 0
@@ -785,7 +832,7 @@ def command_extension_dragonscale(args: argparse.Namespace) -> int:
                 "status": "dry-run",
                 "plan": plan,
                 "operation": operation,
-                **_approval_fields(root, operation, timestamp),
+                **_approval_fields(root, operation, timestamp, plan=plan),
             }
         )
         return 0
@@ -1051,6 +1098,16 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("bundle", type=Path)
     inspect.set_defaults(handler=command_transaction_inspect)
 
+    prune_tx = transaction_commands.add_parser(
+        "prune", help="Prune oldest completed or rolled-back transaction receipts"
+    )
+    _add_vault_argument(prune_tx)
+    prune_tx.add_argument("--keep-last", type=int, default=64)
+    prune_tx.add_argument("--apply", action="store_true")
+    prune_tx.add_argument("--timeout", type=float, default=10.0)
+    prune_tx.add_argument("--stale-after", type=float, default=3600.0)
+    prune_tx.set_defaults(handler=command_transaction_prune)
+
     workflow = subcommands.add_parser('workflow', help='Inspect named workflow completeness or apply its reviewed transaction')
     workflows = workflow.add_subparsers(dest='workflow_command', required=True)
     for verb, handler in [('inspect', command_workflow_inspect), ('apply', command_workflow_apply)]:
@@ -1203,6 +1260,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--state", choices=("queued", "claimed", "completed", "failed")
     )
     queue_list.set_defaults(handler=command_capture_queue_list)
+    queue_prune = queue_commands.add_parser(
+        "prune", help="Prune oldest completed or failed queue entries"
+    )
+    _add_capture_queue_arguments(queue_prune)
+    queue_prune.add_argument("--keep-last", type=int, default=256)
+    queue_prune.add_argument("--apply", action="store_true")
+    queue_prune.set_defaults(handler=command_capture_queue_prune)
     queue_enqueue = queue_commands.add_parser("enqueue")
     _add_capture_queue_arguments(queue_enqueue)
     queue_enqueue.add_argument(
@@ -1386,3 +1450,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as exc:
         print(f"ERR OS: {exc}", file=sys.stderr)
         return 2
+    except TerminationRequested as exc:
+        print(f"ERR TERMINATED: {exc}", file=sys.stderr)
+        return 128 + int(getattr(signal, "SIGTERM", 15))

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from .json_utils import parse_finite_json_float
+from .json_utils import strict_json_loads as _strict_json_loads
 
 WORKSPACE_CONFIG = ".claude-obsidian.json"
 VAULT_SCHEMA = "claude-obsidian.workspace.v1"
@@ -181,26 +181,6 @@ def is_same_object(left: os.stat_result, right: os.stat_result) -> bool:
     if left.st_ino == 0 or right.st_ino == 0:
         return False
     return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
-
-
-def _strict_json_loads(value: str) -> object:
-    def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, item in pairs:
-            if key in result:
-                raise ValueError(f"duplicate JSON object key: {key}")
-            result[key] = item
-        return result
-
-    def reject_constant(constant: str) -> None:
-        raise ValueError(f"non-finite JSON number is not permitted: {constant}")
-
-    return json.loads(
-        value,
-        object_pairs_hook=reject_duplicates,
-        parse_constant=reject_constant,
-        parse_float=parse_finite_json_float,
-    )
 
 
 def assert_within(
@@ -384,6 +364,27 @@ def assert_not_plugin_tree(
             "refusing to write mutable vault state into plugin templates, examples, or other product files",
         )
     return resolved
+
+
+RESERVED_WINDOWS_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "CONIN$",
+        "CONOUT$",
+        "CLOCK$",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+        "COM\u00b9",
+        "COM\u00b2",
+        "COM\u00b3",
+        "LPT\u00b9",
+        "LPT\u00b2",
+        "LPT\u00b3",
+    }
+)
 
 
 def resolve_vault_root(

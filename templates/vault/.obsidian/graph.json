@@ -1,6 +1,37 @@
 {
-  "search": "path:wiki",
+  "search": "path:wiki -[\"type\":\"meta\"] -[\"type\":\"overview\"] -path:\"wiki/meta\"",
   "showAttachments": false,
   "showArrow": true,
-  "showOrphans": false
+  "showOrphans": false,
+  "hideUnresolved": true,
+  "colorGroups": [
+    {
+      "query": "[type:concept]",
+      "color": {
+        "a": 1,
+        "rgb": 5227007
+      }
+    },
+    {
+      "query": "[type:source]",
+      "color": {
+        "a": 1,
+        "rgb": 6986069
+      }
+    },
+    {
+      "query": "[type:entity]",
+      "color": {
+        "a": 1,
+        "rgb": 12945088
+      }
+    },
+    {
+      "query": "[type:question]",
+      "color": {
+        "a": 1,
+        "rgb": 14474410
+      }
+    }
+  ]
 }

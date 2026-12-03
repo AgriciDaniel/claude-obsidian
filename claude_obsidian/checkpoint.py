@@ -16,7 +16,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .json_utils import parse_finite_json_float
+from .fs_confined import fsync_directory_fd
+from .json_utils import strict_json_loads
 from .lint_engine import lint_vault
 from .paths import canonical, directory_open_flags, read_open_flags
 from .transaction import (
@@ -136,7 +137,25 @@ def _same_as_active_root(root: Path, candidate: Path) -> bool:
     return (expected.st_dev, expected.st_ino) == (actual.st_dev, actual.st_ino)
 
 
-def _git_environment(overrides: Mapping[str, str] | None = None) -> dict[str, str]:
+_SAFE_GIT_CONFIG_FLAGS: tuple[str, ...] = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    "diff.external=",
+    "-c",
+    "core.pager=cat",
+)
+
+
+def _git_environment(
+    overrides: Mapping[str, str] | None = None,
+    *,
+    allow_global_config: bool = False,
+) -> dict[str, str]:
     environment = dict(os.environ)
     # The selected vault, not an inherited Git override, defines checkpoint scope.
     exact_overrides = {
@@ -147,15 +166,19 @@ def _git_environment(overrides: Mapping[str, str] | None = None) -> dict[str, st
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_PARAMETERS",
         "GIT_CONFIG_SYSTEM",
         "GIT_DIR",
         "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_EXEC_PATH",
+        "GIT_EXTERNAL_DIFF",
         "GIT_GRAFT_FILE",
         "GIT_INDEX_FILE",
         "GIT_NAMESPACE",
         "GIT_OBJECT_DIRECTORY",
         "GIT_REPLACE_REF_BASE",
         "GIT_SHALLOW_FILE",
+        "GIT_SSH_COMMAND",
         "GIT_WORK_TREE",
     }
     for name in list(environment):
@@ -164,11 +187,63 @@ def _git_environment(overrides: Mapping[str, str] | None = None) -> dict[str, st
         ):
             environment.pop(name, None)
     environment["GIT_LITERAL_PATHSPECS"] = "1"
-    environment["GIT_CONFIG_NOSYSTEM"] = "1"
-    environment["GIT_CONFIG_GLOBAL"] = os.devnull
+    if not allow_global_config:
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["GIT_CONFIG_GLOBAL"] = os.devnull
     if overrides:
         environment.update(overrides)
     return environment
+
+
+def _resolve_commit_identity(root: Path) -> dict[str, str]:
+    """Resolve commit author/committer identity without enabling global config for mutating Git calls."""
+
+    def read_config_value(key: str, *, local_only: bool) -> str | None:
+        args = ["config", *(["--local"] if local_only else []), "--get", key]
+        cwd, pass_fds = _descriptor_root_path(root)
+        try:
+            completed = subprocess.run(
+                ["git", *_SAFE_GIT_CONFIG_FLAGS, *args],
+                cwd=cwd,
+                pass_fds=pass_fds,
+                env=_git_environment(allow_global_config=not local_only),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise CheckpointError("GIT_FAILED", f"git command timed out: {exc}") from exc
+        if completed.returncode == 0:
+            value = completed.stdout.strip()
+            if value:
+                return value
+        return None
+
+    author_name = (
+        os.environ.get("GIT_AUTHOR_NAME", "").strip()
+        or read_config_value("user.name", local_only=True)
+        or read_config_value("user.name", local_only=False)
+    )
+    author_email = (
+        os.environ.get("GIT_AUTHOR_EMAIL", "").strip()
+        or read_config_value("user.email", local_only=True)
+        or read_config_value("user.email", local_only=False)
+    )
+    committer_name = os.environ.get("GIT_COMMITTER_NAME", "").strip() or author_name
+    committer_email = os.environ.get("GIT_COMMITTER_EMAIL", "").strip() or author_email
+    if not author_name or not author_email or not committer_name or not committer_email:
+        raise CheckpointError(
+            "GIT_IDENTITY_MISSING",
+            "Git user.name and user.email are required for checkpoints; set them via "
+            "`git config --local user.name \"Your Name\"` and `git config --local user.email \"you@example.com\"`",
+        )
+    return {
+        "GIT_AUTHOR_NAME": author_name,
+        "GIT_AUTHOR_EMAIL": author_email,
+        "GIT_COMMITTER_NAME": committer_name,
+        "GIT_COMMITTER_EMAIL": committer_email,
+    }
 
 
 def _git(
@@ -180,17 +255,20 @@ def _git(
     input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cwd, pass_fds = _descriptor_root_path(root)
-    completed = subprocess.run(
-        ["git", *arguments],
-        cwd=cwd,
-        pass_fds=pass_fds,
-        env=_git_environment(environment),
-        input=input_text,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    try:
+        completed = subprocess.run(
+            ["git", *_SAFE_GIT_CONFIG_FLAGS, *arguments],
+            cwd=cwd,
+            pass_fds=pass_fds,
+            env=_git_environment(environment),
+            input=input_text,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CheckpointError("GIT_FAILED", f"git command timed out: {exc}") from exc
     if check and completed.returncode != 0:
         message = (
             completed.stderr.strip() or completed.stdout.strip() or "git command failed"
@@ -208,19 +286,22 @@ def _git_bytes(
     input_bytes: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     cwd, pass_fds = _descriptor_root_path(root)
-    completed = subprocess.run(
-        ["git", *arguments],
-        cwd=cwd,
-        pass_fds=pass_fds,
-        env=_git_environment(environment),
-        stdin=subprocess.DEVNULL if input_bytes is None else None,
-        input=input_bytes,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=False,
-        check=False,
-        timeout=30,
-    )
+    try:
+        completed = subprocess.run(
+            ["git", *_SAFE_GIT_CONFIG_FLAGS, *arguments],
+            cwd=cwd,
+            pass_fds=pass_fds,
+            env=_git_environment(environment),
+            stdin=subprocess.DEVNULL if input_bytes is None else None,
+            input=input_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CheckpointError("GIT_FAILED", f"git command timed out: {exc}") from exc
     if check and completed.returncode != 0:
         message = (
             completed.stderr.decode("utf-8", errors="replace").strip()
@@ -297,24 +378,8 @@ def _validated_operation_id(value: Any) -> str:
 
 
 def _strict_json_object(raw: bytes, *, label: str, code: str) -> dict[str, Any]:
-    def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        value: dict[str, Any] = {}
-        for key, item in pairs:
-            if key in value:
-                raise ValueError(f"duplicate JSON key: {key}")
-            value[key] = item
-        return value
-
-    def reject_constant(constant: str) -> None:
-        raise ValueError(f"non-finite JSON number is not permitted: {constant}")
-
     try:
-        parsed = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=reject_duplicates,
-            parse_constant=reject_constant,
-            parse_float=parse_finite_json_float,
-        )
+        parsed = strict_json_loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise CheckpointError(code, f"cannot parse {label}: {exc}") from exc
     if not isinstance(parsed, dict):
@@ -487,7 +552,7 @@ class _CheckpointStore:
                 src_dir_fd=self.operation_fd,
                 dst_dir_fd=self.operation_fd,
             )
-            os.fsync(self.operation_fd)
+            fsync_directory_fd(self.operation_fd)
             self._assert_current()
         finally:
             if descriptor >= 0:
@@ -507,7 +572,7 @@ class _CheckpointStore:
             raise CheckpointError(
                 "CORRUPT_CHECKPOINT", f"cannot remove {name}: {exc}"
             ) from exc
-        os.fsync(self.operation_fd)
+        fsync_directory_fd(self.operation_fd)
         self._assert_current()
 
     def other_pending(self) -> str | None:
@@ -528,7 +593,7 @@ class _CheckpointStore:
             ) from exc
         flags = directory_open_flags()
         for name in names:
-            if name == self.operation_id:
+            if name == self.operation_id or name.startswith("."):
                 continue
             descriptor = -1
             try:
@@ -546,6 +611,75 @@ class _CheckpointStore:
                         "CORRUPT_CHECKPOINT",
                         f"unsafe pending checkpoint state: {name}",
                     )
+                # Close power-loss window between writing FINAL_NAME and
+                # unlinking PENDING_NAME: only clean up PENDING_NAME after
+                # validating FINAL_NAME JSON, schema, operation_id, and commit OID.
+                final_present = False
+                try:
+                    final = os.stat(
+                        FINAL_NAME,
+                        dir_fd=descriptor,
+                        follow_symlinks=False,
+                    )
+                    final_present = True
+                except FileNotFoundError:
+                    final = None
+                if final_present:
+                    if final is None or not stat.S_ISREG(final.st_mode) or final.st_size > MAX_CHECKPOINT_STATE_BYTES:
+                        raise CheckpointError(
+                            "CORRUPT_CHECKPOINT",
+                            f"invalid finalized checkpoint alongside pending marker: {name}",
+                        )
+                    final_fd = os.open(FINAL_NAME, read_open_flags(), dir_fd=descriptor)
+                    try:
+                        with os.fdopen(final_fd, "rb") as handle:
+                            final_fd = -1
+                            raw_final = handle.read(MAX_CHECKPOINT_STATE_BYTES + 1)
+                    finally:
+                        if final_fd >= 0:
+                            os.close(final_fd)
+                    if len(raw_final) > MAX_CHECKPOINT_STATE_BYTES:
+                        raise CheckpointError(
+                            "CORRUPT_CHECKPOINT",
+                            f"oversized finalized checkpoint alongside pending marker: {name}",
+                        )
+                    try:
+                        final_doc = strict_json_loads(raw_final.decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError) as exc:
+                        raise CheckpointError(
+                            "CORRUPT_CHECKPOINT",
+                            f"corrupt finalized checkpoint alongside pending marker: {name}",
+                        ) from exc
+                    commit_oid = final_doc.get("commit") if isinstance(final_doc, dict) else None
+                    if (
+                        not isinstance(final_doc, dict)
+                        or final_doc.get("schema") != CHECKPOINT_SCHEMA
+                        or final_doc.get("operation_id") != name
+                        or not isinstance(commit_oid, str)
+                        or len(commit_oid) not in {40, 64}
+                        or any(ch not in "0123456789abcdef" for ch in commit_oid)
+                    ):
+                        raise CheckpointError(
+                            "CORRUPT_CHECKPOINT",
+                            f"malformed finalized checkpoint alongside pending marker: {name}",
+                        )
+                    ancestor = _git(
+                        self.root,
+                        ["merge-base", "--is-ancestor", commit_oid, "HEAD"],
+                        check=False,
+                    )
+                    if ancestor.returncode != 0:
+                        raise CheckpointError(
+                            "CORRUPT_CHECKPOINT",
+                            f"finalized checkpoint commit is not an ancestor of HEAD: {name}",
+                        )
+                    try:
+                        os.unlink(PENDING_NAME, dir_fd=descriptor)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        fsync_directory_fd(descriptor)
+                    continue
                 return name
             except FileNotFoundError:
                 continue
@@ -937,9 +1071,11 @@ def _build_pending(
             expected_hashes=expected_hashes,
             expected_modes=expected_modes,
         )
+        identity_env = _resolve_commit_identity(root)
         created = _git(
             root,
             ["commit-tree", tree, "-p", parent, "-F", "-"],
+            environment=identity_env,
             input_text=commit_message.rstrip("\n") + "\n",
         )
         commit = _oid(created.stdout.strip(), field="checkpoint commit")

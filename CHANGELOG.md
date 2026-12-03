@@ -7,6 +7,171 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-03
+
+Core durability, security, multi-runtime alignment, Arabic BM25 indexing,
+curated graph defaults, and skills/eval hardening release. It also carries every
+fix prepared for the unreleased 3.0.2 hotfix; there is no separate 3.0.2
+release. BM25 `schema_version` bumps from 2 to 3 for Arabic normalization; run
+`python3 scripts/bm25-index.py --vault <VAULT> build` to rebuild existing derived
+BM25 indexes. No other vault migration is required.
+
+Thanks to the community contributors whose pull requests are included here:
+@Marcos64s (NFC/NFD link resolution, #210), @xubenqiang (Python 3.9 import fix,
+#213), @mlubbad (Arabic BM25 normalization, #219), and @twannooitmeer (Stop hook
+fold-backlog advisory, #158).
+
+### Security
+
+- `SessionStart` hook allowlist enforcement (`claude_obsidian/hook_adapter.py`):
+  when `CLAUDE_OBSIDIAN_SESSION_CONTEXT_VAULT` is set, it now applies across all
+  vault selection sources (including `cwd-discovery` and in-tree
+  `.claude-obsidian.json`), preventing an untrusted Git repository from
+  bypassing a pinned vault allowlist.
+- Sanitize C1 controls (`0x7F` to `0x9F`), Unicode line/paragraph separators,
+  bidirectional overrides, and invisible Unicode tag characters in
+  `SessionStart` context (`hook_adapter.py`), retrieval snippets
+  (`scripts/retrieve.py`), and lint output (`lint_engine.py`), while preserving
+  ZWNJ and ZWJ.
+
+### Added
+
+- O(1) active transaction tracking (`.vault-meta/active-transactions.json`) for
+  `apply_bundle` and the `Stop` hook, plus bounded unbounded-scan pruning via
+  `claude-obsidian transaction prune [--keep-last N] [--apply]` (skips active
+  journals and pending Git checkpoints, and unbricks vaults that exceed 4,096
+  historical operations).
+- Read-only `capture queue list` (works on native Windows without acquiring a
+  write lock or creating `.vault-meta`) and `claude-obsidian capture queue prune
+  [--keep-last N] [--apply]` for terminal queue entries (#151).
+- Arabic diacritic stripping, tatweel removal, and Alef variant normalization in
+  `scripts/bm25-index.py` (PR #219, `schema_version: 3`, with explicit outdated
+  schema rebuild diagnostics).
+- Opt-in `Stop` hook fold-backlog advisory behind `CLAUDE_OBSIDIAN_FOLD_ADVISORY=1`
+  and `CLAUDE_OBSIDIAN_FOLD_BATCH_EXPONENT` (default `4`, PR #158; silent by
+  default and never triggers recovery instructions).
+- `claude-obsidian doctor` detection of empty stray operation directories at the
+  vault root or `.vault-meta/` matching known transaction IDs (#181).
+- Multi-runtime support for Google Antigravity (`--host antigravity`, linking
+  `~/.gemini/config/skills/` at user scope or `<workspace>/.agents/skills/` at
+  workspace scope) and resolved-destination deduplication (`~/.agents/skills/`
+  shared cleanly across Codex and Gemini CLI, plus workspace-scope Antigravity)
+  in `scripts/setup-multi-agent.sh`, plus ZCode in `--host all`.
+- Shared core modules `claude_obsidian/errors.py`, `claude_obsidian/fs_confined.py`,
+  and `claude_obsidian/locks.py` (reboot-aware `boot_id`, local-filesystem
+  `flock_held` liveness, `PermissionError`-safe PID checks, directory `fsync`,
+  and re-entrancy-safe `SIGTERM` guard).
+- Adversarial prompt-eval fixture suites (`adversarial-ingest-injection.json`
+  and `adversarial-save-hostile-quote.json`), `--cases FILE` support in
+  `claude_obsidian/prompt_eval.py` and `scripts/evaluate-prompts.py`, and
+  `validate_emitted_bundle()` execution against `transaction.inspect_bundle` and
+  `workflow.inspect_workflow`.
+- Parallel stdlib Python test runner in `Makefile` (`make test-python`, with
+  `make test-python-serial` retained) and expanded Windows CI smoke coverage.
+
+### Changed
+
+- Lowered the `SessionStart` context cap (`MAX_CONTEXT_BYTES`) from 32 KiB to
+  8 KiB and wrapped `wiki/hot.md` output in a per-call random-nonce delimiter tag
+  escaping both opening and closing context tags. The same bound applies to the
+  `wiki/hot.md` write in Save and Ingest bundles, which now fail with
+  `HOT_CONTEXT_TOO_LARGE` above 8 KiB (previously 32 KiB), in addition to the
+  existing 500-word limit.
+- Gemini CLI skill links now go to `~/.agents/skills/` (shared with Codex)
+  instead of `~/.gemini/skills/`. Links created there by an earlier version are
+  left in place; see the upgrade notes in `docs/install-guide.md`.
+- Increased the Claude Code hook timeout in `hooks/hooks.json` from 5s to 15s to
+  absorb Windows cold-start Python and antivirus scan latency (#196).
+- Collapsed the 585-line `scripts/detect-transport.sh` wrapper into a single
+  `claude_obsidian/transport_probe.py` module invoked by a thin bash shim,
+  eliminating repeated Python spawns and swallowed stderr.
+- Updated `templates/vault/.obsidian/graph.json` with curated mode-safe filters
+  (`path:wiki -["type":"meta"] -["type":"overview"] -path:"wiki/meta"`,
+  `hideUnresolved: true`) and property-based `colorGroups` synced to
+  `vault-colors.css` and `page_schema.py` (#41).
+- Slimmed `GEMINI.md` to a concise pointer without `@./AGENTS.md`, removed
+  unsolicited `wiki/hot.md` reads from `AGENTS.md` and `.cursor/rules/claude-obsidian.mdc`,
+  dropped `Bash` from `agents/wiki-ingest.md`, replaced symlink-escaping relative
+  doc links across `skills/` with `$PRODUCT_ROOT/...`, centralized `PAGE_STATUSES`
+  in `claude_obsidian/page_schema.py`, and updated `model-guidance.md` and
+  `config/upstream-references.json` with current Google Gemini 3/4, Gemini CLI,
+  Antigravity, Agent Skills, and Obsidian docs.
+- Bumped SHA-pinned GitHub Actions in `.github/workflows/test.yml` and
+  `.github/workflows/codeql.yml` (PR #211) and added `persist-credentials: false`
+  to every checkout.
+- `RELEASE_MANIFEST.json` and `SHA256SUMS` are generated only by the
+  reproducible `release build` for tagged releases (`make release-build`)
+  instead of being tracked on `main`.
+
+### Fixed
+
+- Postponed PEP 604 union annotations (`from __future__ import annotations`) in
+  `claude_obsidian/limits.py` (PR #213, fixes #212) and in the four remaining
+  standalone scripts (`bm25-index.py`, `boundary-score.py`, `retrieve.py`,
+  `tiling-check.py`), backed by a hermetic AST test guard. The supported
+  feature floor remains Python 3.11+.
+- Closed open directory descriptors (`operation.backups_fd`, `operation.fd`, and
+  nested child descriptors) before `os.rmdir` in `claude_obsidian/transaction.py`
+  and `claude_obsidian/capture.py`, eliminating open-handle removal errors and
+  phantom empty operation directories on WSL2/DrvFs and cloud-synced mounts
+  (#181).
+- Decoupled journal metadata validation (`_validated_journal_writes`) from
+  rollback backup loading (`_validated_recovery_writes`) so recovery and replay
+  of completed operations no longer re-read historical backups or run vault-wide
+  portable-alias scans (#217).
+- Indexed existing derived chunks once per run in `scripts/contextual-prefix.py`
+  (`build_chunk_page_index`), reducing per-page stale chunk detection from
+  O(pages * chunks) to O(chunks) (#217).
+- Resolved Obsidian links, duplicate basenames, headings (`#Heading`),
+  `--exclude` globs, and lint allowlists across NFC/NFD Unicode spellings
+  (macOS/iCloud decomposed filenames vs composed Obsidian links; PR #210).
+- Resolved Obsidian link-resolution tie-breakers in `claude_obsidian/lint_engine.py`:
+  extensionless wikilinks prefer `.md` notes over same-stem `.base`/`.canvas`
+  files while keeping `.base` vs `.canvas` ambiguity and unignored extensionless
+  file shadows intact, and explicit-extension links like `[[Name.md]]` beat
+  double-extension `Name.md.md` (#190).
+- Fixed `_validate_markdown` in `claude_obsidian/transaction.py` to accept CRLF
+  frontmatter, empty frontmatter (`---\n---`), EOF closing `---`, and YAML `...`.
+- Fixed `_catalog_links` in `claude_obsidian/workflow.py` to handle Markdown
+  table-escaped `\|` wikilink aliases.
+- Included generated `--generated-at` and `--operation-id` flags in CLI dry-run
+  `approval_hint` output (`claude_obsidian/cli.py`) so repeating the hinted
+  command with `--apply` succeeds instead of hitting `PLAN_CHANGED`, and avoided
+  duplicate `inspect_bundle` calls in `mode set` and `extension dragonscale`.
+- Fixed `checkpoint.py` to ignore dotfiles in `other_pending()`, validate
+  finalized `checkpoint.json` (JSON schema, `operation_id`, 40- or 64-hex commit
+  OID for SHA-1 or SHA-256 repositories, and `HEAD` ancestry) before clearing
+  `checkpoint.pending.json`, preserve global Git `user.name`/`user.email`
+  identity via read-only lookup while passing safe `-c` overrides
+  (`core.fsmonitor=false`, `core.hooksPath`, `core.attributesFile`,
+  `diff.external`, `core.pager`) on mutating commands.
+- Hardened `claude_obsidian/transaction.py`, `locks.py`, `capture.py`,
+  `hook_adapter.py`, `release.py`, `ollama.py`, `lint_engine.py`,
+  `transport_probe.py`, `extensions.py`, `scripts/rerank.py`,
+  `scripts/retrieve.py`, `scripts/bm25-index.py`, `scripts/tiling-check.py`,
+  `scripts/boundary-score.py`, `scripts/contextual-prefix.py`,
+  `scripts/wiki-mode.py`, `scripts/setup-vault.sh`,
+  `scripts/setup-multi-agent.sh`, `scripts/setup-retrieve.sh`,
+  `agents/wiki-lint.md`, `agents/verifier.md`, and `.github/workflows/`:
+  canonicalized `address_requests` and verified `sha256` before metadata
+  expansion; eliminated raw directory `fsync` crashes on unsupported
+  filesystems; added `fstatfs` local-filesystem detection on Linux (including
+  Btrfs subvolumes) and macOS; made `transaction prune` dry-run strictly
+  read-only; cleared `active-transactions.json` on rollback; removed `Bash`
+  from `agents/wiki-lint.md` and shifted deterministic `lint` to the parent
+  orchestrator; moved untrusted note content out of Anthropic `system` role;
+  expanded `release.py` multi-match secret/file scanning; blocked IPv6
+  NAT64/6to4/Teredo private-IP bypasses in `capture.py`; expanded vault
+  `.gitignore` secret patterns; bounded `rerank.py` embed cache size;
+  normalized POSIX index paths and NFC mode slugs; and eliminated top-level
+  test env leakage so `pytest` passes cleanly with 0 failures.
+- Reconciled `skills/wiki/references/css-snippets.md` with the seeded
+  `templates/vault/.obsidian/snippets/vault-colors.css` and post-init `.obsidian/`
+  write-scope policy; fixed the multi-row `place_node` layout calculation and
+  removed leftover example branding in `skills/canvas/references/canvas-spec.md`;
+  defined `$CORE` and `$VAULT` in `docs/capacity-and-recovery.md` and clarified
+  WSL checkpoint support in `docs/windows-wsl.md`.
+
 ## [3.0.1] - 2026-10-21
 
 Restores the Claude plugin name `claude-obsidian`, so commands are
@@ -277,7 +442,7 @@ vocabulary, gitignore-aware link resolution, and a ZCode host adapter.
   `resources_folder + "questions/"`, matching how that mode treats its siblings.
 - `wiki-mode.py route` now exits `6` for a valid-but-unroutable page type and
   keeps `4` for an unknown one. The two are different problems with different
-  fixes, so a script branching on `$?` can tell them apart — not only a human
+  fixes, so a script branching on `$?` can tell them apart, not only a human
   reading stderr.
 
 ### Changed
@@ -300,7 +465,7 @@ vocabulary, gitignore-aware link resolution, and a ZCode host adapter.
 ### Fixed
 
 - `wiki-mode.py route` rejected `question`, `comparison`, `overview`, `meta`, and
-  `fold` — five of the nine page types WIKI.md documents — and did so through a
+  `fold` (five of the nine page types WIKI.md documents) and did so through a
   bare exit with no message, so a typo and a valid-but-unroutable type were
   indistinguishable. Rejections now explain which case applies.
 - The frontmatter reference no longer restates a shorter type list that omitted
@@ -308,7 +473,7 @@ vocabulary, gitignore-aware link resolution, and a ZCode host adapter.
   types that no other source declares.
 - The scaffolded vault's `.obsidian/app.json` now pins Obsidian's "New link
   format" setting to `absolute`. It was previously left unset, defaulting to
-  Obsidian's own "shortest path when possible" — links created through
+  Obsidian's own "shortest path when possible". Links created through
   Obsidian's UI under that default resolve fine inside Obsidian but are
   unresolvable (or, once a second file shares a basename, silently wrong) to
   every other link-touching part of the product, which all resolve wikilinks
@@ -364,8 +529,8 @@ vocabulary, gitignore-aware link resolution, and a ZCode host adapter.
   extra candidates are gitignored files (for example a compiled binary whose
   name shadows a page, such as `bin/env8oy` next to `wiki/projects/env8oy.md`).
   A new pure-Python `.gitignore` evaluator (`claude_obsidian/gitignore.py`)
-  reads only `.gitignore` files inside the vault root — never
-  `.git/info/exclude`, global excludes, or a `git` subprocess — keeping
+  reads only `.gitignore` files inside the vault root (never
+  `.git/info/exclude`, global excludes, or a `git` subprocess), keeping
   reports deterministic and process-free. Gitignored files remain valid link
   targets when they are the only candidate, so no new dead links are
   introduced; ambiguity among only-gitignored candidates is still reported.

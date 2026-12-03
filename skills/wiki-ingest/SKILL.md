@@ -92,8 +92,12 @@ new immutable capture or an honest ledger update, not an overwrite.
 7. Reuse existing canonical pages and stable addresses. Request new addresses
    through `address_requests`; never call a counter allocator from a worker.
 
-Parallel agents may fetch, inspect, and return drafts/evidence. They must not
-write vault files, reserve addresses, edit manifests, or update ledgers. The
+Parallel `wiki-ingest` workers run read-only without `Bash` so untrusted source
+text cannot trigger shell execution. Before delegating, the parent orchestrator
+precomputes `expected_sha256` hashes (for the source and in-scope existing
+targets) and methodology-mode destination routes, then passes them to the
+worker. Workers inspect and return drafts/evidence only; they must not write
+vault files, reserve addresses, edit manifests, or update ledgers. The
 orchestrator resolves conflicts and merges once.
 
 ## Apply provenance rules
@@ -150,8 +154,8 @@ the same bundle must be linked from an active catalog write that is also
 declared in `workflow.catalogs`: list `wiki/index.md` beside the new MOC, or
 link it from an existing declared MOC. An undeclared index write does not
 count. Log and hot-cache writes remain required; keep the hot cache at most
-500 words and 32 KiB. See the
-[workflow acceptance guide](../../docs/workflow-acceptance.md).
+500 words and 8 KiB. See `$PRODUCT_ROOT/docs/workflow-acceptance.md` for the
+workflow acceptance guide.
 
 Show the user the inputs, budget consumed, create/replace paths, raw captures,
 claim assessments, contradictions, and skipped items before apply. Canonical

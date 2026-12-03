@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 import unittest.mock
 from datetime import date, datetime
@@ -228,6 +229,145 @@ tags:
         self.assertEqual(1, len(report["ambiguous_targets"]))
         self.assertEqual("_index", report["ambiguous_targets"][0]["target"])
 
+    @staticmethod
+    def _write_unicode_page(root: Path, relative: str, body: str = "") -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "---\ntitle: Page\ntype: concept\nstatus: evergreen\n"
+            "created: 2026-07-12\nupdated: 2026-07-12\ntags:\n  - concept\n---\n\n"
+            f"# Page\n\n{body}\n",
+            encoding="utf-8",
+        )
+
+    def test_nfc_and_nfd_spellings_resolve_to_the_same_note(self) -> None:
+        nfc_jeova = unicodedata.normalize("NFC", "Jeová")
+        nfd_jeova = unicodedata.normalize("NFD", "Jeová")
+        nfc_cafe = unicodedata.normalize("NFC", "Café")
+        nfd_cafe = unicodedata.normalize("NFD", "Café")
+        self.assertNotEqual(nfc_jeova, nfd_jeova)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Decomposed file names, as macOS and iCloud deliver them, linked
+            # with composed text; and the reverse.
+            self._write_unicode_page(root, f"wiki/concepts/Confiar em {nfd_jeova}.md")
+            self._write_unicode_page(root, f"wiki/entities/{nfc_cafe}.md")
+            self._write_unicode_page(
+                root,
+                "wiki/index.md",
+                f"- [[Confiar em {nfc_jeova}]]\n"
+                f"- [[concepts/Confiar em {nfc_jeova}]]\n"
+                f"- [[wiki/concepts/Confiar em {nfc_jeova}.md]]\n"
+                f"- [[{nfd_cafe}]]\n"
+                f"- [[entities/{nfd_cafe}]]\n",
+            )
+            on_disk = sorted(
+                path.relative_to(root).as_posix()
+                for path in (root / "wiki").rglob("*.md")
+                if path.name != "index.md"
+            )
+
+            report = lint_engine.lint_vault(root, as_of="2026-07-12")
+
+        self.assertEqual([], report["dead_links"])
+        self.assertEqual([], report["ambiguous_targets"])
+        self.assertEqual([], report["duplicate_basenames"])
+        self.assertEqual([], report["orphans"])
+        # Reported paths keep the on-disk spelling.
+        self.assertIn(f"wiki/concepts/Confiar em {nfd_jeova}.md", on_disk)
+        self.assertIn(f"wiki/entities/{nfc_cafe}.md", on_disk)
+
+    def test_unicode_normalization_keeps_real_duplicates_and_distinct_names(
+        self,
+    ) -> None:
+        nfc_jeova = unicodedata.normalize("NFC", "Jeová")
+        nfd_jeova = unicodedata.normalize("NFD", "Jeová")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # One name spelled in both forms in two folders is a real duplicate.
+            self._write_unicode_page(root, f"wiki/concepts/{nfd_jeova}.md")
+            self._write_unicode_page(root, f"wiki/entities/{nfc_jeova}.md")
+            # An unaccented spelling is a different name and stays distinct.
+            self._write_unicode_page(root, "wiki/sources/Jeova.md")
+            self._write_unicode_page(
+                root,
+                "wiki/index.md",
+                f"- [[{nfc_jeova}]]\n- [[Jeova]]\n- [[Jeovà]]\n",
+            )
+
+            report = lint_engine.lint_vault(root, as_of="2026-07-12")
+
+        self.assertEqual(
+            [
+                {
+                    "basename": nfd_jeova,
+                    "paths": [
+                        f"wiki/concepts/{nfd_jeova}.md",
+                        f"wiki/entities/{nfc_jeova}.md",
+                    ],
+                }
+            ],
+            report["duplicate_basenames"],
+        )
+        self.assertEqual(
+            [
+                (
+                    nfc_jeova,
+                    [f"wiki/concepts/{nfd_jeova}.md", f"wiki/entities/{nfc_jeova}.md"],
+                )
+            ],
+            [
+                (item["target"], item["candidates"])
+                for item in report["ambiguous_targets"]
+            ],
+        )
+        self.assertEqual(
+            [("Jeovà", "target-not-found")],
+            [(item["target"], item["reason"]) for item in report["dead_links"]],
+        )
+
+    def test_unicode_normalization_applies_to_headings_excludes_and_allowlists(
+        self,
+    ) -> None:
+        nfc_resume = unicodedata.normalize("NFC", "Résumé")
+        nfd_resume = unicodedata.normalize("NFD", "Résumé")
+        nfc_cafe = unicodedata.normalize("NFC", "Café")
+        nfd_cafe = unicodedata.normalize("NFD", "Café")
+        nfc_ignore = unicodedata.normalize("NFC", "Futurações")
+        nfd_ignore = unicodedata.normalize("NFD", "Futurações")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_unicode_page(
+                root,
+                f"wiki/concepts/{nfd_cafe}.md",
+                f"## {nfd_resume}\n\nDetails.\n",
+            )
+            self._write_unicode_page(
+                root,
+                f"wiki/concepts/{nfd_ignore}.md",
+                "Excluded orphan note.\n",
+            )
+            self._write_unicode_page(
+                root,
+                "wiki/index.md",
+                f"- [[{nfc_cafe}#{nfc_resume}]]\n- [[{nfd_resume} Missing]]\n",
+            )
+            (root / ".vault-meta").mkdir()
+            (root / ".vault-meta/lint.json").write_text(
+                json.dumps(
+                    {
+                        "exclude": [f"wiki/concepts/{nfc_ignore}.md"],
+                        "allowlist": [f"{nfc_resume} Missing"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            report = lint_engine.lint_vault(root, as_of="2026-07-12")
+
+        self.assertEqual([], report["dead_links"])
+        self.assertEqual([], report["orphans"])
+
     def test_orphans_frontmatter_empty_sections_and_allowlist(self) -> None:
         self.assertEqual([{"path": "wiki/concepts/Orphan.md"}], self.report["orphans"])
         self.assertEqual(1, len(self.report["missing_frontmatter"]))
@@ -333,6 +473,10 @@ tags:
                     raw_path,
                     os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                     0o600,
+                )
+            except UnicodeDecodeError:
+                self.skipTest(
+                    "platform rejects filenames that are not valid UTF-8"
                 )
             except OSError as exc:
                 if exc.errno in {errno.EILSEQ, errno.EINVAL}:
@@ -2147,6 +2291,8 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
         self.assertEqual("target-not-found", report["dead_links"][0]["reason"])
 
     def test_scanned_markdown_file_swap_is_rejected_at_confined_open(self) -> None:
+        if not transaction_module._supports_confined_dirfd():
+            self.skipTest("confined dirfd open unavailable")
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             vault = base / "vault"
@@ -2211,6 +2357,8 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
         self.assertEqual(0, report["summary"]["pages_scanned"])
 
     def test_parent_markdown_file_swap_is_a_controlled_fragment_failure(self) -> None:
+        if not transaction_module._supports_confined_dirfd():
+            self.skipTest("confined dirfd open unavailable")
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             vault = base / "vault"
@@ -2266,6 +2414,8 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
         )
 
     def test_parent_markdown_ancestor_swap_cannot_supply_fragment(self) -> None:
+        if not transaction_module._supports_confined_dirfd():
+            self.skipTest("confined dirfd open unavailable")
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             vault = base / "vault"
@@ -2350,11 +2500,13 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
 
         self.assertEqual([], report["dead_links"])
         self.assertEqual(1, len(report["hidden_target_links"]))
-        self.assertEqual(
-            "hidden-target-exists-not-indexed",
-            report["hidden_target_links"][0]["reason"],
-        )
-        self.assertEqual(".raw/source.txt", report["hidden_target_links"][0]["resolved_path"])
+        hidden = report["hidden_target_links"][0]
+        if lint_engine._supports_hidden_checks():
+            self.assertEqual("hidden-target-exists-not-indexed", hidden["reason"])
+            self.assertEqual(".raw/source.txt", hidden["resolved_path"])
+        else:
+            self.assertEqual("hidden-target-status-unverified", hidden["reason"])
+            self.assertNotIn("resolved_path", hidden)
 
     def test_vault_root_exclusions_still_remove_resolution_targets(self) -> None:
         def lint_with_config(config: dict[str, object] | None = None, **options: object) -> dict:
@@ -2457,6 +2609,50 @@ class GitignoreDisambiguationTests(unittest.TestCase):
         )
         self.assertEqual([], report["ambiguous_targets"])
         self.assertEqual([], report["stale_index_entries"])
+
+    def test_markdown_note_beats_same_stem_base_or_canvas_for_extensionless_wikilink(
+        self,
+    ) -> None:
+        report = self._lint(
+            {
+                "wiki/concepts/Dashboard.md": "# Dashboard\n",
+                "wiki/views/Dashboard.base": "views:\n  - type: table\n",
+                "wiki/views/Map.canvas": "{}\n",
+                "wiki/concepts/Map.md": "# Map\n",
+                "wiki/index.md": "[[Dashboard]]\n[[Dashboard.base]]\n[[Map]]\n[[Map.canvas]]\n",
+            }
+        )
+        self.assertEqual([], report["dead_links"])
+        self.assertEqual([], report["ambiguous_targets"])
+
+    def test_exact_filename_beats_double_markdown_extension_stem(self) -> None:
+        report = self._lint(
+            {
+                "wiki/concepts/Name.md": "# Exact\n",
+                "wiki/concepts/Name.md.md": "# Double\n",
+                "wiki/index.md": "[[Name.md]]\n",
+            }
+        )
+        self.assertEqual([], report["dead_links"])
+        self.assertEqual([], report["ambiguous_targets"])
+
+    def test_safe_report_text_escapes_c1_bidi_separators_and_tags(self) -> None:
+        sample = "a\x9b\u202e\u2028\u2029\U000e0041\u200c\u200db"
+        escaped = lint_engine._safe_report_text(sample)
+        self.assertIn("\\u009b", escaped)
+        self.assertIn("\\u202e", escaped)
+        self.assertIn("\\u2028", escaped)
+        self.assertIn("\\u2029", escaped)
+        self.assertIn("\\U000e0041", escaped)
+        self.assertIn("\u200c\u200d", escaped)
+
+    def test_limitations_accurately_describe_markdown_precedence(self) -> None:
+        report = self._lint({"wiki/index.md": "# Index\n"})
+        limitations = report["scope"]["limitations"]
+        self.assertIn(
+            "Extensionless wikilinks prefer Markdown notes over same-stem Base or Canvas files; Base versus Canvas ambiguity is retained",
+            limitations,
+        )
 
 
 if __name__ == "__main__":
