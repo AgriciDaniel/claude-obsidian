@@ -61,15 +61,19 @@ def _read_regular(path: Path, *, limit: int, metadata_only: bool = False) -> byt
             descriptor = os.open(path.name, file_flags, dir_fd=directory_fd)
         else:
             cursor = Path(path.anchor)
+            inspected = None
             for part in path.parts[1:]:
                 cursor = cursor / part
-                if is_name_surrogate(cursor.lstat()):
+                inspected = cursor.lstat()
+                if is_name_surrogate(inspected):
                     hint = linked_path_hint(path)
                     if hint:
                         raise EvaluationError(
                             f"cannot safely read regular file {path}: {hint}"
                         )
                     raise EvaluationError(f"symlinks and junctions are not allowed: {path}")
+            if inspected is not None and not stat.S_ISREG(inspected.st_mode):
+                raise EvaluationError(f"expected a regular file: {path}")
             descriptor = os.open(path, file_flags)
         before = os.fstat(descriptor)
         if not stat.S_ISREG(before.st_mode):
