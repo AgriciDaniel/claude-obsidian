@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rerank.py — query-time reranker for chunk candidates.
+"""rerank.py: query-time reranker for chunk candidates.
 
 Takes a query string + a list of candidate chunks (from BM25, vector, or any
 upstream stage) and reorders them using semantic similarity.
@@ -35,11 +35,11 @@ Candidates JSON shape:
 Output: ranked candidates with `rerank_score` added.
 
 Exit codes:
-  0 — success
-  2 — usage error
-  3 — candidate input malformed
-  10 — ollama unreachable (no-op rerank performed, exit 0 with note)
-  11 — model not pulled (no-op rerank performed, exit 0 with note)
+  0: success
+  2: usage error
+  3: candidate input malformed
+  10: ollama unreachable (no-op rerank performed, exit 0 with note)
+  11: model not pulled (no-op rerank performed, exit 0 with note)
 """
 
 import argparse
@@ -49,6 +49,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -64,15 +65,26 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
-from claude_obsidian.paths import VaultSelectionError, assert_within, resolve_vault_root
+from claude_obsidian.paths import (
+    VaultSelectionError,
+    assert_within,
+    read_open_flags,
+    resolve_vault_root,
+)
+from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.ollama import (
     NoRedirectHandler,
     OllamaLocalProofError,
     OllamaModelUnavailable,
+    format_safe_error,
+    normalize_ollama_url,
     open_direct,
     prove_local_model,
     read_json_object,
     validate_model_response,
+    validate_ollama_base_url as _shared_validate_ollama_base_url,
+    validate_ollama_model_name,
 )
 from claude_obsidian.transaction import (
     MutationLock,
@@ -150,19 +162,7 @@ def validate_model_name(model):
     Model selection is data sent to Ollama, not a URL, path, or shell fragment.
     Keeping the grammar narrow also makes cache and diagnostic keys stable.
     """
-    repository = model.split(":", 1)[0] if isinstance(model, str) else ""
-    if (
-        not isinstance(model, str)
-        or not model
-        or len(model) > MAX_MODEL_NAME_LENGTH
-        or MODEL_NAME_RE.fullmatch(model) is None
-        or any(part in {"", ".", ".."} for part in repository.split("/"))
-    ):
-        raise ValueError(
-            "model must be a bounded Ollama name such as "
-            "nomic-embed-text-v2-moe or nomic-embed-text:v1.5"
-        )
-    return model
+    return validate_ollama_model_name(model)
 
 
 def parse_top_k(value):
@@ -346,22 +346,10 @@ def cosine(a, b):
 
 def validate_ollama_base_url(url):
     """Accept only credential-free HTTP(S) base URLs."""
-
     try:
-        parsed = urllib.parse.urlparse(url)
-        _ = parsed.port
+        return _shared_validate_ollama_base_url(url, allow_base_path=True)
     except ValueError:
         return None
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        return None
-    return parsed
 
 
 _NoOllamaRedirect = NoRedirectHandler
@@ -396,30 +384,25 @@ def _ollama_json(request, timeout):
 
 
 def ollama_url(allow_remote):
-    url = os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL).rstrip("/")
-    parsed = validate_ollama_base_url(url)
+    raw_url = os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL)
+    parsed = validate_ollama_base_url(raw_url)
     if parsed is None:
         log(
             "ERR: OLLAMA_URL must be a credential-free http(s) base URL "
             "without a query or fragment."
         )
         sys.exit(EXIT_USAGE)
-    host = (parsed.hostname or "").lower()
-    if host == "localhost":
-        netloc = "127.0.0.1"
-        if parsed.port is not None:
-            netloc += f":{parsed.port}"
-        parsed = parsed._replace(netloc=netloc)
-        url = parsed.geturl()
-    if not allow_remote:
+    try:
+        return normalize_ollama_url(
+            raw_url, allow_remote=bool(allow_remote), allow_base_path=True
+        )
+    except ValueError:
         host = (parsed.hostname or "").lower()
-        if host not in ("127.0.0.1", "::1"):
-            log(f"ERR: OLLAMA_URL={url} points off-localhost (host={host!r}).")
-            log("  Either: (a) run ollama locally — `systemctl --user start ollama` or `ollama serve`")
-            log("  Or:     (b) pass --allow-remote-ollama through retrieve.py, which forwards it here.")
-            log("  Or:     (c) unset OLLAMA_URL to fall back to the local default (127.0.0.1:11434).")
-            sys.exit(EXIT_USAGE)
-    return url
+        log(f"ERR: OLLAMA_URL={raw_url.rstrip('/')} points off-localhost (host={host!r}).")
+        log("  Either: (a) run ollama locally: `systemctl --user start ollama` or `ollama serve`")
+        log("  Or:     (b) pass --allow-remote-ollama through retrieve.py, which forwards it here.")
+        log("  Or:     (c) unset OLLAMA_URL to fall back to the local default (127.0.0.1:11434).")
+        sys.exit(EXIT_USAGE)
 
 
 def ollama_alive(url):
@@ -478,11 +461,49 @@ def embed_one(url, model, text, *, proof=None):
     return embeddings[0]
 
 
+MAX_EMBED_CACHE_BYTES = 16 * 1024 * 1024
+MAX_CHUNK_FILE_BYTES = 4 * 1024 * 1024
+MAX_CANDIDATES_BYTES = 16 * 1024 * 1024
+
+
+def _bound_cache_payload(cache, max_bytes):
+    """FIFO-evict oldest keys so the serialized cache stays within max_bytes."""
+    bounded = dict(cache)
+    payload = json.dumps(bounded, ensure_ascii=False).encode("utf-8")
+    if len(payload) <= max_bytes:
+        return payload
+    # Exact byte accounting for default json.dumps separators (", ", ": "):
+    # each key/value pair contributes len(json.dumps({k: v})) bytes (the outer
+    # "{}" matches the ", " separator on every entry after the first).
+    entry_sizes = {
+        key: len(json.dumps({key: value}, ensure_ascii=False).encode("utf-8"))
+        for key, value in bounded.items()
+    }
+    total_bytes = sum(entry_sizes.values()) if bounded else 2
+    for key in list(bounded):
+        if total_bytes <= max_bytes:
+            break
+        bounded.pop(key, None)
+        total_bytes -= entry_sizes.pop(key, 0)
+        if not bounded:
+            total_bytes = 2
+    payload = json.dumps(bounded, ensure_ascii=False).encode("utf-8")
+    while len(payload) > max_bytes and bounded:
+        bounded.pop(next(iter(bounded)), None)
+        payload = json.dumps(bounded, ensure_ascii=False).encode("utf-8")
+    if len(payload) > max_bytes:
+        return b"{}"
+    return payload
+
+
 def load_cache():
-    if not EMBED_CACHE_PATH.is_file():
-        return {}
     try:
-        cache = json.loads(EMBED_CACHE_PATH.read_text(encoding="utf-8"))
+        raw = read_confined_regular_bytes(
+            VAULT_ROOT, ".vault-meta/embed-cache.json", limit=MAX_EMBED_CACHE_BYTES
+        )
+        if raw is None:
+            return {}
+        cache = strict_json_loads(raw.decode("utf-8"))
         return cache if isinstance(cache, dict) else {}
     except (ValueError, RecursionError, OSError, UnicodeError):
         return {}
@@ -496,7 +517,7 @@ def save_cache(cache):
     behavior, while the pinned root and metadata descriptors ensure a replaced
     vault root or ``.vault-meta`` entry cannot redirect the write.
     """
-    payload = json.dumps(cache, ensure_ascii=False).encode("utf-8")
+    payload = _bound_cache_payload(cache, MAX_EMBED_CACHE_BYTES)
     root_fd = -1
     meta_fd = -1
     try:
@@ -533,10 +554,13 @@ def load_chunk(chunk_rel_path):
     p = (VAULT_ROOT / rel).resolve()
     if not p.is_relative_to((META_DIR / "chunks").resolve()):
         return None
-    if not p.is_file():
-        return None
     try:
-        value = json.loads(p.read_text(encoding="utf-8"))
+        raw = read_confined_regular_bytes(
+            VAULT_ROOT, rel.as_posix(), limit=MAX_CHUNK_FILE_BYTES
+        )
+        if raw is None:
+            return None
+        value = strict_json_loads(raw.decode("utf-8"))
         if not isinstance(value, dict):
             return None
         text = value.get("contextualized_text") or value.get("raw_text", "")
@@ -554,12 +578,12 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
     url = ollama_url(allow_remote)
     alive, models = ollama_alive(url)
     if not alive:
-        log("ollama unreachable — no-op rerank")
+        log("ollama unreachable - no-op rerank")
         mark_noop(candidates, "noop-no-ollama")
         return candidates[:top_k]
     if not model_is_available(selected_model, models):
         log(
-            f"model {selected_model} not pulled — no-op rerank; "
+            f"model {selected_model} not pulled - no-op rerank; "
             f"install explicitly with: ollama pull {selected_model}"
         )
         mark_noop(candidates, "noop-no-model")
@@ -575,7 +599,7 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
         mark_noop(candidates, "noop-no-model")
         return candidates[:top_k]
     except (OllamaLocalProofError, *OLLAMA_UNAVAILABLE_ERRORS) as exc:
-        log(f"local model proof failed: {type(exc).__name__}: {exc}; no-op rerank")
+        log(f"local model proof failed: {format_safe_error(exc)}; no-op rerank")
         mark_noop(candidates, "noop-local-proof")
         return candidates[:top_k]
 
@@ -592,15 +616,15 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
         )
         if not usable_embedding(q_emb):
             raise ValueError("query embedder returned an unusable vector")
-    except Exception as e:
-        log(f"query embed failed: {e}")
+    except (OllamaLocalProofError, *OLLAMA_UNAVAILABLE_ERRORS, ValueError) as e:
+        log(f"query embed failed: {format_safe_error(e)}")
         mark_noop(candidates, "noop-embed-error")
         return candidates[:top_k]
 
     for c in candidates:
         chunk = load_chunk(c.get("path", ""))
         if not chunk:
-            log(f"chunk missing for {c.get('chunk_id')} — no-op rerank")
+            log(f"chunk missing for {c.get('chunk_id')} - no-op rerank")
             mark_noop(candidates, "noop-missing-chunk")
             return candidates[:top_k]
         text = chunk.get("contextualized_text") or chunk.get("raw_text", "")
@@ -621,8 +645,8 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
                 )
                 if not usable_embedding(emb, expected_len=len(q_emb)):
                     raise ValueError("document embedder returned an unusable vector")
-            except Exception as e:
-                log(f"embed failed for {c.get('chunk_id')}: {e}")
+            except (OllamaLocalProofError, *OLLAMA_UNAVAILABLE_ERRORS, ValueError) as e:
+                log(f"embed failed for {c.get('chunk_id')}: {format_safe_error(e)}")
                 # Cosine scores and BM25 scores are not comparable scales. A
                 # partial rerank would promote failures unpredictably, so one
                 # candidate failure falls back the complete ordered set.
@@ -643,6 +667,47 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
 
     ranked = sorted(candidates, key=lambda x: x.get("rerank_score", 0.0), reverse=True)
     return ranked[:top_k]
+
+
+def _read_regular_file_bounded(path, *, limit):
+    """Open one regular file without following symlinks or blocking on FIFOs."""
+    descriptor = os.open(path, read_open_flags())
+    with os.fdopen(descriptor, "rb") as handle:
+        meta = os.fstat(handle.fileno())
+        if not stat.S_ISREG(meta.st_mode):
+            raise OSError("candidates path must be a regular file")
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"candidates file exceeds the {limit}-byte read limit")
+    return raw
+
+
+def _read_candidates_text(source):
+    if source == "-":
+        text = sys.stdin.read(MAX_CANDIDATES_BYTES + 1)
+        if len(text.encode("utf-8")) > MAX_CANDIDATES_BYTES:
+            raise ValueError(
+                f"candidates stdin exceeds the {MAX_CANDIDATES_BYTES}-byte read limit"
+            )
+        return text
+    candidate_path = assert_within(VAULT_ROOT, source)
+    raw_arg = Path(source)
+    lexical = raw_arg if raw_arg.is_absolute() else (VAULT_ROOT / raw_arg)
+    if lexical.is_relative_to(VAULT_ROOT) and candidate_path.is_relative_to(
+        VAULT_ROOT.resolve()
+    ):
+        raw_bytes = read_confined_regular_bytes(
+            VAULT_ROOT,
+            lexical.relative_to(VAULT_ROOT),
+            limit=MAX_CANDIDATES_BYTES,
+        )
+        if raw_bytes is None:
+            raise OSError("candidates path is unreadable or not a confined regular file")
+    else:
+        raw_bytes = _read_regular_file_bounded(
+            candidate_path, limit=MAX_CANDIDATES_BYTES
+        )
+    return raw_bytes.decode("utf-8")
 
 
 def main(argv=None):
@@ -709,16 +774,12 @@ def main(argv=None):
         return EXIT_USAGE
 
     try:
-        if args.candidates == "-":
-            cand_text = sys.stdin.read()
-        else:
-            candidate_path = assert_within(VAULT_ROOT, args.candidates)
-            cand_text = candidate_path.read_text(encoding="utf-8")
-    except (VaultSelectionError, OSError, UnicodeError) as exc:
+        cand_text = _read_candidates_text(args.candidates)
+    except (VaultSelectionError, OSError, UnicodeError, ValueError) as exc:
         log(f"ERR: candidates must be readable UTF-8 JSON from stdin or an in-vault file: {exc}")
         return EXIT_CANDIDATES
     try:
-        candidates = json.loads(cand_text)
+        candidates = strict_json_loads(cand_text)
         validate_rerank_inputs(args.query, candidates)
     except (ValueError, RecursionError) as e:
         log(f"ERR: bad candidates JSON: {e}")

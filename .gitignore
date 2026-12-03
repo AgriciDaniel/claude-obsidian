@@ -1,5 +1,5 @@
 # Obsidian
-# workspace.json is intentionally tracked — ships with pre-configured graph view
+# workspace.json is intentionally tracked (ships with pre-configured graph view)
 # .obsidian/workspace.json
 .obsidian/workspace-mobile.json
 .obsidian/workspace-visual.json
@@ -10,7 +10,7 @@
 # Excalidraw runtime bundle is user-installed through Obsidian, never by setup
 .obsidian/plugins/obsidian-excalidraw-plugin/main.js
 
-# Large binary assets — add your own images to _attachments/images/
+# Large binary assets: add your own images to _attachments/images/
 # Uncomment the line below to exclude images from git (recommended for large vaults)
 # _attachments/images/
 .smart-connections/
@@ -50,6 +50,7 @@ auth.json
 
 # Personal files dropped into vault root by Obsidian (don't commit these)
 WIKI*.md
+!WIKI.md
 PROMPT.md
 Welcome.md
 *.tmp.*
@@ -77,7 +78,7 @@ Demo Images.canvas
 *.mov
 *.avi
 
-# Transcripts (copyright — do not commit)
+# Transcripts (copyright, do not commit)
 *Trascipt*.txt
 *Transcript*.txt
 
@@ -94,7 +95,7 @@ Excalidraw/
 Claude SEO*.gif
 Claude SEO*.png
 
-# Private Skool Hub assets — not for public repos
+# Private Skool Hub assets (not for public repos)
 _attachments/images/skool-hub/
 
 # Archive of old versions (cosmic-brain, GIF assets)
@@ -153,3 +154,6 @@ _attachments/
 .vault-meta/mode.*.tmp
 # Project-scope MCP config may carry commands or credentials; never commit the live file.
 .mcp.json
+
+# Local release archive output from `make release-build`
+dist/

@@ -12,15 +12,20 @@ import http.client
 import io
 import re
 import time
+import unicodedata
+import urllib.parse
 import urllib.request
 
 from claude_obsidian.json_utils import strict_json_loads
+from claude_obsidian.url_safety import url_credential_issue
 
 
 MODEL_RE = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?\Z"
 )
 DIGEST_RE = re.compile(r"(?:sha256:)?[0-9a-f]{64}\Z")
+MAX_MODEL_NAME_LENGTH = 255
+LOCAL_OLLAMA_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class OllamaLocalProofError(ValueError):
@@ -31,8 +36,120 @@ class OllamaModelUnavailable(OllamaLocalProofError):
     """The requested model or its permitted alias is not installed."""
 
 
+def validate_ollama_model_name(
+    model, *, require_explicit_tag: bool = False, forbid_cloud: bool = False
+) -> str:
+    """Validate a bounded Ollama model identifier or raise ValueError."""
+    if (
+        not isinstance(model, str)
+        or not model
+        or len(model) > MAX_MODEL_NAME_LENGTH
+        or MODEL_RE.fullmatch(model) is None
+    ):
+        raise ValueError(
+            "model must be a bounded Ollama name such as "
+            "nomic-embed-text-v2-moe or nomic-embed-text:v1.5"
+        )
+    repository = model.split(":", 1)[0]
+    if any(part in {"", ".", ".."} for part in repository.split("/")):
+        raise ValueError(
+            "model must be a bounded Ollama name such as "
+            "nomic-embed-text-v2-moe or nomic-embed-text:v1.5"
+        )
+    if require_explicit_tag and ":" not in model:
+        raise ValueError("local Ollama requires an explicit model:tag")
+    if forbid_cloud and _cloud_tag(model):
+        raise ValueError("cloud model tags are unavailable in local prefix mode")
+    return model
+
+
+def validate_ollama_base_url(
+    url, *, allow_base_path: bool = False
+) -> urllib.parse.SplitResult:
+    """Validate a credential-free HTTP(S) Ollama base URL without query or fragment."""
+    if not isinstance(url, str) or not url or any(ord(char) < 33 for char in url):
+        raise ValueError("Ollama URL contains whitespace or controls")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("invalid Ollama URL") from exc
+    path_ok = True if allow_base_path else parsed.path in {"", "/"}
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or url_credential_issue(parsed) is not None
+        or parsed.query
+        or parsed.fragment
+        or not path_ok
+    ):
+        raise ValueError(
+            "Ollama URL must be a credential-free HTTP(S) root without query or fragment"
+        )
+    return parsed
+
+
+def is_local_ollama_url(url, *, allow_base_path: bool = False) -> bool:
+    """Return whether ``url`` is a valid Ollama base URL pointing at loopback."""
+    try:
+        parsed = validate_ollama_base_url(url, allow_base_path=allow_base_path)
+    except ValueError:
+        return False
+    return (parsed.hostname or "").lower() in LOCAL_OLLAMA_HOSTS
+
+
+def normalize_ollama_url(
+    url, *, allow_remote: bool = False, allow_base_path: bool = False
+) -> str:
+    """Validate, enforce loopback consent, and normalize an Ollama base URL."""
+    if not isinstance(allow_remote, bool):
+        raise ValueError("remote Ollama consent must be a boolean")
+    parsed = validate_ollama_base_url(url, allow_base_path=allow_base_path)
+    host = (parsed.hostname or "").lower()
+    if host == "localhost":
+        host = "127.0.0.1"
+    if host not in {"127.0.0.1", "::1"} and not allow_remote:
+        raise ValueError("remote Ollama URL requires --allow-remote-ollama")
+    netloc = f"[{host}]" if ":" in host else host
+    if parsed.port is not None:
+        netloc += f":{parsed.port}"
+    path = parsed.path.rstrip("/") if allow_base_path else ""
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, "", ""))
+
+
+def format_safe_error(exc: BaseException, *, max_chars: int = 200) -> str:
+    """Return a bounded single-line error description free of control characters."""
+    if isinstance(exc, http.client.HTTPException):
+        return f"malformed HTTP response: {type(exc).__name__}"
+    raw = str(exc)
+    cleaned: list[str] = []
+    for char in raw:
+        if char in "\r\n\t":
+            cleaned.append(" ")
+            continue
+        codepoint = ord(char)
+        category = unicodedata.category(char)
+        if (
+            codepoint < 0x20
+            or codepoint == 0x7F
+            or category in {"Cc", "Cs", "Zl", "Zp"}
+            or (category == "Cf" and char not in {"\u200c", "\u200d"})
+        ):
+            continue
+        cleaned.append(char)
+    detail = " ".join("".join(cleaned).split())
+    if len(detail) > max_chars:
+        detail = detail[:max_chars] + "..."
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+
 def _valid_model_name(model):
-    if not isinstance(model, str) or MODEL_RE.fullmatch(model) is None:
+    if (
+        not isinstance(model, str)
+        or not model
+        or len(model) > MAX_MODEL_NAME_LENGTH
+        or MODEL_RE.fullmatch(model) is None
+    ):
         raise OllamaLocalProofError("model identity is malformed")
     repository = model.split(":", 1)[0]
     if any(part in {"", ".", ".."} for part in repository.split("/")):

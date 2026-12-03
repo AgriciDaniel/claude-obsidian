@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""retrieve.py — hybrid retrieval orchestrator for the Compound Vault.
+"""retrieve.py: hybrid retrieval orchestrator for the Compound Vault.
 
 Pipeline:
   query  →  bm25-index.py query (top-K candidates by BM25 over contextualized chunks)
@@ -46,11 +46,13 @@ Usage:
   retrieve.py "query" --explain           # include per-stage diagnostics
 
 Exit codes:
-  0 — success
-  2 — usage error
-  10 — feature unavailable (missing/corrupt index or no chunks); caller falls
+  0: success
+  2: usage error
+  10: feature unavailable (missing/corrupt index or no chunks); caller falls
        back to the standard vault query path and may rebuild derived caches
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -59,6 +61,7 @@ import json
 import re
 import shlex
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +71,8 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import TransactionError, _safe_vault_path
 
@@ -158,8 +163,25 @@ def import_sibling(name, filename):
         sys.exit(EXIT_NOT_PROVISIONED)
 
 
+def _sanitize_snippet_text(text: str) -> str:
+    cleaned = []
+    for character in text:
+        if character in "\n\r\t":
+            cleaned.append(character)
+            continue
+        category = unicodedata.category(character)
+        if category in {"Cc", "Cs", "Zl", "Zp"}:
+            cleaned.append("\ufffd")
+            continue
+        if category == "Cf" and character not in {"\u200c", "\u200d"}:
+            cleaned.append("\ufffd")
+            continue
+        cleaned.append(character)
+    return "".join(cleaned)
+
+
 def chunk_snippet(chunk_data, max_chars=200):
-    text = chunk_data.get("raw_text", "")
+    text = _sanitize_snippet_text(str(chunk_data.get("raw_text", "")))
     if len(text) <= max_chars:
         return text
     return text[:max_chars].rstrip() + "…"
@@ -216,13 +238,16 @@ def chunk_is_current(hit, chunk, page_path, page_hash_cache):
     cache_key = str(page_path)
     if cache_key not in page_hash_cache:
         try:
-            # read_bytes keeps CRLF content byte-identical with the hash the
-            # chunker computed; read_text would normalize newlines and drop
-            # every candidate as stale on CRLF vaults.
-            page_hash_cache[cache_key] = sha256(
-                page_path.read_bytes().decode("utf-8")
+            # Confined binary read keeps CRLF content byte-identical with the
+            # hash the chunker computed while rejecting symlinks, FIFOs, and
+            # oversized or out-of-vault files.
+            raw_bytes = read_confined_regular_bytes(
+                VAULT_ROOT, page_path, limit=64 * 1024 * 1024
             )
-        except (OSError, UnicodeError):
+            page_hash_cache[cache_key] = (
+                sha256(raw_bytes.decode("utf-8")) if raw_bytes is not None else None
+            )
+        except (OSError, UnicodeError, ValueError):
             page_hash_cache[cache_key] = None
     return page_hash_cache[cache_key] == page_hash
 
@@ -301,7 +326,13 @@ def main(argv=None):
             stale_candidates += 1
             continue
         try:
-            chunk = json.loads(chunk_path.read_text(encoding="utf-8"))
+            raw_chunk = read_confined_regular_bytes(
+                VAULT_ROOT, chunk_path, limit=4 * 1024 * 1024
+            )
+            if raw_chunk is None:
+                stale_candidates += 1
+                continue
+            chunk = strict_json_loads(raw_chunk.decode("utf-8"))
         except (ValueError, RecursionError, UnicodeError, OSError):
             stale_candidates += 1
             continue
@@ -312,16 +343,27 @@ def main(argv=None):
         if page_path is None or not chunk_is_current(h, chunk, page_path, page_hash_cache):
             stale_candidates += 1
             continue
+        raw_page_path = chunk.get("page_path")
         candidates.append({
-            "chunk_id": h["chunk_id"],
+            "chunk_id": _sanitize_snippet_text(str(h["chunk_id"])),
             "page_address": chunk.get("page_address"),
-            "page_path": chunk.get("page_path"),
-            "absolute_path": str(page_path),
+            "page_path": (
+                _sanitize_snippet_text(str(raw_page_path))
+                if raw_page_path is not None
+                else None
+            ),
+            "absolute_path": _sanitize_snippet_text(str(page_path)),
             "chunk_index": chunk.get("chunk_index"),
             "bm25_score": h["score"],
             "path": h["path"],
             "snippet": chunk_snippet(chunk),
         })
+
+    if bm25_hits and not candidates and stale_candidates > 0:
+        log(
+            f"WARN: all {stale_candidates} BM25 candidate(s) were stale and skipped; "
+            "rebuild chunks and BM25 index to refresh retrieval."
+        )
 
     if args.no_rerank:
         final = candidates
@@ -352,12 +394,14 @@ def main(argv=None):
     deduped = list(by_page.values())
     deduped.sort(key=lambda c: c.get("rerank_score", 0), reverse=True)
 
-    out = {
-        "query": args.query,
+    out: dict[str, Any] = {
+        "query": _sanitize_snippet_text(args.query),
         "strategy": strategy,
         "top_k": args.top,
         "candidates": deduped[:args.top],
     }
+    if stale_candidates > 0:
+        out["stale_candidates_skipped"] = stale_candidates
     if args.explain:
         out["explain"] = {
             "bm25_candidate_count": len(bm25_hits),

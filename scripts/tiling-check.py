@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tiling-check.py — DragonScale Mechanism 3: semantic tiling lint.
+"""tiling-check.py: DragonScale Mechanism 3, semantic tiling lint.
 
 Computes per-page embeddings via a local ollama instance and reports
 candidate duplicate page pairs. Read-only; never modifies wiki pages.
@@ -29,6 +29,8 @@ Usage:
   tiling-check.py --allow-remote-ollama # accept non-localhost OLLAMA_URL
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import http.client
@@ -41,7 +43,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -52,22 +54,31 @@ DEFAULT_MODEL = "nomic-embed-text"
 OLLAMA_TIMEOUT_SEC = 3
 EMBED_TIMEOUT_SEC = 30
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024  # 4 MB; embeddings can be ~10 KB each
+MAX_CACHE_BYTES = 64 * 1024 * 1024
+MAX_THRESHOLDS_BYTES = 1 * 1024 * 1024
 MAX_EMBEDDING_DIMENSIONS = 65_536
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.ollama import (
     NoRedirectHandler,
     OllamaLocalProofError,
     OllamaModelUnavailable,
+    format_safe_error,
+    is_local_ollama_url,
     normalize_model_digest,
+    normalize_ollama_url,
     open_direct,
     prove_local_model,
     read_json_object,
     validate_model_response,
+    validate_ollama_base_url as _shared_validate_ollama_base_url,
+    validate_ollama_model_name,
 )
 from claude_obsidian.transaction import (
     MutationLock,
@@ -142,30 +153,23 @@ def log(msg: str) -> None:
 
 
 def _is_local_url(url: str) -> bool:
-    parsed = _validate_ollama_base_url(url)
-    return parsed is not None and (parsed.hostname or "") in (
-        "127.0.0.1",
-        "localhost",
-        "::1",
-    )
+    return is_local_ollama_url(url, allow_base_path=True)
 
 
-def _validate_ollama_base_url(url: str) -> urllib.parse.ParseResult | None:
+def _validate_ollama_base_url(url: str) -> urllib.parse.SplitResult | None:
     try:
-        parsed = urllib.parse.urlparse(url)
-        _ = parsed.port
+        return _shared_validate_ollama_base_url(url, allow_base_path=True)
     except ValueError:
         return None
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        return None
-    return parsed
+
+
+def _confinement_root_for(path: Path) -> Path | None:
+    """Return a lexical confinement root without resolving symlinked parents."""
+    if path.is_relative_to(VAULT_ROOT):
+        return VAULT_ROOT
+    if path.is_relative_to(META_DIR):
+        return META_DIR
+    return None
 
 
 _NoOllamaRedirect = NoRedirectHandler
@@ -359,11 +363,19 @@ def load_cache(current_model: str, current_digest: str) -> dict:
         "digest": current_digest,
         "embeddings": {},
     }
-    if not CACHE_PATH.exists():
+    if not CACHE_PATH.exists() and not CACHE_PATH.is_symlink():
         return empty
+    confinement_root = _confinement_root_for(CACHE_PATH)
+    if confinement_root is None:
+        log("ERR: cache read failed: cache path is outside the selected vault")
+        sys.exit(EXIT_CACHE_CORRUPT)
     try:
-        with CACHE_PATH.open(encoding="utf-8") as f:
-            data = json.load(f)
+        raw = read_confined_regular_bytes(
+            confinement_root, CACHE_PATH, limit=MAX_CACHE_BYTES
+        )
+        if raw is None:
+            raise OSError("cache is unreadable or not a confined regular file")
+        data = strict_json_loads(raw.decode("utf-8"))
     except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         log(f"ERR: cache read failed: {exc}")
         sys.exit(EXIT_CACHE_CORRUPT)
@@ -437,15 +449,22 @@ def validate_thresholds(value: Any) -> dict:
 
 
 def load_thresholds() -> dict:
-    if not THRESHOLDS_PATH.exists():
+    if not THRESHOLDS_PATH.exists() and not THRESHOLDS_PATH.is_symlink():
         return validate_thresholds({
             "version": 1, "model": DEFAULT_MODEL,
             "bands": {"error": 0.90, "review": 0.80},
             "calibrated": False, "calibration_pairs_labeled": 0,
         })
+    confinement_root = _confinement_root_for(THRESHOLDS_PATH)
+    if confinement_root is None:
+        raise ThresholdValidationError("threshold path is outside the selected vault")
     try:
-        with THRESHOLDS_PATH.open(encoding="utf-8") as f:
-            value = json.load(f)
+        raw = read_confined_regular_bytes(
+            confinement_root, THRESHOLDS_PATH, limit=MAX_THRESHOLDS_BYTES
+        )
+        if raw is None:
+            raise OSError("threshold file is unreadable or not a confined regular file")
+        value = strict_json_loads(raw.decode("utf-8"))
     except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         raise ThresholdValidationError(f"threshold read failed: {exc}") from exc
     return validate_thresholds(value)
@@ -564,25 +583,29 @@ def run_check(
 
     for md in candidates:
         scanned += 1
-        # Symlink and vault-root guards must run BEFORE read_text so a
-        # hostile symlink cannot cause off-vault content to be read and
+        # Symlink and vault-root guards must run BEFORE reading bytes so a
+        # hostile symlink or FIFO cannot cause off-vault content to be read or
         # POSTed to the embedding endpoint.
         if md.is_symlink():
             skipped_counts["symlink"] = skipped_counts.get("symlink", 0) + 1
             continue
-        try:
-            resolved = md.resolve(strict=True)
-            resolved.relative_to(VAULT_ROOT.resolve())
-        except (OSError, ValueError):
+        if not md.is_relative_to(VAULT_ROOT):
             skipped_counts["escapes vault"] = skipped_counts.get("escapes vault", 0) + 1
             continue
         try:
-            text = md.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            skipped_counts["read_error"] = skipped_counts.get("read_error", 0) + 1
-            continue
-        if len(text.encode("utf-8")) > MAX_BODY_BYTES:
+            raw_md = read_confined_regular_bytes(
+                VAULT_ROOT, md, limit=MAX_BODY_BYTES
+            )
+        except ValueError:
             skipped_counts["too_large"] = skipped_counts.get("too_large", 0) + 1
+            continue
+        if raw_md is None:
+            skipped_counts["escapes vault"] = skipped_counts.get("escapes vault", 0) + 1
+            continue
+        try:
+            text = raw_md.decode("utf-8")
+        except UnicodeDecodeError:
+            skipped_counts["read_error"] = skipped_counts.get("read_error", 0) + 1
             continue
         fm, body = parse_frontmatter(text)
         ok, reason = included(md, fm)
@@ -605,8 +628,8 @@ def run_check(
         failure = None
         try:
             emb = embed(body, resolved_model, ollama_url, proof=proof)
-        except Exception as exc:
-            failure = f"{type(exc).__name__}: {exc}"
+        except (OllamaLocalProofError, *OLLAMA_TRANSPORT_ERRORS, ValueError) as exc:
+            failure = format_safe_error(exc)
         else:
             if expected_dimensions is None:
                 expected_dimensions = len(emb)
@@ -624,7 +647,7 @@ def run_check(
         cache["embeddings"][rel] = {
             "hash": h,
             "embedding": emb,
-            "computed_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+            "computed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         pages.append((rel, emb))
         computed += 1
@@ -664,7 +687,9 @@ def run_check(
     out_lines: list[str] = []
     out_lines.append("# Semantic Tiling Report")
     out_lines.append("")
-    out_lines.append(f"- generated: {datetime.utcnow().isoformat(timespec='seconds')}Z")
+    out_lines.append(
+        f"- generated: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+    )
     status = "incomplete" if incomplete else ("complete-empty" if not pages else "complete")
     out_lines.append(
         f"- status: {status}"
@@ -744,19 +769,26 @@ def cmd_peek(ollama_url: str, model: str) -> int:
     if not diag["local_model_proved"]:
         print(json.dumps(diag, indent=2))
         return EXIT_INCOMPLETE
-    diag["cache_present"] = CACHE_PATH.exists()
+    diag["cache_present"] = CACHE_PATH.exists() or CACHE_PATH.is_symlink()
     diag["cache_readable"] = False
     diag["cache_entries"] = 0
     diag["cache_model"] = None
     if diag["cache_present"]:
         try:
-            with CACHE_PATH.open(encoding="utf-8") as f:
-                c = json.load(f)
+            confinement_root = _confinement_root_for(CACHE_PATH)
+            if confinement_root is None:
+                raise ValueError("cache path is outside the selected vault")
+            raw_cache = read_confined_regular_bytes(
+                confinement_root, CACHE_PATH, limit=MAX_CACHE_BYTES
+            )
+            if raw_cache is None:
+                raise OSError("cache is unreadable or not a confined regular file")
+            c = strict_json_loads(raw_cache.decode("utf-8"))
             validate_cache_document(c)
             diag["cache_readable"] = True
             diag["cache_entries"] = len(c.get("embeddings", {}))
             diag["cache_model"] = c.get("model")
-        except (OSError, UnicodeError, ValueError, TypeError) as exc:
+        except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
             diag["cache_readable"] = False
             diag["cache_error"] = str(exc)
     diag["thresholds_present"] = THRESHOLDS_PATH.exists()
@@ -789,24 +821,33 @@ def main(argv: list[str]) -> int:
     if not configure_vault(args.vault):
         return EXIT_USAGE
 
+    try:
+        args.model = validate_ollama_model_name(args.model)
+    except ValueError as exc:
+        log(f"ERR: invalid --model: {exc}")
+        return EXIT_USAGE
+
     env_url = os.environ.get("OLLAMA_URL")
-    ollama_url = env_url or DEFAULT_OLLAMA_URL
-    parsed_url = _validate_ollama_base_url(ollama_url)
+    raw_url = env_url or DEFAULT_OLLAMA_URL
+    parsed_url = _validate_ollama_base_url(raw_url)
     if parsed_url is None:
         log(
             "ERR: OLLAMA_URL must be a credential-free http(s) base URL "
             "without a query or fragment."
         )
         return EXIT_USAGE
-    if (parsed_url.hostname or "").lower() == "localhost":
-        netloc = "127.0.0.1"
-        if parsed_url.port is not None:
-            netloc += f":{parsed_url.port}"
-        ollama_url = parsed_url._replace(netloc=netloc).geturl()
-    if env_url and not _is_local_url(ollama_url) and not args.allow_remote_ollama:
-        log(f"ERR: OLLAMA_URL={ollama_url!r} is not localhost. "
-            f"Vault content would be POSTed to a non-local host. "
-            f"Pass --allow-remote-ollama to override.")
+    try:
+        ollama_url = normalize_ollama_url(
+            raw_url,
+            allow_remote=bool(args.allow_remote_ollama),
+            allow_base_path=True,
+        )
+    except ValueError:
+        log(
+            f"ERR: OLLAMA_URL={raw_url!r} is not localhost. "
+            "Vault content would be POSTed to a non-local host. "
+            "Pass --allow-remote-ollama to override."
+        )
         return EXIT_USAGE
 
     if args.peek:

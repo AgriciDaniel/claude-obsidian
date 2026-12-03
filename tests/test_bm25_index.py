@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_bm25_index.py — hermetic tests for scripts/bm25-index.py.
+"""test_bm25_index.py: hermetic tests for scripts/bm25-index.py.
 
 Covers tokenization (stopwords, punctuation, case), index construction from
 synthetic chunk fixtures, and BM25 scoring correctness against a hand-computed
@@ -1051,12 +1051,168 @@ def test_load_index_rejects_adversarial_shapes_without_traceback():
             bm25.VAULT_ROOT = orig_vault
 
 
+def test_tokenize_arabic_diacritics_tatweel_and_alef_variants():
+    assert_eq("Arabic vocalized kitab", ["كتاب"], bm25.tokenize("كِتَابٌ"))
+    assert_eq("Arabic vocalized muhammad", ["محمد"], bm25.tokenize("مُحَمَّد"))
+    assert_eq("Arabic tatweel stripped", ["مدرسة"], bm25.tokenize("مَـدْرَسَـة"))
+    assert_eq(
+        "Arabic Alef variants fold to bare Alef",
+        ["اسلام", "احمد", "امن", "اسم"],
+        bm25.tokenize("إسلام أحمد آمن ٱسم"),
+    )
+    assert_eq(
+        "Arabic Teh Marbuta and Alef Maksura stay distinct",
+        ["مكتبة", "مكتبه", "على", "علي"],
+        bm25.tokenize("مكتبة مكتبه على علي"),
+    )
+    assert_eq(
+        "Non-Arabic fast path stays byte-identical",
+        ["obsidian", "knowledge", "graph"],
+        bm25.tokenize("Obsidian knowledge graph"),
+    )
+
+
+def test_load_index_rejects_symlink_and_outdated_schema():
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp) / "vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki").mkdir()
+        (vault / ".raw").mkdir()
+        (vault / ".vault-meta" / "bm25").mkdir(parents=True)
+        outside = Path(tmp) / "outside.json"
+        outside.write_text("{}", encoding="utf-8")
+        (vault / ".vault-meta" / "bm25" / "index.json").symlink_to(outside)
+        res_out = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "stats"],
+            capture_output=True,
+            text=True,
+        )
+        assert_eq("outside symlinked index exits 2", bm25.EXIT_USAGE, res_out.returncode)
+        assert_true("outside symlinked index rejected", "PATH_OUTSIDE_VAULT" in res_out.stderr)
+
+        inside = vault / "wiki" / "other.json"
+        inside.write_text("{}", encoding="utf-8")
+        (vault / ".vault-meta" / "bm25" / "index.json").unlink()
+        (vault / ".vault-meta" / "bm25" / "index.json").symlink_to(inside)
+        res = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "stats"],
+            capture_output=True,
+            text=True,
+        )
+        assert_eq("in-vault symlinked index exits 2", bm25.EXIT_USAGE, res.returncode)
+        assert_true("in-vault symlinked index rejected", "SYMLINK_WRITE_PATH" in res.stderr)
+
+        # Direct load_index() confinement defense-in-depth rejects symlink even if configure_vault was bypassed,
+        # including when the parent .vault-meta/bm25 directory itself is a symlink outside the vault.
+        old_vault, old_meta, old_index = bm25.VAULT_ROOT, bm25.META_DIR, bm25.INDEX_PATH
+        bm25.VAULT_ROOT = vault
+        bm25.META_DIR = vault / ".vault-meta"
+        bm25.INDEX_PATH = vault / ".vault-meta" / "bm25" / "index.json"
+        try:
+            try:
+                bm25.load_index()
+            except SystemExit as exc:
+                assert_eq("direct load_index symlink exits 3", bm25.EXIT_INDEX_MISSING, exc.code)
+            else:
+                raise AssertionError("direct load_index() must reject symlinked index.json")
+
+            outside_dir = Path(tmp) / "outside_bm25"
+            outside_dir.mkdir()
+            (outside_dir / "index.json").write_text("{}", encoding="utf-8")
+            (vault / ".vault-meta" / "bm25" / "index.json").unlink()
+            (vault / ".vault-meta" / "bm25").rmdir()
+            (vault / ".vault-meta" / "bm25").symlink_to(outside_dir)
+            try:
+                bm25.load_index()
+            except SystemExit as exc:
+                assert_eq("symlinked bm25 parent dir exits 3", bm25.EXIT_INDEX_MISSING, exc.code)
+            else:
+                raise AssertionError("direct load_index() must reject symlinked bm25 parent dir")
+            (vault / ".vault-meta" / "bm25").unlink()
+            (vault / ".vault-meta" / "bm25").mkdir()
+        finally:
+            bm25.VAULT_ROOT, bm25.META_DIR, bm25.INDEX_PATH = old_vault, old_meta, old_index
+
+        (vault / ".vault-meta" / "bm25" / "index.json").unlink(missing_ok=True)
+        (vault / ".vault-meta" / "bm25" / "index.json").write_text(
+            json.dumps({
+                "schema_version": 2,
+                "params": {"k1": 1.5, "b": 0.75},
+                "doc_count": 0,
+                "avg_dl": 0.0,
+                "updated_at": "2026-07-12T00:00:00Z",
+                "vocab": {},
+                "docs": {},
+            }),
+            encoding="utf-8",
+        )
+        res2 = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "stats"],
+            capture_output=True,
+            text=True,
+        )
+        assert_eq("schema 2 index exits 3", bm25.EXIT_INDEX_MISSING, res2.returncode)
+        assert_true("schema 2 reports outdated rebuild", "outdated" in res2.stderr.lower())
+
+
+def test_cli_double_dash_preserves_vault_token_and_posix_paths():
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp) / "vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki" / "concepts").mkdir(parents=True)
+        page = vault / "wiki" / "concepts" / "Note.md"
+        page_text = "vault option sentinel text"
+        page.write_text(page_text, encoding="utf-8")
+        chunk_dir = vault / ".vault-meta" / "chunks" / "c-000099"
+        chunk_dir.mkdir(parents=True)
+        h = "sha256:" + __import__("hashlib").sha256(page_text.encode("utf-8")).hexdigest()
+        (chunk_dir / "chunk-000.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "page_path": "wiki/concepts/Note.md",
+                    "page_address": "c-000099",
+                    "chunk_index": 0,
+                    "raw_text": page_text,
+                    "contextualized_text": page_text,
+                    "body_hash": h,
+                    "page_body_hash": h,
+                }
+            ),
+            encoding="utf-8",
+        )
+        build = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "build"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert_eq("build succeeds", 0, build.returncode)
+        idx = json.loads((vault / ".vault-meta" / "bm25" / "index.json").read_text(encoding="utf-8"))
+        assert_eq(
+            "indexed chunk path uses POSIX separators",
+            ".vault-meta/chunks/c-000099/chunk-000.json",
+            idx["docs"]["c-000099:0"]["path"],
+        )
+        query_res = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "query", "--", "--vault"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert_eq("double-dash query with --vault succeeds", 0, query_res.returncode)
+        hits = json.loads(query_res.stdout)
+        assert_eq("double-dash query matches vault term", 1, len(hits))
+
+
 def main():
     print("=== test_bm25_index.py ===")
+    test_cli_double_dash_preserves_vault_token_and_posix_paths()
     test_tokenize_basic()
     test_tokenize_stopwords()
     test_tokenize_punctuation_and_apostrophe()
     test_tokenize_unicode_multilingual()
+    test_tokenize_arabic_diacritics_tatweel_and_alef_variants()
     test_tokenize_normalizes_cjk_and_preserves_internal_underscores()
     test_tokenize_short_tokens_dropped()
     test_build_and_query()
@@ -1076,6 +1232,7 @@ def main():
     test_idf_smoothing()
     test_cli_stats_on_missing_index()
     test_load_index_rejects_adversarial_shapes_without_traceback()
+    test_load_index_rejects_symlink_and_outdated_schema()
     print("\nAll bm25-index tests passed.")
 
 

@@ -61,7 +61,8 @@ def dragonscale_bundle(
     expected_hashes: dict[str, None] = {}
     writes: list[dict[str, Any]] = []
     for relative, content in candidates.items():
-        if (root / relative).exists():
+        target = root / relative
+        if not target.is_symlink() and target.is_file():
             continue
         expected_hashes[relative] = None
         writes.append(

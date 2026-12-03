@@ -1,6 +1,6 @@
 ---
 name: wiki-cli
-description: "Detect and use the official Obsidian command-line interface for read-only vault access; use for wiki-cli, Obsidian CLI, Obsidian read, Obsidian search, vault transport, which transport, transport detection, backlinks, tags, or Obsidian command line. Mutations always go through the claude-obsidian transaction core."
+description: "Detect and use the official Obsidian command-line interface as a read-only vault transport; use for wiki-cli, Obsidian CLI, Obsidian read, Obsidian search, vault transport, which transport, transport detection, backlinks, tags, or Obsidian command line. Route general vault Q&A to wiki-query and BM25 indexing or reranking to wiki-retrieve. Mutations always go through the claude-obsidian transaction core."
 ---
 
 # Obsidian CLI read transport
@@ -55,6 +55,10 @@ relying on optional commands. Typical read-only forms are:
 (cd "$VAULT" && obsidian read path="$NOTE")
 (cd "$VAULT" && obsidian search query="$QUERY")
 ```
+
+Always double-quote `"$NOTE"` and `"$QUERY"`, pass key-value form (`path=` /
+`query=`) or `--` where supported, and reject untrusted vault titles or queries
+starting with `-` that could be interpreted as CLI options.
 
 Use read-only commands for backlinks, tags, or Bases results only when the
 detector reports the CLI ready. Otherwise read files under `$VAULT` directly

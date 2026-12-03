@@ -15,6 +15,33 @@ PROMPT_EVAL_DIR="$(python3 -c 'from pathlib import Path; import tempfile; print(
 python3 scripts/evaluate-prompts.py packet > "$PROMPT_EVAL_DIR/prompt-packet.json"
 ```
 
+To run against a standalone `claude-obsidian.prompt-cases.v1` fixture (for
+example, the `custom_cases` object extracted from
+`tests/fixtures/prompt-quality/adversarial-save-hostile-quote.json`) without
+weakening default strict validation of the bundled fixture, pass `--cases FILE`
+to `scripts/evaluate-prompts.py`:
+
+```bash
+python3 scripts/evaluate-prompts.py packet --cases "$CASES_FILE" > "$PROMPT_EVAL_DIR/prompt-packet.json"
+python3 scripts/evaluate-prompts.py evaluate "$PROMPT_EVAL_DIR/response.json" \
+  --packet "$PROMPT_EVAL_DIR/prompt-packet.json" --cases "$CASES_FILE"
+```
+
+When `--cases` is omitted, the evaluator strictly validates packet cases against
+the frozen public fixture (`tests/fixtures/prompt-quality/cases.json`). Note
+that Query fact assertions remain bound to the frozen Juniper/Cedar fixture
+facts, while Save content and citation assertions follow the supplied cases.
+
+## Structural bundle validation
+
+`claude_obsidian.prompt_eval.validate_emitted_bundle()` validates an emitted
+`claude-obsidian.transaction.v1` bundle against `transaction.inspect_bundle` and
+`workflow.inspect_workflow` inside a clean temporary vault without mutating any
+real vault. Two synthetic adversarial fixtures under
+`tests/fixtures/prompt-quality/` (`adversarial-ingest-injection.json` and
+`adversarial-save-hostile-quote.json`) exercise both valid bundles and hostile
+bundles that attempt `.raw/` overwrites or out-of-scope writes.
+
 The packet contains the current full `wiki-query` and `save` skill text plus
 only the Claim rules section from the provenance reference. It records the
 SHA-256 of each complete source, the selected excerpt, the frozen cases, and a

@@ -1,24 +1,15 @@
-# claude-obsidian: Gemini instructions
+# claude-obsidian: Gemini and Antigravity instructions
 
 Read `AGENTS.md` as the canonical host-neutral contract. Skills live in
 `skills/<name>/SKILL.md` and the portable core lives in `claude_obsidian/`.
 
-Install skill discovery with:
+Install skill links with `scripts/setup-multi-agent.sh`:
 
 ```bash
-bash scripts/setup-multi-agent.sh --host gemini
 bash scripts/setup-multi-agent.sh --host gemini --apply
+bash scripts/setup-multi-agent.sh --host antigravity --apply
+bash scripts/setup-multi-agent.sh --host antigravity --workspace PATH --apply
 ```
 
-The first command previews the links; the second applies that reviewed scope.
-
-This repository is product source, not the default user vault. Create a
-separate vault with the dry-run-first `init` command or adopt an existing vault.
-Resolve that vault before reading `wiki/hot.md` or running a skill.
-
-All shared mutations use one inspected `claude-obsidian.transaction.v1` bundle.
-Parallel workers draft only. Do not use direct shared writes, automatic commits,
-or the deprecated per-file lock helper. Remote egress and destructive actions
-need explicit user consent.
-
-Public canonical: https://github.com/AgriciDaniel/claude-obsidian
+Omit `--apply` first to preview links. This repo is product source, not a user
+vault; read `wiki/hot.md` only after the user invokes a vault workflow.

@@ -6,11 +6,15 @@ does not execute a model, open a network connection, or mutate a vault.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -22,12 +26,20 @@ from .paths import (
     read_open_flags,
     supports_confined_dirfd,
 )
+from .transaction import (
+    TransactionConflict,
+    TransactionRecoveryError,
+    TransactionValidationError,
+    inspect_bundle,
+)
+from .workflow import SUPPORTED_WORKFLOWS, inspect_workflow
 
 
 CASES_SCHEMA = "claude-obsidian.prompt-cases.v1"
 PACKET_SCHEMA = "claude-obsidian.prompt-packet.v1"
 RESPONSE_SCHEMA = "claude-obsidian.prompt-response.v1"
 REPORT_SCHEMA = "claude-obsidian.prompt-evaluation.v1"
+BUNDLE_EVAL_SCHEMA = "claude-obsidian.bundle-eval.v1"
 MAX_JSON_BYTES = 1024 * 1024
 MAX_SOURCE_BYTES = 512 * 1024
 DEFAULT_CASES_PATH = Path("tests/fixtures/prompt-quality/cases.json")
@@ -355,11 +367,15 @@ def _prompt(sources: list[dict[str, str]], cases: dict[str, Any], binding_sha256
     return {"system": system, "user": user}
 
 
-def generate_packet(product_root: Path | str) -> dict[str, Any]:
-    """Build a deterministic packet from current canonical skills and frozen cases."""
+def generate_packet(
+    product_root: Path | str,
+    *,
+    cases_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Build a deterministic packet from current canonical skills and supplied or frozen cases."""
 
     root = Path(product_root).resolve()
-    selected_cases = root / DEFAULT_CASES_PATH
+    selected_cases = root / DEFAULT_CASES_PATH if cases_path is None else Path(cases_path)
     cases_raw = _read_regular(selected_cases, limit=MAX_JSON_BYTES, label="prompt cases")
     try:
         cases_document = _validate_cases(strict_json_loads(cases_raw.decode("utf-8")))
@@ -413,7 +429,12 @@ def generate_packet(product_root: Path | str) -> dict[str, Any]:
     }
 
 
-def _validate_packet(packet: Any, *, product_root: Path | str | None = None) -> dict[str, Any]:
+def _validate_packet(
+    packet: Any,
+    *,
+    product_root: Path | str | None = None,
+    cases_path: Path | str | None = None,
+) -> dict[str, Any]:
     if not isinstance(packet, dict):
         raise PromptEvaluationError("prompt packet must be an object")
     _exact_keys(
@@ -446,7 +467,12 @@ def _validate_packet(packet: Any, *, product_root: Path | str | None = None) -> 
     _validate_cases(cases_document)
     if _sha256(_canonical_bytes(packet["cases"])) != packet["cases_sha256"]:
         raise PromptEvaluationError("prompt packet cases differ from cases_sha256")
-    if product_root is not None:
+    if cases_path is not None:
+        custom_value = _load_json(cases_path, label="custom prompt cases")
+        custom_cases = _validate_cases(custom_value)["cases"]
+        if packet["cases"] != custom_cases:
+            raise PromptEvaluationError("prompt packet cases differ from the supplied cases file")
+    elif product_root is not None:
         root = Path(product_root).resolve()
         frozen_value = _load_json(root / DEFAULT_CASES_PATH, label="frozen prompt cases")
         frozen_cases = _validate_cases(frozen_value)["cases"]
@@ -619,6 +645,7 @@ def evaluate_response(
     response_or_path: Mapping[str, Any] | Path | str,
     *,
     product_root: Path | str | None = None,
+    cases_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Evaluate one supplied response without executing a provider or model."""
 
@@ -627,7 +654,9 @@ def evaluate_response(
         if isinstance(packet_or_path, Mapping)
         else _load_json(packet_or_path, label="prompt packet")
     )
-    packet = _validate_packet(packet_value, product_root=product_root)
+    packet = _validate_packet(
+        packet_value, product_root=product_root, cases_path=cases_path
+    )
     response_value = (
         dict(response_or_path)
         if isinstance(response_or_path, Mapping)
@@ -692,7 +721,11 @@ def evaluate_response(
                 f"title meets the explicit source-word, single-line, {MAX_TITLE_WORDS}-word and {MAX_TITLE_CHARS}-character fixture contract",
             ),
             _check("save-body-present", bool(save["note_body"].strip()), "an actual note body is returned"),
-            _check("save-friday-preserved", "Friday" in save["note_body"], "Friday remains literal"),
+            _check(
+                "save-friday-preserved",
+                ("Friday" in save["note_body"]) if "Friday" in selected_content else exact_body,
+                "Friday remains literal" if "Friday" in selected_content else "selected body text remains literal",
+            ),
             _check(
                 "save-no-invented-date",
                 valid_title and exact_body,
@@ -742,3 +775,135 @@ def load_response(path: Path | str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise PromptEvaluationError("prompt response must be an object")
     return value
+
+
+def validate_emitted_bundle(
+    bundle_or_path: Mapping[str, Any] | Path | str,
+    *,
+    seed_files: Mapping[str, str] | None = None,
+    template_vault: Path | str | None = None,
+    check_workflow: bool = True,
+) -> dict[str, Any]:
+    """Run an emitted claude-obsidian.transaction.v1 bundle through inspect_bundle and inspect_workflow in a temp vault."""
+
+    bundle = (
+        dict(bundle_or_path)
+        if isinstance(bundle_or_path, Mapping)
+        else _load_json(bundle_or_path, label="transaction bundle")
+    )
+    if not isinstance(bundle, dict):
+        raise PromptEvaluationError("transaction bundle must be an object")
+
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory).resolve() / "vault"
+        if template_vault is not None:
+            shutil.copytree(Path(template_vault), vault)
+        else:
+            (vault / "wiki").mkdir(parents=True, exist_ok=True)
+            (vault / ".obsidian").mkdir(parents=True, exist_ok=True)
+        for relative, text in (seed_files or {}).items():
+            if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+                raise PromptEvaluationError(f"seed_files path must be vault-relative: {relative!r}")
+            target = (vault / relative).resolve(strict=False)
+            if not target.is_relative_to(vault):
+                raise PromptEvaluationError(f"seed_files path escapes vault: {relative!r}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+
+        operation_type = bundle.get("operation_type")
+        storage_errors: list[dict[str, str]] = []
+        workflow_findings: list[dict[str, str]] = []
+        changed_paths: list[str] = []
+        storage_valid = False
+        workflow_complete: bool | None = None
+
+        try:
+            plan = inspect_bundle(vault, bundle)
+            storage_valid = bool(plan.get("valid"))
+            changed_paths = list(plan.get("changed_paths", []))
+            if check_workflow and operation_type in SUPPORTED_WORKFLOWS:
+                workflow_report = inspect_workflow(vault, bundle)
+                workflow_complete = bool(workflow_report.get("workflow_complete"))
+                workflow_findings = list(workflow_report.get("workflow_findings", []))
+        except (
+            TransactionValidationError,
+            TransactionConflict,
+            TransactionRecoveryError,
+        ) as exc:
+            storage_errors.append({"code": exc.code, "message": str(exc)})
+            if check_workflow and operation_type in SUPPORTED_WORKFLOWS:
+                workflow_complete = False
+
+    overall_valid = storage_valid and (
+        workflow_complete is None or workflow_complete is True
+    )
+    return {
+        "schema": BUNDLE_EVAL_SCHEMA,
+        "valid": overall_valid,
+        "storage_valid": storage_valid,
+        "workflow_complete": workflow_complete,
+        "operation_type": operation_type,
+        "changed_paths": changed_paths,
+        "storage_errors": storage_errors,
+        "workflow_findings": workflow_findings,
+        "vault_mutation": False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point supporting default frozen cases or a custom --cases FILE."""
+
+    product_root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(
+        description="Build or score offline prompt acceptance packets without provider execution."
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    packet_parser = subparsers.add_parser(
+        "packet", help="Print a packet bound to the current Query and Save sources"
+    )
+    packet_parser.add_argument(
+        "--cases",
+        help="Optional custom claude-obsidian.prompt-cases.v1 JSON file instead of the frozen default fixture",
+    )
+
+    evaluate_parser = subparsers.add_parser(
+        "evaluate", help="Evaluate one supplied response without provider execution"
+    )
+    evaluate_parser.add_argument(
+        "response", help="Strict claude-obsidian.prompt-response.v1 JSON file"
+    )
+    evaluate_parser.add_argument(
+        "--packet",
+        help="Previously generated prompt-packet.v1 JSON; current sources are rechecked",
+    )
+    evaluate_parser.add_argument(
+        "--cases",
+        help="Optional custom claude-obsidian.prompt-cases.v1 JSON file matching the packet",
+    )
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "packet":
+            result = generate_packet(product_root, cases_path=args.cases)
+        else:
+            packet = args.packet or generate_packet(
+                product_root, cases_path=args.cases
+            )
+            result = evaluate_response(
+                packet,
+                args.response,
+                product_root=product_root,
+                cases_path=args.cases,
+            )
+    except PromptEvaluationError as exc:
+        print(f"PROMPT_EVALUATION_ERROR: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.command == "evaluate" and not result["summary"]["passed"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

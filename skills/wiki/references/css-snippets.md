@@ -1,32 +1,29 @@
 # Visual Customization
 
-Apply during scaffold. This makes the file explorer color-coded by folder type and adds custom callout styles.
+`claude-obsidian.py init` already seeds a baseline `.obsidian/snippets/vault-colors.css` and enables it in `.obsidian/appearance.json`. Post-init knowledge transactions intentionally refuse writes inside `.obsidian/`; treat the expanded stylesheet below as an optional manual customization for the user to edit in Obsidian.
 
 ---
 
-## CSS Snippet
+## Optional Expanded CSS Snippet
 
-Create this file at `.obsidian/snippets/vault-colors.css` inside the vault:
+To extend the seeded `.obsidian/snippets/vault-colors.css` with custom callouts and folder colors, the user can edit `.obsidian/snippets/vault-colors.css` inside their vault:
 
 ```css
 :root {
-  --wiki-1: #4fc1ff;
-  --wiki-2: #c586c0;
-  --wiki-3: #dcdcaa;
-  --wiki-4: #ce9178;
-  --wiki-5: #6a9955;
-  --wiki-6: #d16969;
-  --wiki-7: #569cd6;
+  --wiki-concept: #4fc1ff;
+  --wiki-entity: #c586c0;
+  --wiki-source: #6a9955;
+  --wiki-question: #dcdcaa;
+  --wiki-comparison: #d16969;
+  --wiki-meta: #569cd6;
 }
 
-/* Folder colors in file explorer */
-.nav-folder-title[data-path^="wiki/domains"]     { color: var(--wiki-1); }
-.nav-folder-title[data-path^="wiki/entities"]    { color: var(--wiki-2); }
-.nav-folder-title[data-path^="wiki/concepts"]    { color: var(--wiki-3); }
-.nav-folder-title[data-path^="wiki/sources"]     { color: var(--wiki-4); }
-.nav-folder-title[data-path^="wiki/questions"]   { color: var(--wiki-5); }
-.nav-folder-title[data-path^="wiki/comparisons"] { color: var(--wiki-6); }
-.nav-folder-title[data-path^="wiki/meta"]        { color: var(--wiki-7); }
+/* Folder colors in file explorer (generic wiki layout) */
+.nav-folder-title[data-path^="wiki/concepts"]    { color: var(--wiki-concept); }
+.nav-folder-title[data-path^="wiki/entities"]    { color: var(--wiki-entity); }
+.nav-folder-title[data-path^="wiki/sources"]     { color: var(--wiki-source); }
+.nav-folder-title[data-path^="wiki/questions"]   { color: var(--wiki-question); }
+.nav-folder-title[data-path^="wiki/meta"]        { color: var(--wiki-meta); }
 .nav-folder-title[data-path=".raw"]              { color: #808080; opacity: 0.6; }
 
 /* Custom callouts */
@@ -52,22 +49,22 @@ Create this file at `.obsidian/snippets/vault-colors.css` inside the vault:
 
 ## Enable the Snippet
 
-Tell the user: Settings > Appearance > CSS Snippets > open folder > paste the file > click the refresh icon > toggle it on.
+Tell the user: Settings > Appearance > CSS Snippets > open folder > edit `vault-colors.css` > click the refresh icon > toggle it on.
 
 ---
 
 ## Graph View Groups
 
-Guide the user to set these in Graph View settings (click the settings icon in the graph view):
+Guide the user to set these in Graph View settings (click the settings icon in the graph view). Frontmatter queries work across generic, LYT, PARA, and Zettelkasten modes:
 
 | Query | Color |
 |-------|-------|
-| `path:wiki/domains` | Blue (`#4fc1ff`) |
-| `path:wiki/entities` | Purple (`#c586c0`) |
-| `path:wiki/concepts` | Yellow (`#dcdcaa`) |
-| `path:wiki/sources` | Orange (`#ce9178`) |
-| `path:wiki/questions` | Green (`#6a9955`) |
-| `path:.raw` | Gray (dimmed) |
+| `[type:concept]` | Blue (`#4fc1ff`) |
+| `[type:entity]` | Purple (`#c586c0`) |
+| `[type:source]` | Green (`#6a9955`) |
+| `[type:question]` | Yellow (`#dcdcaa`) |
+| `[type:comparison]` | Red (`#d16969`) |
+| `[type:meta]` | Slate Blue (`#569cd6`) |
 
 ---
 

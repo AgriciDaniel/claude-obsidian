@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_boundary_score.py — unit tests for scripts/boundary-score.py.
+"""test_boundary_score.py: unit tests for scripts/boundary-score.py.
 
 Exercises parser, recency weight, wikilink extraction (including the
 code-block guard), graph construction, and top-N selection against a
@@ -19,7 +19,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / "scripts" / "boundary-score.py"
-os.environ["CLAUDE_OBSIDIAN_VAULT"] = str(ROOT)
 
 spec = importlib.util.spec_from_file_location("bs", HELPER)
 bs = importlib.util.module_from_spec(spec)
@@ -186,7 +185,7 @@ def test_graph_and_scoring_on_temp_vault():
             # recency floor, very-old hubs have near-zero weight, so their
             # score approaches zero (not strongly negative). A fresh hub
             # with the same topology WOULD score strongly negative; this
-            # is intentional — stale hubs do not pollute the frontier.
+            # is intentional, so stale hubs do not pollute the frontier.
             assert_true(
                 "Frontier outranks Hub", frontier_score["score"] > hub_score["score"]
             )
@@ -313,8 +312,30 @@ def test_cli_json_structure():
         assert_true("results is list", isinstance(payload["results"], list))
 
 
+def test_collect_pages_rejects_symlinked_subdirectory():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        vault = base / "vault"
+        wiki = vault / "wiki"
+        wiki.mkdir(parents=True)
+        outside = base / "outside"
+        outside.mkdir()
+        (outside / "Secret.md").write_text("---\ntype: concept\n---\nsecret\n", encoding="utf-8")
+        (wiki / "linked").symlink_to(outside)
+        (wiki / "Safe.md").write_text("---\ntype: concept\n---\nsafe\n", encoding="utf-8")
+
+        original_root, original_wiki = bs.VAULT_ROOT, bs.WIKI_DIR
+        bs.VAULT_ROOT, bs.WIKI_DIR = vault, wiki
+        try:
+            pages = bs.collect_pages()
+        finally:
+            bs.VAULT_ROOT, bs.WIKI_DIR = original_root, original_wiki
+        assert_eq("symlinked subdirectory is excluded", ["Safe"], sorted(pages))
+
+
 if __name__ == "__main__":
     try:
+        test_collect_pages_rejects_symlinked_subdirectory()
         test_frontmatter_fields()
         test_recency_weight_bounds()
         test_wikilink_extraction_basic()

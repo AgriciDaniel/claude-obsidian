@@ -66,6 +66,35 @@ class SetupRetrieveTests(unittest.TestCase):
         result = self.invoke("--no-llm", "--allow-egress")
         self.assertEqual(2, result.returncode)
 
+    def test_check_surfaces_corrupt_index_instead_of_claiming_not_built(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.make_vault(Path(directory))
+            index_path = vault / ".vault-meta/bm25/index.json"
+            index_path.parent.mkdir(parents=True)
+            index_path.write_text("{corrupt json", encoding="utf-8")
+            result = self.invoke("--vault", str(vault), "--check")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("BM25_INDEX_CORRUPT", result.stderr)
+            self.assertNotIn("not built yet", result.stdout)
+
+    def test_apply_tolerates_zero_chunk_vault_cleanly(self) -> None:
+        for with_empty_chunks_dir in (False, True):
+            with (
+                self.subTest(with_empty_chunks_dir=with_empty_chunks_dir),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                vault = Path(directory) / "empty-vault"
+                (vault / ".obsidian").mkdir(parents=True)
+                (vault / "wiki").mkdir()
+                (vault / ".raw").mkdir()
+                if with_empty_chunks_dir:
+                    (vault / ".vault-meta/chunks").mkdir(parents=True)
+                result = self.invoke("--vault", str(vault), "--no-llm", "--apply")
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("0 chunks", result.stdout)
+                if with_empty_chunks_dir:
+                    self.assertTrue((vault / ".vault-meta/bm25/index.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

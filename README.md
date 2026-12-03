@@ -2,7 +2,7 @@
   claude-obsidian: a free, open-source AI second brain for Obsidian and Claude Code, by Agrici Daniel.
   Drop in sources and Claude reads, links and files them into a connected knowledge graph of plain Markdown you own.
   Personal knowledge management (PKM), AI note-taking and a local-first wiki, based on Andrej Karpathy's LLM Wiki pattern.
-  15 skills and 3 agents. Works in Claude Code, Codex, OpenCode, Gemini, ZCode, Cursor and Windsurf. MIT licensed.
+  15 skills and 3 agents. Works in Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor and Windsurf. MIT licensed.
 -->
 
 <img src="assets/readme/hero.svg" width="1200" height="420" alt="claude-obsidian, an AI second brain for Obsidian: files from inbox/, a pasted note and approved web research become linked notes in one safe transaction, a constellation of knowledge grows, and an answer is saved as a new note." />
@@ -29,7 +29,7 @@
   <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-7c3aed" alt="Claude Code plugin" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent%20Skills-compatible-2563eb" alt="Agent Skills compatible" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v3.0.1-d97745" alt="Release v3.0.1" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v3.1.0-d97745" alt="Release v3.1.0" /></a>
   <a href="https://github.com/AgriciDaniel/claude-obsidian/stargazers"><img src="https://img.shields.io/github/stars/AgriciDaniel/claude-obsidian?style=flat" alt="GitHub stars" /></a>
   <a href="https://www.skool.com/ai-marketing-hub-pro"><img src="https://img.shields.io/badge/AI%20Marketing%20Hub-Pro%20community-purple" alt="AI Marketing Hub Pro community" /></a>
 </p>
@@ -92,7 +92,7 @@ Open the same folder in Obsidian with **Open folder as vault** to browse your no
 Already have an Obsidian vault? `/claude-obsidian:wiki` can adopt it without moving your notes. The [installation guide](docs/install-guide.md#adopt-an-existing-vault) walks through it.
 
 <details>
-<summary><b>Other AI tools: Codex, OpenCode, Gemini, ZCode, Cursor and Windsurf</b></summary>
+<summary><b>Other AI tools: Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor and Windsurf</b></summary>
 <br />
 
 claude-obsidian is a set of [Agent Skills](https://agentskills.io), so it also runs in other hosts. From a copy of this repo, preview the setup, then apply it:
@@ -104,7 +104,7 @@ bash scripts/setup-multi-agent.sh --host codex            # preview, writes noth
 bash scripts/setup-multi-agent.sh --host codex --apply    # link the skills
 ```
 
-Use `--host opencode`, `--host gemini` or `--host zcode` the same way. Cursor and Windsurf need a workspace: `--host cursor --host windsurf --workspace <folder> --apply`. Every host is covered in the [installation guide](docs/install-guide.md).
+Codex and Gemini CLI share `~/.agents/skills/` (the installer deduplicates by resolved destination root so skills are not linked twice). Use `--host opencode`, `--host gemini`, `--host antigravity` (`~/.gemini/config/skills/` at user scope, or `<workspace>/.agents/skills/` with `--workspace <folder>`), or `--host zcode`. Cursor and Windsurf need a workspace: `--host cursor --host windsurf --workspace <folder> --apply`. Every host is covered in the [installation guide](docs/install-guide.md).
 
 </details>
 
@@ -117,8 +117,10 @@ On Windows, use WSL for anything that writes to the vault. Native Windows can in
 </details>
 
 <details>
-<summary><b>Upgrading from 2.x or 3.0.0</b></summary>
+<summary><b>Upgrading from 2.x, 3.0.0, or non-Claude hosts</b></summary>
 <br />
+
+Claude Code:
 
 ```bash
 claude plugin marketplace update agricidaniel-claude-obsidian
@@ -126,6 +128,18 @@ claude plugin update claude-obsidian@agricidaniel-claude-obsidian
 ```
 
 Version 3.0.0 alone used the plugin name `agricidaniel-obsidian`. If you installed that one, run the marketplace update, then `claude plugin install claude-obsidian@agricidaniel-claude-obsidian`, and restart Claude Code. See the [namespace migration](docs/namespace-migration.md).
+
+Non-Claude hosts (Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor, Windsurf):
+
+```bash
+git pull
+bash scripts/setup-multi-agent.sh --check
+bash scripts/setup-multi-agent.sh --apply
+```
+
+Pass the same `--host` and `--workspace` flags used during install.
+
+Gemini CLI links now live in `~/.agents/skills/` (shared with Codex). Earlier versions linked them into `~/.gemini/skills/`, and the upgrade leaves those links in place, so remove the old per-skill links there that point at this repo to avoid loading the same skills twice.
 
 </details>
 
@@ -179,14 +193,14 @@ Talk to it in plain words, or call any skill by name with `/claude-obsidian:<ski
 
 ## Meet the crew
 
-<img src="assets/readme/crew.svg" width="1200" height="420" alt="Meet the crew: the three read-only agents on a turntable. wiki-ingest reads one source and drafts pages, wiki-lint runs the vault health check, and the verifier tests a proposed change. Only the transaction core writes to the vault." />
+<img src="assets/readme/crew.svg" width="1200" height="420" alt="Meet the crew: the three read-only agents on a turntable. wiki-ingest reads one source and drafts pages, wiki-lint reviews parent-supplied linter JSON and returns a health report, and the verifier tests a proposed change. Only the transaction core writes to the vault." />
 
 Behind the skills, three agents do the heavy reading and checking. All three are **read-only**: they hand back drafts and reports, and only one place, the transaction core, ever writes to your vault.
 
 | Agent | What it does |
 |---|---|
-| `wiki-ingest` | Reads one captured source and hands back page drafts, with the hash it expects each target to have |
-| `wiki-lint` | Runs the vault linter, double checks surprising findings and returns a health report |
+| `wiki-ingest` | Reads one captured source (no Bash) and hands back page drafts, with the hash it expects each target to have |
+| `wiki-lint` | Reviews parent-supplied deterministic linter JSON (no Bash), double checks surprising findings, and returns a health report |
 | `verifier` | Runs safe tests on a proposed change or release and ranks what it finds |
 
 **Built for:**
@@ -337,10 +351,10 @@ Most AI note tools save text and stop. claude-obsidian keeps the original source
 </details>
 
 <details>
-<summary><b>Does it work with Codex, Gemini or Cursor?</b></summary>
+<summary><b>Does it work with Codex, Gemini CLI, Antigravity or Cursor?</b></summary>
 <br />
 
-Yes. The skills follow the open Agent Skills format. Claude Code gets the full plugin; Codex, OpenCode, Gemini, ZCode, Cursor and Windsurf link the same skills with one setup script. See [Install](#install).
+Yes. The skills follow the open Agent Skills format. Claude Code gets the full plugin; Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor and Windsurf link the same skills with one setup script. See [Install](#install).
 
 </details>
 
@@ -362,7 +376,7 @@ MIT License, see [LICENSE](LICENSE). The design follows [Andrej Karpathy's LLM W
 
 Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first and run `make test` before you open a pull request. Report security problems as described in [SECURITY.md](SECURITY.md), and read [PRIVACY.md](PRIVACY.md) for what stays on your machine. Release notes live in the [changelog](CHANGELOG.md), and the [code of conduct](CODE_OF_CONDUCT.md) applies everywhere. AI coding agents working on this repo start at [AGENTS.md](AGENTS.md).
 
-**Thank you** to everyone who has helped. Pull requests: [@Ychris12138](https://github.com/Ychris12138), [@Marcos64s](https://github.com/Marcos64s), [@hphsu](https://github.com/hphsu), [@vinsocci](https://github.com/vinsocci), [@miraclemanza](https://github.com/miraclemanza), [@maartengoet](https://github.com/maartengoet), [@Lion-1209](https://github.com/Lion-1209), [@HectorBernstorff](https://github.com/HectorBernstorff), [@Packetslave](https://github.com/Packetslave), [@CooperSheroy](https://github.com/CooperSheroy), [@yotamleo](https://github.com/yotamleo), [@ketpatil77](https://github.com/ketpatil77), [@tilusnet](https://github.com/tilusnet), [@GPezzuti](https://github.com/GPezzuti), [@STiFLeR7](https://github.com/STiFLeR7). Issue reports: [@RoelKluin](https://github.com/RoelKluin), [@threnard](https://github.com/threnard), [@szrenwei](https://github.com/szrenwei), [@ppuri2](https://github.com/ppuri2), [@cosmos75](https://github.com/cosmos75), [@simonc](https://github.com/simonc).
+**Thank you** to everyone who has helped. Pull requests: [@Ychris12138](https://github.com/Ychris12138), [@Marcos64s](https://github.com/Marcos64s), [@hphsu](https://github.com/hphsu), [@vinsocci](https://github.com/vinsocci), [@miraclemanza](https://github.com/miraclemanza), [@maartengoet](https://github.com/maartengoet), [@Lion-1209](https://github.com/Lion-1209), [@HectorBernstorff](https://github.com/HectorBernstorff), [@Packetslave](https://github.com/Packetslave), [@CooperSheroy](https://github.com/CooperSheroy), [@yotamleo](https://github.com/yotamleo), [@ketpatil77](https://github.com/ketpatil77), [@tilusnet](https://github.com/tilusnet), [@GPezzuti](https://github.com/GPezzuti), [@STiFLeR7](https://github.com/STiFLeR7), [@xubenqiang](https://github.com/xubenqiang), [@mlubbad](https://github.com/mlubbad), [@twannooitmeer](https://github.com/twannooitmeer). Issue reports: [@RoelKluin](https://github.com/RoelKluin), [@threnard](https://github.com/threnard), [@szrenwei](https://github.com/szrenwei), [@ppuri2](https://github.com/ppuri2), [@cosmos75](https://github.com/cosmos75), [@simonc](https://github.com/simonc).
 
 ## Star history
 

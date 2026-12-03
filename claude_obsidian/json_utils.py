@@ -7,11 +7,15 @@ import math
 from typing import Any
 
 
+class DuplicateJSONKeyError(ValueError):
+    """Raised when a JSON object contains duplicate keys."""
+
+
 def _object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     value: dict[str, Any] = {}
     for key, item in pairs:
         if key in value:
-            raise ValueError(f"duplicate JSON object key: {key}")
+            raise DuplicateJSONKeyError(f"duplicate JSON object key: {key}")
         value[key] = item
     return value
 
@@ -28,11 +32,14 @@ def parse_finite_json_float(value: str) -> float:
 
 
 def strict_json_loads(value: str | bytes | bytearray) -> Any:
-    """Parse JSON while rejecting duplicate object keys at every depth."""
+    """Parse JSON while rejecting duplicate object keys, non-finite floats, and deep nesting."""
 
-    return json.loads(
-        value,
-        object_pairs_hook=_object_without_duplicates,
-        parse_constant=_reject_nonfinite_constant,
-        parse_float=parse_finite_json_float,
-    )
+    try:
+        return json.loads(
+            value,
+            object_pairs_hook=_object_without_duplicates,
+            parse_constant=_reject_nonfinite_constant,
+            parse_float=parse_finite_json_float,
+        )
+    except RecursionError as exc:
+        raise ValueError("JSON nesting exceeds the supported depth") from exc

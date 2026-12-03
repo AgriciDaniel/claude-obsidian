@@ -3,6 +3,7 @@
   --claude-obsidian-knowledge: #4fc1ff;
   --claude-obsidian-source: #6a9955;
   --claude-obsidian-entity: #c586c0;
+  --claude-obsidian-question: #dcdcaa;
   --claude-obsidian-meta: #569cd6;
 }
 
@@ -21,4 +22,8 @@
 
 .nav-folder-title[data-path^="wiki/entities"] {
   color: var(--claude-obsidian-entity);
+}
+
+.nav-folder-title[data-path^="wiki/questions"] {
+  color: var(--claude-obsidian-question);
 }

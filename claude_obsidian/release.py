@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
 
-from .json_utils import parse_finite_json_float
+from .json_utils import strict_json_loads as _strict_json_loads
 
 SCHEMA_VERSION = 1
 CONFIG_PATH = PurePosixPath("config/release-allowlist.json")
@@ -58,9 +58,11 @@ _ABSOLUTE_HOME_PATTERNS = (
 )
 _TOKEN_PATTERNS = (
     re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgh[osru]_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\b(?:sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bASIA[0-9A-Z]{16}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bhf_[A-Za-z0-9]{30,}\b"),
@@ -69,6 +71,8 @@ _TOKEN_PATTERNS = (
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"),
+    re.compile(r"(?i)\bauthorization\s*:\s*bearer\s+([A-Za-z0-9_./+=-]{16,})"),
+    re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]+:([^/\s@]+)@"),
     re.compile(
         r"(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|secret)"
         r"\s*[:=]\s*[\"']?([A-Za-z0-9_./+=-]{16,})"
@@ -110,19 +114,26 @@ _SECRET_FILE_NAMES = frozenset(
         "id_ecdsa",
         "id_ed25519",
         "id_rsa",
+        ".git-credentials",
+        ".mcp.json",
         ".netrc",
         ".npmrc",
         ".pypirc",
     }
 )
+_SSH_KEY_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+_BENIGN_DOC_SUFFIXES = frozenset({".md", ".rst", ".pub"})
 _PLACEHOLDER_VALUES = frozenset(
     {
         "changeme",
         "dummy",
         "example",
+        "pass",
+        "password",
         "placeholder",
         "redacted",
         "replace-me",
+        "secret",
         "test-value",
         "your-api-key",
         "your-token-here",
@@ -223,26 +234,6 @@ def _portable_path_key(value: str) -> str:
     return unicodedata.normalize("NFC", value.casefold())
 
 
-def _strict_json_loads(value: str) -> Any:
-    def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, item in pairs:
-            if key in result:
-                raise ValueError(f"duplicate JSON object key: {key}")
-            result[key] = item
-        return result
-
-    def reject_constant(constant: str) -> None:
-        raise ValueError(f"non-finite JSON number is not permitted: {constant}")
-
-    return json.loads(
-        value,
-        object_pairs_hook=reject_duplicates,
-        parse_constant=reject_constant,
-        parse_float=parse_finite_json_float,
-    )
-
-
 def _hard_path_errors(path: str) -> list[Error]:
     """Enforce exclusions that configuration is never allowed to weaken."""
 
@@ -288,9 +279,15 @@ def _hard_path_errors(path: str) -> list[Error]:
         errors.append(
             _error("secret_file", checked, "environment files cannot be released")
         )
+    suffix = PurePosixPath(basename).suffix
+    is_ssh_key_file = (
+        any(basename.startswith(prefix) for prefix in _SSH_KEY_PREFIXES)
+        and suffix not in _BENIGN_DOC_SUFFIXES
+    )
     if (
         basename in _SECRET_FILE_NAMES
-        or PurePosixPath(basename).suffix in _SECRET_FILE_SUFFIXES
+        or suffix in _SECRET_FILE_SUFFIXES
+        or is_ssh_key_file
     ):
         errors.append(
             _error(
@@ -387,21 +384,23 @@ def _scan_content(
         )
         break
 
+    found_secret = False
     for pattern in _TOKEN_PATTERNS:
-        match = pattern.search(text)
-        if match is None:
-            continue
-        captured = match.group(1).casefold() if match.lastindex else ""
-        if captured in _PLACEHOLDER_VALUES or any(
-            word in captured for word in ("example", "placeholder", "redacted", "your-")
-        ):
-            continue
-        errors.append(
-            _error(
-                "secret_material", path, "content matches a credential/secret pattern"
+        for match in pattern.finditer(text):
+            captured = match.group(1).casefold() if match.lastindex else ""
+            if captured in _PLACEHOLDER_VALUES or any(
+                word in captured for word in ("example", "placeholder", "redacted", "your-")
+            ):
+                continue
+            errors.append(
+                _error(
+                    "secret_material", path, "content matches a credential/secret pattern"
+                )
             )
-        )
-        break
+            found_secret = True
+            break
+        if found_secret:
+            break
     return errors
 
 
@@ -694,15 +693,19 @@ def _run_git(
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_PARAMETERS",
         "GIT_CONFIG_SYSTEM",
         "GIT_DIR",
         "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_EXEC_PATH",
+        "GIT_EXTERNAL_DIFF",
         "GIT_GRAFT_FILE",
         "GIT_INDEX_FILE",
         "GIT_NAMESPACE",
         "GIT_OBJECT_DIRECTORY",
         "GIT_REPLACE_REF_BASE",
         "GIT_SHALLOW_FILE",
+        "GIT_SSH_COMMAND",
         "GIT_WORK_TREE",
     }
     for name in list(environment):
@@ -720,7 +723,22 @@ def _run_git(
     # when the caller explicitly enabled them in its environment.
     environment["GIT_OPTIONAL_LOCKS"] = "0"
     return subprocess.run(
-        ["git", "-C", str(repo_root), *arguments],
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            "-c",
+            f"core.attributesFile={os.devnull}",
+            "-c",
+            "diff.external=",
+            "-c",
+            "core.pager=cat",
+            *arguments,
+        ],
         env=environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

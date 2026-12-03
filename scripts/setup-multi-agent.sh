@@ -4,7 +4,7 @@
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_DIR="$REPO_ROOT/skills"
 MODE="dry-run"
 WORKSPACE=""
@@ -14,12 +14,14 @@ HOST_COUNT=0
 usage() {
   cat <<'EOF'
 Usage: scripts/setup-multi-agent.sh [--check|--dry-run|--apply]
-       [--host codex|opencode|gemini|zcode|cursor|windsurf|all] [--workspace PATH]
+       [--host codex|opencode|gemini|antigravity|zcode|cursor|windsurf|all] [--workspace PATH]
 
-Default: dry-run for Codex, OpenCode, and Gemini user-level per-skill links.
-ZCode, Cursor and Windsurf are opt-in and require an explicit --host selection;
-Cursor and Windsurf also require an explicit --workspace destination.
-Existing files and links pointing elsewhere are never replaced.
+Default: dry-run for Codex, OpenCode, and Gemini user-level per-skill links
+(deduplicated by resolved destination root so Codex and Gemini share ~/.agents/skills).
+Antigravity links into ~/.gemini/config/skills at user scope or <workspace>/.agents/skills
+when --workspace is passed. ZCode, Cursor, and Windsurf are opt-in and require an
+explicit --host selection; Cursor and Windsurf also require an explicit --workspace
+destination. Existing files and links pointing elsewhere are never replaced.
 EOF
 }
 
@@ -54,21 +56,62 @@ fi
 expanded=()
 for host in "${HOSTS[@]}"; do
   case "$host" in
-    all) expanded+=(codex opencode gemini cursor windsurf) ;;
-    codex|opencode|gemini|zcode|cursor|windsurf) expanded+=("$host") ;;
+    all) expanded+=(codex opencode gemini antigravity zcode cursor windsurf) ;;
+    codex|opencode|gemini|antigravity|zcode|cursor|windsurf) expanded+=("$host") ;;
     *) echo "ERROR: unsupported host: $host" >&2; exit 2 ;;
   esac
 done
 
 if [ -n "$WORKSPACE" ]; then
-  WORKSPACE="$(cd "$WORKSPACE" 2>/dev/null && pwd)" || {
+  WORKSPACE="$(cd -P "$WORKSPACE" 2>/dev/null && pwd)" || {
     echo "ERROR: workspace is not an existing directory" >&2
     exit 2
   }
 fi
 
+for host in "${expanded[@]}"; do
+  case "$host" in
+    cursor|windsurf)
+      if [ -z "$WORKSPACE" ]; then
+        echo "ERROR: --host $host requires --workspace PATH" >&2
+        exit 2
+      fi
+      ;;
+  esac
+done
+
+canonical_destination_root() {
+  local target="$1"
+  local cursor="$target"
+  local tail=""
+  while [ ! -d "$cursor" ]; do
+    local base parent
+    base="$(basename "$cursor")"
+    parent="$(dirname "$cursor")"
+    if [ "$parent" = "$cursor" ]; then
+      break
+    fi
+    if [ -n "$tail" ]; then
+      tail="$base/$tail"
+    else
+      tail="$base"
+    fi
+    cursor="$parent"
+  done
+  local resolved="$cursor"
+  if [ -d "$cursor" ]; then
+    resolved="$(cd -P "$cursor" 2>/dev/null && pwd)" || resolved="$cursor"
+  fi
+  if [ -n "$tail" ]; then
+    printf '%s/%s\n' "${resolved%/}" "$tail"
+  else
+    printf '%s\n' "$resolved"
+  fi
+}
+
 status=0
 seen=" "
+seen_roots=$'\n'
 
 inspect_link() {
   local host="$1"
@@ -78,22 +121,6 @@ inspect_link() {
   local parent
   parent="$(dirname "$destination")"
 
-  if [ -L "$destination" ]; then
-    local existing
-    existing="$(readlink "$destination")"
-    if [ "$existing" = "$source" ]; then
-      echo "READY $host $destination"
-      return
-    fi
-    echo "CONFLICT $host $destination points to $existing" >&2
-    status=2
-    return
-  fi
-  if [ -e "$destination" ]; then
-    echo "CONFLICT $host $destination already exists" >&2
-    status=2
-    return
-  fi
   if [ -n "$confinement_root" ]; then
     local relative cursor component
     case "$parent/" in
@@ -115,27 +142,55 @@ inspect_link() {
         status=2
         return
       fi
-      if [ -e "$cursor" ]; then
-        if [ ! -d "$cursor" ]; then
-          echo "CONFLICT $host parent is not a directory: $cursor" >&2
-          status=2
-          return
-        fi
-      elif [ "$MODE" = "apply" ]; then
+      if [ -e "$cursor" ] && [ ! -d "$cursor" ]; then
+        echo "CONFLICT $host parent is not a directory: $cursor" >&2
+        status=2
+        return
+      fi
+    done
+  fi
+
+  if [ -L "$destination" ]; then
+    local existing
+    existing="$(readlink "$destination")"
+    if [ "$existing" = "$source" ]; then
+      echo "READY $host $destination"
+      return
+    fi
+    echo "CONFLICT $host $destination points to $existing" >&2
+    status=2
+    return
+  fi
+  if [ -e "$destination" ]; then
+    echo "CONFLICT $host $destination already exists" >&2
+    status=2
+    return
+  fi
+  if [ -n "$confinement_root" ] && [ "$MODE" = "apply" ]; then
+    local relative cursor component
+    relative="${parent#"$confinement_root"/}"
+    cursor="$confinement_root"
+    local -a components=()
+    IFS='/' read -r -a components <<< "$relative"
+    for component in "${components[@]}"; do
+      [ -n "$component" ] || continue
+      cursor="$cursor/$component"
+      if [ -L "$cursor" ]; then
+        echo "CONFLICT $host parent is a symlink: $cursor" >&2
+        status=2
+        return
+      fi
+      if [ ! -e "$cursor" ]; then
         if ! mkdir "$cursor"; then
           echo "CONFLICT $host cannot create confined parent: $cursor" >&2
           status=2
           return
         fi
-      else
-        continue
       fi
-      if [ -e "$cursor" ]; then
-        if [ -L "$cursor" ] || [ ! -d "$cursor" ]; then
-          echo "CONFLICT $host parent changed during install: $cursor" >&2
-          status=2
-          return
-        fi
+      if [ -L "$cursor" ] || [ ! -d "$cursor" ]; then
+        echo "CONFLICT $host parent changed during install: $cursor" >&2
+        status=2
+        return
       fi
     done
   fi
@@ -159,9 +214,15 @@ for host in "${expanded[@]}"; do
   esac
   seen="$seen$host "
   case "$host" in
-    codex) destination_root="$HOME/.agents/skills" ;;
+    codex|gemini) destination_root="$HOME/.agents/skills" ;;
     opencode) destination_root="$HOME/.config/opencode/skills" ;;
-    gemini) destination_root="$HOME/.gemini/skills" ;;
+    antigravity)
+      if [ -n "$WORKSPACE" ]; then
+        destination_root="$WORKSPACE/.agents/skills"
+      else
+        destination_root="$HOME/.gemini/config/skills"
+      fi
+      ;;
     zcode) destination_root="$HOME/.zcode/skills" ;;
     cursor|windsurf)
       if [ -z "$WORKSPACE" ]; then
@@ -172,14 +233,33 @@ for host in "${expanded[@]}"; do
       destination_root="$WORKSPACE/.$host/skills"
       ;;
   esac
+  confinement_root=""
+  case "$host" in
+    cursor|windsurf) confinement_root="$WORKSPACE" ;;
+    antigravity)
+      if [ -n "$WORKSPACE" ]; then
+        confinement_root="$WORKSPACE"
+      fi
+      ;;
+  esac
+  if [ -z "$confinement_root" ]; then
+    resolved_root="$(canonical_destination_root "$destination_root")"
+    if [[ "$seen_roots" == *$'\n'"$resolved_root"$'\n'* ]]; then
+      echo "DEDUPLICATED $host $destination_root"
+      continue
+    fi
+    seen_roots="${seen_roots}${resolved_root}"$'\n'
+  else
+    if [[ "$seen_roots" == *$'\n'"$destination_root"$'\n'* ]]; then
+      echo "DEDUPLICATED $host $destination_root"
+      continue
+    fi
+    seen_roots="${seen_roots}${destination_root}"$'\n'
+  fi
   for source in "$SKILLS_DIR"/*; do
     [ -d "$source" ] || continue
     [ -f "$source/SKILL.md" ] || continue
     skill_name="$(basename "$source")"
-    confinement_root=""
-    case "$host" in
-      cursor|windsurf) confinement_root="$WORKSPACE" ;;
-    esac
     inspect_link "$host" "$source" "$destination_root/$skill_name" "$confinement_root"
   done
 done

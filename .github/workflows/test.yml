@@ -30,10 +30,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python }}
 
@@ -51,8 +53,8 @@ jobs:
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
   windows-smoke:
-    # The full suite exercises dirfd confinement, symlinks, fcntl, and bash —
-    # deliberately unsupported on native Windows.  This job runs the portable
+    # The full suite exercises dirfd confinement, symlinks, fcntl, and bash,
+    # which are deliberately unsupported on native Windows.  This job runs the portable
     # surface (schema/package/contract validation plus the Windows
     # compatibility suite) as an explicit allowlist so a skip can never be
     # mistaken for a pass.
@@ -73,10 +75,12 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
 
@@ -90,6 +94,13 @@ jobs:
             tests/test_package_validation.py \
             tests/test_knowledge_contracts.py \
             tests/test_contracts.py \
+            tests/test_limits.py \
+            tests/test_lint_engine.py \
+            tests/test_bm25_index.py \
+            tests/test_retrieve.py \
+            tests/test_hooks.py \
+            tests/test_prompt_eval.py \
+            tests/test_retrieval_eval.py \
             tests/test_ollama.py \
             tests/test_windows_compat.py; do
             echo "=== $test_file ==="
@@ -116,10 +127,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
 

@@ -209,7 +209,12 @@ def _fsync_directory(descriptor: int) -> None:
     try:
         os.fsync(descriptor)
     except OSError as exc:
-        if exc.errno not in {errno.EINVAL, errno.ENOTSUP, errno.EROFS}:
+        if exc.errno not in {
+            errno.EINVAL,
+            errno.ENOTSUP,
+            getattr(errno, "EOPNOTSUPP", errno.ENOTSUP),
+            errno.EROFS,
+        }:
             raise _runtime_error(f"cannot flush legacy lock directory: {exc}") from exc
 
 

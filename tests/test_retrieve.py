@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_retrieve.py — hermetic tests for scripts/retrieve.py and scripts/rerank.py.
+"""test_retrieve.py: hermetic tests for scripts/retrieve.py and scripts/rerank.py.
 
 No network, no ollama, no LLM calls. Tests cover:
   - import_sibling resolves hyphenated module names
@@ -409,7 +409,7 @@ def test_rerank_malformed_candidate_and_chunk_files_are_controlled():
 
         class InvalidStdin:
             @staticmethod
-            def read():
+            def read(_limit=-1):
                 raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
         stderr = io.StringIO()
@@ -1437,24 +1437,25 @@ def test_chunk_currency_rejects_hashless_or_malformed_legacy_records():
             "body_hash": chunk["body_hash"],
             "page_body_hash": chunk["page_body_hash"],
         }
-        assert_true(
-            "fully hashed chunk is current",
-            retrieve.chunk_is_current(hit, chunk, page, {}),
-        )
-
-        for label, target, field, value in (
-            ("hashless chunk", chunk, "page_body_hash", None),
-            ("malformed chunk hash", chunk, "body_hash", "sha256:nope"),
-            ("hashless index hit", hit, "page_body_hash", None),
-        ):
-            changed = dict(target)
-            changed[field] = value
-            candidate_chunk = changed if target is chunk else chunk
-            candidate_hit = changed if target is hit else hit
+        with unittest.mock.patch.object(retrieve, "VAULT_ROOT", Path(tmpdir).resolve()):
             assert_true(
-                f"{label} rejected",
-                not retrieve.chunk_is_current(candidate_hit, candidate_chunk, page, {}),
+                "fully hashed chunk is current",
+                retrieve.chunk_is_current(hit, chunk, page, {}),
             )
+
+            for label, target, field, value in (
+                ("hashless chunk", chunk, "page_body_hash", None),
+                ("malformed chunk hash", chunk, "body_hash", "sha256:nope"),
+                ("hashless index hit", hit, "page_body_hash", None),
+            ):
+                changed = dict(target)
+                changed[field] = value
+                candidate_chunk = changed if target is chunk else chunk
+                candidate_hit = changed if target is hit else hit
+                assert_true(
+                    f"{label} rejected",
+                    not retrieve.chunk_is_current(candidate_hit, candidate_chunk, page, {}),
+                )
 
 
 def test_chunk_currency_accepts_crlf_pages():
@@ -1479,10 +1480,11 @@ def test_chunk_currency_accepts_crlf_pages():
             "body_hash": chunk["body_hash"],
             "page_body_hash": chunk["page_body_hash"],
         }
-        assert_true(
-            "CRLF page chunk is current",
-            retrieve.chunk_is_current(hit, chunk, page, {}),
-        )
+        with unittest.mock.patch.object(retrieve, "VAULT_ROOT", Path(tmpdir).resolve()):
+            assert_true(
+                "CRLF page chunk is current",
+                retrieve.chunk_is_current(hit, chunk, page, {}),
+            )
 
 
 # ─── M8 closure: --explain and --no-rerank flag coverage ─────────────────────
@@ -1663,14 +1665,14 @@ def test_json_conversion_failures_preserve_rerank_fallbacks():
                 unittest.mock.patch.object(rerank, "VAULT_ROOT", root),
                 unittest.mock.patch.object(rerank, "META_DIR", root / ".vault-meta"),
                 unittest.mock.patch.object(rerank, "EMBED_CACHE_PATH", cache_path),
-                unittest.mock.patch.object(rerank.json, "loads", side_effect=failure),
+                unittest.mock.patch.object(rerank, "strict_json_loads", side_effect=failure),
             ):
                 assert_eq("JSON conversion failure makes rerank cache a miss", {}, rerank.load_cache())
                 assert_eq("JSON conversion failure makes chunk unavailable", None, rerank.load_chunk(".vault-meta/chunks/bad.json"))
             with (
                 unittest.mock.patch.object(rerank, "configure_vault", return_value=True),
                 unittest.mock.patch.object(sys, "stdin", io.StringIO("[]")),
-                unittest.mock.patch.object(rerank.json, "loads", side_effect=failure),
+                unittest.mock.patch.object(rerank, "strict_json_loads", side_effect=failure),
                 unittest.mock.patch.object(rerank, "ollama_alive", side_effect=AssertionError("provider must not run")),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
@@ -1848,11 +1850,193 @@ def test_rerank_request_deadline_bounds_slow_drip_transport():
     assert_true(f"slow-drip rerank request stops near its deadline ({elapsed:.1f}s)", elapsed < 3.0)
 
 
+def test_chunk_snippet_strips_c1_bidi_and_invisible_unicode():
+    payload = "hi\x00\x7f\x9b[31m\u202eREV\u2028L\u2029P\U000e0041T\u200c\u200dok"
+    snippet = retrieve.chunk_snippet({"raw_text": payload})
+    for forbidden in ("\x00", "\x7f", "\x9b", "\u202e", "\u2028", "\u2029", "\U000e0041"):
+        assert_true(f"snippet strips {forbidden!r}", forbidden not in snippet)
+    assert_true("snippet keeps ZWNJ/ZWJ", "\u200c\u200dok" in snippet)
+
+
+def test_rerank_save_cache_evicts_oldest_entries_under_byte_cap():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / ".vault-meta").mkdir()
+        cache = {
+            "k1": [1.0, 2.0, 3.0, 4.0],
+            "k2": [5.0, 6.0, 7.0, 8.0],
+            "k3": [9.0, 10.0, 11.0, 12.0],
+            "k4": [13.0, 14.0, 15.0, 16.0],
+        }
+        with (
+            unittest.mock.patch.object(rerank, "VAULT_ROOT", vault),
+            unittest.mock.patch.object(rerank, "META_DIR", vault / ".vault-meta"),
+            unittest.mock.patch.object(
+                rerank, "EMBED_CACHE_PATH", vault / ".vault-meta" / "embed-cache.json"
+            ),
+            unittest.mock.patch.object(rerank, "MAX_EMBED_CACHE_BYTES", 70),
+        ):
+            rerank.save_cache(cache)
+            raw = (vault / ".vault-meta" / "embed-cache.json").read_bytes()
+            assert_true("cache file stays within MAX_EMBED_CACHE_BYTES", len(raw) <= 70)
+            reloaded = rerank.load_cache()
+        assert_true("oldest key k1 was evicted", "k1" not in reloaded)
+        assert_true("newest key k4 survived", "k4" in reloaded)
+
+
+def test_rerank_candidates_rejects_symlinks_and_duplicate_keys():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / ".obsidian").mkdir()
+        real = vault / "real.json"
+        real.write_text('[{"path":"wiki/a.md","bm25_score":1.0}]', encoding="utf-8")
+        link = vault / "link.json"
+        link.symlink_to(real)
+        dup = vault / "dup.json"
+        dup.write_text(
+            '[{"path":"wiki/a.md","bm25_score":1.0,"bm25_score":2.0}]',
+            encoding="utf-8",
+        )
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc_link = rerank.main(
+                ["--vault", str(vault), "query", "--candidates", str(link)]
+            )
+            rc_dup = rerank.main(
+                ["--vault", str(vault), "query", "--candidates", str(dup)]
+            )
+        assert_eq("symlinked candidates rejected", rerank.EXIT_CANDIDATES, rc_link)
+        assert_eq("duplicate JSON keys in candidates rejected", rerank.EXIT_CANDIDATES, rc_dup)
+
+
+def test_rerank_embed_errors_are_sanitized_and_narrowed():
+    candidates = [
+        {"chunk_id": "c-001:0", "bm25_score": 5.0, "path": ".vault-meta/chunks/c-001/chunk-000.json"}
+    ]
+    stderr = io.StringIO()
+    with (
+        unittest.mock.patch.object(
+            rerank, "ollama_alive", return_value=(True, [rerank.DEFAULT_MODEL])
+        ),
+        unittest.mock.patch.object(
+            rerank, "local_model_proof", return_value=local_proof()
+        ),
+        unittest.mock.patch.object(
+            rerank, "embed_one", side_effect=OSError("bad\x1b[31m\n\x00line")
+        ),
+        contextlib.redirect_stderr(stderr),
+    ):
+        out = rerank.rerank("query", candidates, top_k=1)
+    assert_eq("transport OSError falls back to noop", "noop-embed-error", out[0]["rerank_source"])
+    assert_true("logged error strips escape and NUL", "\x1b" not in stderr.getvalue() and "\x00" not in stderr.getvalue())
+
+    with (
+        unittest.mock.patch.object(
+            rerank, "ollama_alive", return_value=(True, [rerank.DEFAULT_MODEL])
+        ),
+        unittest.mock.patch.object(
+            rerank, "local_model_proof", return_value=local_proof()
+        ),
+        unittest.mock.patch.object(rerank, "embed_one", side_effect=KeyError("unexpected")),
+    ):
+        try:
+            rerank.rerank("query", candidates, top_k=1)
+        except KeyError:
+            pass
+        else:
+            raise Fail("FAIL non-transport KeyError must not be swallowed by rerank")
+
+
+def test_retrieve_reports_top_level_stale_count_and_sanitizes_output():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sandbox = Path(tmpdir)
+        (sandbox / ".obsidian").mkdir()
+        chunks_dir = sandbox / ".vault-meta" / "chunks" / "c-000040"
+        chunks_dir.mkdir(parents=True)
+        page_dir = sandbox / "wiki" / "concepts"
+        page_dir.mkdir(parents=True)
+        page_text = "unique_horizon_token body"
+        page = page_dir / "Horizon.md"
+        page.write_text(page_text, encoding="utf-8")
+        (chunks_dir / "chunk-000.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "page_path": "wiki/concepts/Horizon.md",
+                    "page_address": "c-000040",
+                    "chunk_index": 0,
+                    "raw_text": page_text,
+                    "contextualized_text": page_text,
+                    "prefix": "",
+                    "prefix_source": "synthetic",
+                    "char_count": len(page_text),
+                    "body_hash": sha256_text(page_text),
+                    "page_body_hash": sha256_text(page_text),
+                    "created_at": "2026-05-17T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [sys.executable, str(BM25), "--vault", str(sandbox), "build"],
+            env=sandbox_env(sandbox),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        # First verify query sanitization on a healthy hit
+        healthy = subprocess.run(
+            [
+                sys.executable,
+                str(RETRIEVE),
+                "--vault",
+                str(sandbox),
+                "unique_horizon_token \u202e\x9b",
+                "--no-rerank",
+            ],
+            env=sandbox_env(sandbox),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        healthy_out = json.loads(healthy.stdout)
+        assert_true("query strips bidi and C1 controls", "\u202e" not in healthy_out["query"] and "\x9b" not in healthy_out["query"])
+        assert_true("healthy response omits stale_candidates_skipped", "stale_candidates_skipped" not in healthy_out)
+
+        # Now delete the page so 100% of hits are stale, without --explain
+        page.unlink()
+        stale = subprocess.run(
+            [
+                sys.executable,
+                str(RETRIEVE),
+                "--vault",
+                str(sandbox),
+                "unique_horizon_token",
+                "--no-rerank",
+            ],
+            env=sandbox_env(sandbox),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        stale_out = json.loads(stale.stdout)
+        assert_eq("top-level stale_candidates_skipped without --explain", 1, stale_out.get("stale_candidates_skipped"))
+        assert_true("100% stale logs stderr warning", "WARN:" in stale.stderr and "stale" in stale.stderr)
+
+
 def main():
     print("=== test_retrieve.py ===")
+    test_rerank_save_cache_evicts_oldest_entries_under_byte_cap()
+    test_rerank_candidates_rejects_symlinks_and_duplicate_keys()
+    test_rerank_embed_errors_are_sanitized_and_narrowed()
+    test_retrieve_reports_top_level_stale_count_and_sanitizes_output()
     test_import_sibling_resolves_hyphenated_names()
     test_chunk_snippet_short()
     test_chunk_snippet_truncates_with_ellipsis()
+    test_chunk_snippet_strips_c1_bidi_and_invisible_unicode()
     test_cosine_identical()
     test_cosine_orthogonal()
     test_cosine_anti_parallel()

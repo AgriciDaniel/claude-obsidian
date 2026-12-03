@@ -90,7 +90,8 @@ Read [the transaction reference](../skills/wiki/references/operation-transaction
 
 Filesystem reads are the portable baseline. `scripts/detect-transport.sh`
 reports the official Obsidian CLI as ready only when the command, application,
-and required capability work. Detection defaults to read-only `--peek`.
+and required capability work. Pass `--peek` for strictly read-only detection
+without writing `.vault-meta/transport.json`.
 
 Obsidian CLI may accelerate reads and search. It is not a second mutation path:
 all writes still go through the transaction core. This avoids races between

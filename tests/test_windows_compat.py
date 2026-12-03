@@ -511,8 +511,19 @@ def test_nonblocking_read_flags_degrade_without_o_nonblock() -> None:
                 os.O_NONBLOCK = saved
 
 
+def test_capture_queue_list_is_read_only_without_dirfd() -> None:
+    from claude_obsidian.capture import CaptureQueue
+
+    with tempfile.TemporaryDirectory() as td, windows_mode():
+        vault = make_vault(Path(td) / "vault")
+        queue = CaptureQueue(vault)
+        assert queue.list() == []
+        assert not (vault / ".vault-meta").exists()
+
+
 def main() -> None:
     test_nonblocking_read_flags_degrade_without_o_nonblock()
+    test_capture_queue_list_is_read_only_without_dirfd()
     test_inspect_dry_run_succeeds_without_dirfd()
     test_vault_root_alias_rejected_without_dirfd()
     test_write_path_alias_rejected_without_dirfd()

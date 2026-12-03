@@ -11,19 +11,22 @@ MODE=""
 APPLY=false
 CHECK=false
 GENERATED_AT=""
+OPERATION_ID=""
 APPROVED_PLAN_SHA256=""
 
 usage() {
   cat <<'EOF'
 Usage: scripts/setup-mode.sh [--vault PATH] [--mode MODE] [--check] [--apply]
                          [--generated-at ISO-UTC]
+                         [--operation-id ID]
                          [--approved-plan-sha256 SHA256]
 
 MODE is generic, lyt, para, or zettelkasten. Without --apply, setting a mode
 prints a complete transaction dry run. Without --mode, the current config is
 shown. This command never moves existing notes or seeds folders implicitly.
-Pin --generated-at for the preview, then repeat that exact value with the
-reviewed --approved-plan-sha256 when applying the plan.
+Pin --generated-at for the preview, then repeat that exact value (and
+--operation-id when supplied) with the reviewed --approved-plan-sha256 when
+applying the plan.
 EOF
 }
 
@@ -51,6 +54,11 @@ while [ "$#" -gt 0 ]; do
       GENERATED_AT="$2"
       shift
       ;;
+    --operation-id)
+      [ "$#" -ge 2 ] || { echo "ERROR: --operation-id requires a value" >&2; exit 2; }
+      OPERATION_ID="$2"
+      shift
+      ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -74,4 +82,5 @@ arguments=(mode set "$MODE")
 $APPLY && arguments+=(--apply)
 [ -n "$APPROVED_PLAN_SHA256" ] && arguments+=(--approved-plan-sha256 "$APPROVED_PLAN_SHA256")
 [ -n "$GENERATED_AT" ] && arguments+=(--generated-at "$GENERATED_AT")
+[ -n "$OPERATION_ID" ] && arguments+=(--operation-id "$OPERATION_ID")
 exec python3 "$CLI" "${arguments[@]}"

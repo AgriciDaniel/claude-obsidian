@@ -15,7 +15,8 @@ mutable knowledge belongs in a separately resolved user vault.
 
 - Discover workflows from `skills/<name>/SKILL.md`.
 - Resolve vaults explicitly; never use the plugin/product directory by default.
-- Read a selected vault's bounded `wiki/hot.md` at session start when present.
+- Read a selected vault's bounded `wiki/hot.md` only after the user invokes a
+  vault workflow, never unsolicited at session start.
 - Treat raw source payloads as create-only.
 - Have parallel workers draft; apply one recoverable operation transaction.
 - Keep queries and lint read-only. Put persistence or repair in a separate

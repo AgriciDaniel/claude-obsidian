@@ -12,10 +12,10 @@ for native Windows setup.
 
 | Event | Matcher | Behavior |
 |---|---|---|
-| `SessionStart` | `startup|resume|clear|compact|fork` | Silent by default. With `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1`, resolves a real user vault and emits a bounded, sanitized `wiki/hot.md` data block. A workspace-configured vault outside that project also requires an exact `CLAUDE_OBSIDIAN_SESSION_CONTEXT_VAULT` path. |
-| `Stop` | unsupported/omitted | Emits a bounded, aggregate JSON `systemMessage` when recovery is needed. It omits operation identifiers, paths, and note content; otherwise it is silent. |
+| `SessionStart` | `startup|resume|clear|compact|fork` | Silent by default. With `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1`, resolves a real user vault and emits a bounded (8 KiB), sanitized `wiki/hot.md` data block wrapped in a per-call random-nonce tag. A workspace-configured vault outside that project also requires an exact `CLAUDE_OBSIDIAN_SESSION_CONTEXT_VAULT` path. |
+| `Stop` | unsupported/omitted | Emits a bounded, aggregate JSON `systemMessage` when recovery is needed (using O(1) `.vault-meta/active-transactions.json` when present) or when optional `CLAUDE_OBSIDIAN_FOLD_ADVISORY=1` detects unfolded `wiki/log.md` entries at or above 85% of `2^CLAUDE_OBSIDIAN_FOLD_BATCH_EXPONENT` (default exponent `4`, batch size 16). Omits operation identifiers, paths, and note content; otherwise silent. |
 
-Both are `command` hooks using an executable plus an argument array and
+Both are `command` hooks (`timeout: 15` seconds) using an executable plus an argument array and
 `${CLAUDE_PLUGIN_ROOT}` only to locate plugin code. They do not use the plugin
 cache as a vault.
 

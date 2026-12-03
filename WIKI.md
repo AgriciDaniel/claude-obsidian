@@ -90,9 +90,10 @@ methodology router can place a new page of that type. `comparison`, `overview`,
 `meta`, and `fold` are valid frontmatter and not routable, because the product
 creates them through a dedicated operation instead of filing a new note.
 
-Common statuses are `seed`, `active`, `developing`, `evergreen`, `answered`,
-`provisional`, `contested`, `deprecated`, and `archived`. Use only statuses the
-vault's dashboards and conventions understand.
+Common statuses (`PAGE_STATUSES` in `claude_obsidian/page_schema.py`) are
+`seed`, `active`, `developing`, `mature`, `evergreen`, `answered`,
+`provisional`, `contested`, `superseded`, `deprecated`, and `archived`. Use
+only statuses the vault's dashboards and conventions understand.
 
 ## Obsidian syntax
 

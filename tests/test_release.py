@@ -862,6 +862,71 @@ class AuditTests(ReleaseRepo):
         self.assertFalse(wrong["ok"])
         self.assertIn("unsupported_archive_type", _codes(wrong))
 
+    def test_placeholder_does_not_mask_later_real_secret_and_new_detectors(self) -> None:
+        real_key = "api_key = " + "Z" * 24
+        (self.repo / "src" / "config.txt").write_text(
+            f"api_key = placeholder-example-value\n{real_key}\n",
+            encoding="utf-8",
+        )
+        self.commit("seed placeholder then real secret")
+        report = self.build()
+        self.assertFalse(report["ok"])
+        self.assertIn("secret_material", _codes(report))
+
+        # Check new token/credential patterns directly via _scan_content
+        for label, sample in (
+            ("gho", "gho_" + "A" * 24),
+            ("asia", "ASIA" + "9" * 16),
+            ("bearer", "Authorization: Bearer " + "B" * 24),
+            ("url_creds", "https://alice:" + "Hunter99Real" + "@db.internal/app"),
+        ):
+            with self.subTest(pattern=label):
+                errs = release_module._scan_content(
+                    "src/sample.txt",
+                    sample.encode("utf-8"),
+                    approved_private_urls=frozenset(),
+                    reviewed_binaries={},
+                )
+                self.assertIn("secret_material", {e["code"] for e in errs})
+
+        # Check new secret file names and SSH key prefixes
+        for bad_path in (".mcp.json", ".git-credentials", "keys/id_rsa_prod", "keys/id_ed25519_work"):
+            with self.subTest(path=bad_path):
+                errs = release_module._hard_path_errors(bad_path)
+                self.assertIn("secret_file", {e["code"] for e in errs})
+        self.assertEqual([], release_module._hard_path_errors("docs/id_rsa_guide.md"))
+
+    def test_run_git_strips_dangerous_env_and_hardens_cli_config(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["env"] = kwargs["env"]
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        poisoned = {
+            "GIT_CONFIG_PARAMETERS": "'core.fsmonitor=evil'",
+            "GIT_EXEC_PATH": "/tmp/fake-git",
+            "GIT_EXTERNAL_DIFF": "/tmp/evil-diff",
+            "GIT_SSH_COMMAND": "sh -c evil",
+        }
+        with (
+            mock.patch.dict(os.environ, poisoned),
+            mock.patch.object(release_module.subprocess, "run", side_effect=fake_run),
+        ):
+            release_module._run_git(self.repo, ["status"])
+        env = captured["env"]
+        assert isinstance(env, dict)
+        for key in poisoned:
+            self.assertNotIn(key, env)
+        cmd = captured["cmd"]
+        assert isinstance(cmd, list)
+        self.assertIn("core.fsmonitor=false", cmd)
+        self.assertIn(f"core.hooksPath={os.devnull}", cmd)
+        self.assertIn(f"core.attributesFile={os.devnull}", cmd)
+        self.assertIn("diff.external=", cmd)
+        self.assertIn("core.pager=cat", cmd)
+
     def test_artifact_path_symlink_is_rejected(self) -> None:
         target = self.home / "target.zip"
         target.write_bytes(b"not a zip")

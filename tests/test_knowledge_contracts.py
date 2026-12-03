@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from claude_obsidian import __version__
 from claude_obsidian.lint_engine import lint_vault
 from claude_obsidian.page_schema import PAGE_TYPES
 from claude_obsidian.transaction import BUNDLE_SCHEMA, inspect_bundle
@@ -69,9 +70,12 @@ class KnowledgeContractTests(unittest.TestCase):
         consumers = (
             "skills/save/SKILL.md",
             "skills/wiki-ingest/SKILL.md",
+            "skills/wiki-lint/SKILL.md",
             "skills/autoresearch/SKILL.md",
             "skills/wiki-query/SKILL.md",
             "agents/wiki-ingest.md",
+            "agents/wiki-lint.md",
+            "agents/verifier.md",
         )
         for relative in consumers:
             text = (ROOT / relative).read_text(encoding="utf-8").casefold()
@@ -201,12 +205,62 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertEqual(not is_release_artifact, (ROOT / "CLAUDE.md").is_file())
 
     def test_agents_resolve_helpers_and_return_bounded_packets(self) -> None:
-        lint_agent = (ROOT / "agents/wiki-lint.md").read_text(encoding="utf-8")
+        lint_agent_path = ROOT / "agents/wiki-lint.md"
+        lint_agent = lint_agent_path.read_text(encoding="utf-8")
+        lint_frontmatter = _frontmatter(lint_agent_path)
         self.assertIn('CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"', lint_agent)
         self.assertNotIn("python3 scripts/claude-obsidian.py", lint_agent)
+        self.assertRegex(lint_frontmatter, r"(?m)^tools:\s*Read,\s*Grep,\s*Glob$")
+        lint_tools_line = re.search(r"(?m)^tools:\s*(.+)$", lint_frontmatter)
+        self.assertIsNotNone(lint_tools_line)
+        self.assertNotIn("Bash", lint_tools_line.group(1))
+        lint_disallowed = re.search(r"(?m)^disallowedTools:\s*(.+)$", lint_frontmatter)
+        self.assertIsNotNone(lint_disallowed)
+        disallowed_set = {
+            token.strip() for token in lint_disallowed.group(1).split(",") if token.strip()
+        }
+        self.assertTrue(
+            {"Bash", "Write", "Edit", "WebFetch", "WebSearch"}.issubset(disallowed_set),
+            disallowed_set,
+        )
+
+        verifier_frontmatter = _frontmatter(ROOT / "agents/verifier.md")
+        verifier_disallowed = re.search(
+            r"(?m)^disallowedTools:\s*(.+)$", verifier_frontmatter
+        )
+        self.assertIsNotNone(verifier_disallowed)
+        verifier_disallowed_set = {
+            token.strip()
+            for token in verifier_disallowed.group(1).split(",")
+            if token.strip()
+        }
+        self.assertTrue(
+            {"Write", "Edit", "WebFetch", "WebSearch"}.issubset(verifier_disallowed_set),
+            verifier_disallowed_set,
+        )
 
         ingest_agent = (ROOT / "agents/wiki-ingest.md").read_text(encoding="utf-8")
+        ingest_frontmatter = _frontmatter(ROOT / "agents/wiki-ingest.md")
         self.assertRegex(ingest_agent, r"(?m)^maxTurns:\s*60$")
+        self.assertRegex(ingest_agent, r"(?m)^tools:\s*Read,\s*Grep,\s*Glob$")
+        ingest_tools_line = re.search(r"(?m)^tools:\s*(.+)$", ingest_frontmatter)
+        self.assertIsNotNone(ingest_tools_line)
+        self.assertNotIn("Bash", ingest_tools_line.group(1))
+        ingest_disallowed = re.search(
+            r"(?m)^disallowedTools:\s*(.+)$", ingest_frontmatter
+        )
+        self.assertIsNotNone(ingest_disallowed)
+        ingest_disallowed_set = {
+            token.strip()
+            for token in ingest_disallowed.group(1).split(",")
+            if token.strip()
+        }
+        self.assertTrue(
+            {"Bash", "Write", "Edit", "WebFetch", "WebSearch"}.issubset(
+                ingest_disallowed_set
+            ),
+            ingest_disallowed_set,
+        )
         self.assertIn("status: complete | partial", ingest_agent)
         self.assertIn("silently truncated", ingest_agent)
         self.assertIn("Batch independent discovery", ingest_agent)
@@ -225,9 +279,103 @@ class KnowledgeContractTests(unittest.TestCase):
 
     def test_bases_date_arithmetic_keeps_unresolved_candidates_explicit(self) -> None:
         skill = (ROOT / "skills/obsidian-bases/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("/ 86400000", skill)
-        self.assertIn("No native app observation", skill)
-        self.assertIn("not a compatibility guarantee", skill)
+        self.assertIn("no native app observation", skill.casefold())
+        self.assertIn("unverified", skill.casefold())
+        self.assertIn("$PRODUCT_ROOT/docs/upstream-references.md", skill)
+        upstream = (ROOT / "docs/upstream-references.md").read_text(encoding="utf-8")
+        self.assertIn("/ 86400000", upstream)
+        self.assertIn("No native app observation", upstream)
+        self.assertIn("not a compatibility guarantee", upstream)
+
+    def test_template_graph_json_syncs_with_css_tokens_and_page_schema(self) -> None:
+        graph = json.loads(
+            (ROOT / "templates/vault/.obsidian/graph.json").read_text(encoding="utf-8")
+        )
+        css = (
+            ROOT / "templates/vault/.obsidian/snippets/vault-colors.css"
+        ).read_text(encoding="utf-8")
+        css_tokens = {
+            name: int(hex_value, 16)
+            for name, hex_value in re.findall(
+                r"--claude-obsidian-([a-z]+):\s*#([0-9a-fA-F]{6});", css
+            )
+        }
+        self.assertTrue(graph.get("hideUnresolved"))
+        self.assertIn("path:wiki", graph.get("search", ""))
+        excluded_types = re.findall(r'-\["type":"([a-z]+)"\]', graph.get("search", ""))
+        self.assertEqual({"meta", "overview"}, set(excluded_types))
+        for page_type in excluded_types:
+            self.assertIn(page_type, PAGE_TYPES)
+
+        expected_token_map = {
+            "concept": "knowledge",
+            "source": "source",
+            "entity": "entity",
+            "question": "question",
+        }
+        groups = graph.get("colorGroups", [])
+        self.assertEqual(len(expected_token_map), len(groups))
+        seen_types: set[str] = set()
+        for group in groups:
+            match = re.fullmatch(r"\[type:([a-z]+)\]", group["query"])
+            self.assertIsNotNone(match, group)
+            page_type = match.group(1)
+            self.assertIn(page_type, PAGE_TYPES)
+            seen_types.add(page_type)
+            token_name = expected_token_map[page_type]
+            self.assertEqual(css_tokens[token_name], group["color"]["rgb"], page_type)
+        self.assertEqual(set(expected_token_map), seen_types)
+
+    def test_wiki_routing_table_covers_all_fourteen_sub_skills(self) -> None:
+        wiki_skill = (ROOT / "skills/wiki/SKILL.md").read_text(encoding="utf-8")
+        expected_sub_skills = {
+            path.parent.name
+            for path in (ROOT / "skills").glob("*/SKILL.md")
+            if path.parent.name != "wiki"
+        }
+        self.assertEqual(14, len(expected_sub_skills))
+        for skill_name in sorted(expected_sub_skills):
+            self.assertIn(f"`{skill_name}`", wiki_skill)
+
+    def test_relative_markdown_links_in_docs_and_skills_resolve(self) -> None:
+        link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
+        missing: list[tuple[str, str]] = []
+        symlink_escaping: list[tuple[str, str]] = []
+        for directory in ("docs", "skills"):
+            for path in sorted((ROOT / directory).rglob("*.md")):
+                text = path.read_text(encoding="utf-8")
+                in_fence = False
+                for line in text.splitlines():
+                    if line.lstrip().startswith("```"):
+                        in_fence = not in_fence
+                        continue
+                    if in_fence:
+                        continue
+                    # Strip inline code spans so syntax examples like `[label](url)` are skipped.
+                    clean = re.sub(r"`[^`]*`", "", line)
+                    for target in link_re.findall(clean):
+                        if target.startswith(("http://", "https://", "mailto:", "#")):
+                            continue
+                        file_part = target.split("#", 1)[0]
+                        if not file_part:
+                            continue
+                        relative_source = path.relative_to(ROOT).as_posix()
+                        if directory == "skills" and (
+                            "../../docs/" in file_part
+                            or "../../../docs/" in file_part
+                            or "../../../WIKI.md" in file_part
+                        ):
+                            symlink_escaping.append((relative_source, target))
+                        resolved = (path.parent / file_part).resolve()
+                        if not resolved.exists():
+                            missing.append((relative_source, target))
+        self.assertEqual([], symlink_escaping, f"symlink-escaping links in skills/: {symlink_escaping}")
+        self.assertEqual([], missing, f"broken relative Markdown links: {missing}")
+
+    def test_readme_release_badge_matches_package_version(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"release-v{__version__}", readme)
+        self.assertIn(f"Release v{__version__}", readme)
 
     def test_defuddle_does_not_overstate_configured_runner_evidence(self) -> None:
         skill = (ROOT / "skills/defuddle/SKILL.md").read_text(encoding="utf-8")

@@ -359,10 +359,12 @@
       "id": "wiki-cli",
       "tier": "extension",
       "implementation_paths": [
+        "claude_obsidian/transport_probe.py",
         "skills/wiki-cli/SKILL.md",
         "scripts/detect-transport.sh"
       ],
       "read_scope": [
+        "plugin:claude_obsidian/transport_probe.py",
         "plugin:scripts/detect-transport.sh",
         "plugin:skills/wiki-cli/**",
         "plugin:skills/wiki/references/operation-transactions.md",

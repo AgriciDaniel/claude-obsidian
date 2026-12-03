@@ -3549,6 +3549,13 @@ def main() -> None:
     test_read_runtime_bytes_fails_closed_on_a_same_size_content_change()
     test_runtime_directory_cardinality_and_removal_are_bounded()
     test_runtime_removal_enumerates_through_a_fresh_descriptor()
+    test_remove_operation_closes_directory_descriptors_before_rmdir()
+    test_completed_history_recovery_skips_backup_reads_and_alias_scans()
+    test_prune_transactions_skips_active_and_pending_checkpoints_and_unbricks_cap()
+    test_validate_markdown_accepts_crlf_empty_eof_and_yaml_ellipsis()
+    test_lock_helpers_handle_boot_id_flock_held_permission_error_and_sigterm_guard()
+    test_lock_start_ticks_and_nonlocal_fstatfs_rejection()
+    test_audit_remediation_invariants_for_address_requests_content_file_prune_and_rollback()
     test_mutation_and_runtime_descriptors_do_not_leak()
     test_recover_interrupted_journal()
     test_recovery_conflicts_when_a_replace_target_was_deleted_externally()
@@ -3658,6 +3665,601 @@ def test_legacy_canvas_content_stays_recoverable() -> None:
         result = apply_bundle(vault, bundle("after-legacy-canvas", [{"path": "wiki/Later.md", "mode": "create", "content": "# Later\n"}]))
         assert result["changed_paths"] == ["wiki/Later.md"]
         assert (vault / "wiki/canvases/legacy.canvas").read_text() == "historically accepted content"
+
+
+def test_remove_operation_closes_directory_descriptors_before_rmdir() -> None:
+    if not transaction_module._supports_confined_dirfd():
+        return
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        with MutationLock(vault) as mutation_lock:
+            with transaction_module._RuntimeStore.from_lock(
+                mutation_lock, create=True
+            ) as runtime:
+                operation = runtime.open_operation("close-before-rmdir", create=True)
+                assert operation is not None
+                with operation:
+                    backups_fd = operation.open_backups(create=True)
+                    assert backups_fd is not None
+                    events: list[tuple[str, int, int | None, set[int]]] = []
+                    closed_fds: set[int] = set()
+                    opened_child_fds: list[int] = []
+                    original_rmdir = transaction_module.os.rmdir
+                    original_close = transaction_module.os.close
+                    original_open_dir = transaction_module._open_runtime_directory_at
+
+                    def observed_open_dir(parent_fd, name, *, create):
+                        fd = original_open_dir(parent_fd, name, create=create)
+                        if name == "backups":
+                            opened_child_fds.append(fd)
+                        return fd
+
+                    def observed_close(fd):
+                        closed_fds.add(fd)
+                        return original_close(fd)
+
+                    def observed_rmdir(path, *args, **kwargs):
+                        events.append(
+                            (str(path), operation.fd, operation.backups_fd, set(closed_fds))
+                        )
+                        return original_rmdir(path, *args, **kwargs)
+
+                    transaction_module._open_runtime_directory_at = observed_open_dir
+                    transaction_module.os.close = observed_close
+                    transaction_module.os.rmdir = observed_rmdir
+                    try:
+                        runtime.remove_operation(operation)
+                    finally:
+                        transaction_module._open_runtime_directory_at = original_open_dir
+                        transaction_module.os.close = original_close
+                        transaction_module.os.rmdir = original_rmdir
+                    assert operation.fd == -1
+                    assert operation.backups_fd is None
+                    assert opened_child_fds, "expected backups child_fd to be opened"
+                    backups_events = [e for e in events if e[0] == "backups"]
+                    op_events = [e for e in events if e[0] == "close-before-rmdir"]
+                    assert backups_events and backups_events[0][2] is None, events
+                    assert all(fd in backups_events[0][3] for fd in opened_child_fds), (
+                        opened_child_fds,
+                        backups_events,
+                    )
+                    assert op_events and op_events[0][1] == -1 and op_events[0][2] is None, events
+
+
+def test_completed_history_recovery_skips_backup_reads_and_alias_scans() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        (vault / "wiki/Note.md").write_text("v0\n", encoding="utf-8")
+        for index in range(1, 6):
+            current_hash = sha256_file(vault / "wiki/Note.md")
+            apply_bundle(
+                vault,
+                bundle(
+                    f"hist-{index:03d}",
+                    [{"path": "wiki/Note.md", "mode": "replace", "content": f"v{index}\n"}],
+                    {"wiki/Note.md": current_hash},
+                ),
+            )
+
+        backup_reads = 0
+        alias_checks = 0
+        original_read_backup = transaction_module._read_recovery_backup_at
+        original_alias_check = transaction_module._assert_no_existing_portable_alias
+
+        def counting_backup(*args, **kwargs):
+            nonlocal backup_reads
+            backup_reads += 1
+            return original_read_backup(*args, **kwargs)
+
+        def counting_alias(*args, **kwargs):
+            nonlocal alias_checks
+            alias_checks += 1
+            return original_alias_check(*args, **kwargs)
+
+        transaction_module._read_recovery_backup_at = counting_backup
+        transaction_module._assert_no_existing_portable_alias = counting_alias
+        try:
+            with MutationLock(vault) as mutation_lock:
+                assert recover_incomplete(vault, mutation_lock=mutation_lock) == []
+        finally:
+            transaction_module._read_recovery_backup_at = original_read_backup
+            transaction_module._assert_no_existing_portable_alias = original_alias_check
+        assert backup_reads == 0, f"expected 0 backup reads for completed ops, got {backup_reads}"
+        assert alias_checks == 0, f"expected 0 alias scans for completed ops, got {alias_checks}"
+
+
+def test_prune_transactions_skips_active_and_pending_checkpoints_and_unbricks_cap() -> None:
+    from claude_obsidian.transaction import prune_transactions
+
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        tx = vault / ".vault-meta/transactions"
+        tx.mkdir(parents=True)
+        for index in range(12):
+            op = tx / f"done-{index:03d}"
+            op.mkdir()
+            (op / "journal.json").write_text(
+                json.dumps(
+                    {
+                        "state": "complete",
+                        "completed_epoch": 1000 + index,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (op / "changed-paths.json").write_text(
+                json.dumps({"schema": "claude-obsidian.transaction-result.v1"}),
+                encoding="utf-8",
+            )
+        # Complete journal missing changed-paths.json (crashed before receipt) must NOT be pruned.
+        missing_receipt = tx / "missing-receipt-op"
+        missing_receipt.mkdir()
+        (missing_receipt / "journal.json").write_text(
+            json.dumps({"state": "complete", "completed_epoch": 50}),
+            encoding="utf-8",
+        )
+        # Active operation and pending checkpoint operation must NEVER be pruned.
+        active = tx / "active-op"
+        active.mkdir()
+        (active / "journal.json").write_text(
+            json.dumps({"state": "applying", "started_epoch": 500}),
+            encoding="utf-8",
+        )
+        pending_cp = tx / "pending-cp-op"
+        pending_cp.mkdir()
+        (pending_cp / "journal.json").write_text(
+            json.dumps({"state": "complete", "completed_epoch": 100}),
+            encoding="utf-8",
+        )
+        (pending_cp / "changed-paths.json").write_text(
+            json.dumps({"schema": "claude-obsidian.transaction-result.v1"}),
+            encoding="utf-8",
+        )
+        (pending_cp / "checkpoint.pending.json").write_text(
+            json.dumps({"schema": "claude-obsidian.checkpoint-pending.v1"}),
+            encoding="utf-8",
+        )
+
+        # Simulate a vault already past MAX_TRANSACTION_RUNTIME_ENTRIES (e.g., cap=5).
+        original_cap = transaction_module.MAX_TRANSACTION_RUNTIME_ENTRIES
+        transaction_module.MAX_TRANSACTION_RUNTIME_ENTRIES = 5
+        try:
+            preview = prune_transactions(vault, keep_last=2, apply=False)
+            assert preview["status"] == "dry-run"
+            assert preview["prunable_count"] == 10
+            assert preview["pruned_count"] == 0
+            assert preview["retained_count"] == 5
+
+            applied = prune_transactions(vault, keep_last=2, apply=True)
+            assert applied["status"] == "pruned"
+            assert applied["pruned_count"] == 10
+            assert applied["retained_count"] == 5
+        finally:
+            transaction_module.MAX_TRANSACTION_RUNTIME_ENTRIES = original_cap
+
+        remaining = sorted(p.name for p in tx.iterdir() if p.is_dir())
+        assert remaining == [
+            "active-op",
+            "done-010",
+            "done-011",
+            "missing-receipt-op",
+            "pending-cp-op",
+        ], remaining
+
+        # Malformed active-transactions.json must fall back cleanly instead of bricking apply_bundle.
+        (vault / ".vault-meta/active-transactions.json").write_text(
+            json.dumps({"schema": "claude-obsidian.active-transactions.v1", "active": ["../bad"]}),
+            encoding="utf-8",
+        )
+        with MutationLock(vault) as lock:
+            with transaction_module._RuntimeStore.from_lock(lock, create=False) as runtime:
+                assert runtime.read_active_state() is None
+
+
+def test_validate_markdown_accepts_crlf_empty_eof_and_yaml_ellipsis() -> None:
+    valid_samples = (
+        "---\r\ntitle: CRLF\r\n---\r\n\r\n# Body\r\n",
+        "---\n---\n\n# Empty frontmatter\n",
+        "---\ntitle: EOF\n---",
+        "---\ntitle: Ellipsis\n...\n# Body\n",
+    )
+    for sample in valid_samples:
+        transaction_module._validate_markdown(sample.encode("utf-8"), "wiki/Test.md")
+
+    for broken in ("---\ntitle: Unterminated\n# No close\n",):
+        try:
+            transaction_module._validate_markdown(broken.encode("utf-8"), "wiki/Bad.md")
+        except TransactionValidationError as exc:
+            assert exc.code == "INVALID_MARKDOWN"
+        else:
+            raise AssertionError(f"expected INVALID_MARKDOWN for {broken!r}")
+
+
+def test_lock_helpers_handle_boot_id_flock_held_permission_error_and_sigterm_guard() -> None:
+    import signal
+    from unittest import mock
+    from claude_obsidian import locks as locks_module
+
+    # PermissionError on os.kill must return None (unknown), never False (dead).
+    with mock.patch.object(locks_module.os, "kill", side_effect=PermissionError):
+        assert locks_module.process_alive(12345) is None
+
+    now = time.time()
+    with tempfile.TemporaryDirectory() as td:
+        root_dir = Path(td)
+        dir_fd = os.open(root_dir, os.O_RDONLY)
+        try:
+            st = os.fstat(dir_fd)
+            # Rebooted boot_id reaps immediately on a verified local FS even when age < stale_after.
+            with (
+                mock.patch.object(locks_module, "host_boot_id", return_value="new-boot-id"),
+                mock.patch.object(locks_module, "is_local_kernel_filesystem", return_value=True),
+            ):
+                reap_boot = locks_module.may_reap_lock_owner(
+                    {
+                        "host": socket.gethostname(),
+                        "pid": 999999,
+                        "started_epoch": now - 1.0,
+                        "boot_id": "old-boot-id",
+                        "flock_held": True,
+                        "root_dev": int(st.st_dev),
+                        "root_ino": int(st.st_ino),
+                    },
+                    now=now,
+                    lock_fd=dir_fd,
+                    stale_after=3600.0,
+                    force_stale_lock=False,
+                    root_fd=dir_fd,
+                    caller_holds_flock=True,
+                )
+                assert reap_boot is True
+
+            # Rebooted boot_id on a remote/cloud mount (local_fs=False) does NOT fast-reap.
+            with (
+                mock.patch.object(locks_module, "host_boot_id", return_value="new-boot-id"),
+                mock.patch.object(locks_module, "is_local_kernel_filesystem", return_value=False),
+            ):
+                reap_boot_remote = locks_module.may_reap_lock_owner(
+                    {
+                        "host": socket.gethostname(),
+                        "pid": 999999,
+                        "started_epoch": now - 1.0,
+                        "boot_id": "old-boot-id",
+                        "flock_held": True,
+                    },
+                    now=now,
+                    lock_fd=dir_fd,
+                    stale_after=3600.0,
+                    force_stale_lock=False,
+                    root_fd=dir_fd,
+                    caller_holds_flock=True,
+                    alive_checker=lambda _pid: False,
+                )
+                assert reap_boot_remote is False
+
+            # Malformed owner.json ({}) can still be reaped with force_stale_lock once past stale_after.
+            assert (
+                locks_module.may_reap_lock_owner(
+                    {},
+                    now=now + 100.0,
+                    lock_fd=dir_fd,
+                    stale_after=10.0,
+                    force_stale_lock=True,
+                )
+                is True
+            )
+
+            # Same-boot flock_held on verified local_fs reaps immediately even when age < stale_after.
+            with (
+                mock.patch.object(locks_module, "host_boot_id", return_value="same-boot-id"),
+                mock.patch.object(locks_module, "is_local_kernel_filesystem", return_value=True),
+            ):
+                reap_flock = locks_module.may_reap_lock_owner(
+                    {
+                        "host": socket.gethostname(),
+                        "pid": 999999,
+                        "started_epoch": now - 1.0,
+                        "boot_id": "same-boot-id",
+                        "flock_held": True,
+                        "root_dev": int(st.st_dev),
+                        "root_ino": int(st.st_ino),
+                    },
+                    now=now,
+                    lock_fd=dir_fd,
+                    stale_after=3600.0,
+                    force_stale_lock=False,
+                    root_fd=dir_fd,
+                    caller_holds_flock=True,
+                )
+                assert reap_flock is True
+
+            # Remote/FUSE filesystem (local_fs=False) with same boot_id does NOT reap early without force.
+            with (
+                mock.patch.object(locks_module, "host_boot_id", return_value="same-boot-id"),
+                mock.patch.object(locks_module, "is_local_kernel_filesystem", return_value=False),
+            ):
+                reap_remote = locks_module.may_reap_lock_owner(
+                    {
+                        "host": socket.gethostname(),
+                        "pid": 999999,
+                        "started_epoch": now - 1.0,
+                        "boot_id": "same-boot-id",
+                        "flock_held": True,
+                        "root_dev": int(st.st_dev),
+                        "root_ino": int(st.st_ino),
+                    },
+                    now=now,
+                    lock_fd=dir_fd,
+                    stale_after=3600.0,
+                    force_stale_lock=False,
+                    root_fd=dir_fd,
+                    caller_holds_flock=True,
+                    alive_checker=lambda _pid: False,
+                )
+                assert reap_remote is False
+        finally:
+            os.close(dir_fd)
+
+    # Nested guard_termination preserves outer handler safely and raises TerminationRequested.
+    if hasattr(signal, "SIGTERM"):
+        before = signal.getsignal(signal.SIGTERM)
+        with locks_module.guard_termination():
+            with locks_module.guard_termination():
+                active_handler = signal.getsignal(signal.SIGTERM)
+                try:
+                    active_handler(signal.SIGTERM, None)
+                except locks_module.TerminationRequested:
+                    pass
+                else:
+                    raise AssertionError("SIGTERM guard did not raise TerminationRequested")
+        assert signal.getsignal(signal.SIGTERM) is before
+
+
+def test_audit_remediation_invariants_for_address_requests_content_file_prune_and_rollback() -> None:
+    from claude_obsidian import locks as locks_module
+    from claude_obsidian.transaction import prune_transactions
+
+    # HIGH-1: local filesystem detection works on this host (including Linux Btrfs & tmpfs).
+    if sys.platform.startswith("linux"):
+        fd = os.open(Path(__file__).resolve().parent, os.O_RDONLY)
+        try:
+            assert locks_module.is_local_kernel_filesystem(fd) is True
+        finally:
+            os.close(fd)
+
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        vault = make_vault(base / "vault")
+
+        # VULN-012: prune_transactions(apply=False) is strictly read-only on fresh vault.
+        ro_prune = prune_transactions(vault, keep_last=2, apply=False)
+        assert ro_prune["status"] == "noop"
+        assert not (vault / ".vault-meta").exists()
+
+        # CRIT-2: address_requests cannot target non-wiki/.md paths like .raw/s.md.
+        bad_addr_bundle = {
+            "schema": BUNDLE_SCHEMA,
+            "operation_id": "bad-addr-req",
+            "operation_type": "ingest",
+            "expected_hashes": {".raw/s.md": None},
+            "writes": [
+                {
+                    "path": ".raw/s.md",
+                    "mode": "create",
+                    "content": "---\ntitle: Raw\n---\n# Raw\n",
+                }
+            ],
+            "address_requests": [{"path": ".raw/s.md", "prefix": "c"}],
+        }
+        try:
+            inspect_bundle(vault, bad_addr_bundle)
+        except TransactionValidationError as exc:
+            assert exc.code == "INVALID_ADDRESS_REQUEST", exc.code
+        else:
+            raise AssertionError("non-wiki address_requests must fail")
+
+        # VULN-002: address_requests with content_file still requires matching sha256.
+        draft = base / "draft.md"
+        draft.write_text("---\ntitle: Draft\n---\n# Draft\n", encoding="utf-8")
+        no_hash_bundle = {
+            "schema": BUNDLE_SCHEMA,
+            "operation_id": "addr-no-hash",
+            "operation_type": "ingest",
+            "expected_hashes": {"wiki/concepts/Draft.md": None},
+            "writes": [
+                {
+                    "path": "wiki/concepts/Draft.md",
+                    "mode": "create",
+                    "content_file": str(draft),
+                }
+            ],
+            "address_requests": [{"path": "wiki/concepts/Draft.md", "prefix": "c"}],
+        }
+        try:
+            inspect_bundle(vault, no_hash_bundle)
+        except TransactionValidationError as exc:
+            assert exc.code == "CONTENT_HASH_REQUIRED", exc.code
+        else:
+            raise AssertionError("content_file in address_requests must require sha256")
+
+        wrong_hash_bundle = json.loads(json.dumps(no_hash_bundle))
+        wrong_hash_bundle["writes"][0]["sha256"] = "0" * 64
+        try:
+            inspect_bundle(vault, wrong_hash_bundle)
+        except TransactionValidationError as exc:
+            assert exc.code == "CONTENT_HASH_MISMATCH", exc.code
+        else:
+            raise AssertionError("content_file in address_requests must verify sha256")
+
+        # VULN-003: relative content_file rejects '..' traversal and intermediate symlink dirs.
+        bdir = base / "bdir"
+        bdir.mkdir()
+        outside = base / "outside"
+        outside.mkdir()
+        secret = outside / "secret.md"
+        secret.write_text("# Secret\n", encoding="utf-8")
+        (bdir / "linkdir").symlink_to(outside, target_is_directory=True)
+        for rel_cf, expected_code in (
+            ("../outside/secret.md", "CONTENT_FILE_TRAVERSAL"),
+            ("linkdir/secret.md", "CONTENT_FILE_SYMLINK"),
+        ):
+            bfile = bdir / "bundle.json"
+            bfile.write_text(
+                json.dumps(
+                    {
+                        "schema": BUNDLE_SCHEMA,
+                        "operation_id": f"cf-{expected_code.lower()}",
+                        "operation_type": "generic",
+                        "expected_hashes": {"wiki/X.md": None},
+                        "writes": [
+                            {
+                                "path": "wiki/X.md",
+                                "mode": "create",
+                                "content_file": rel_cf,
+                                "sha256": sha256_file(secret),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            try:
+                inspect_bundle(vault, bfile)
+            except TransactionValidationError as exc:
+                assert exc.code == expected_code, (rel_cf, exc.code)
+            else:
+                raise AssertionError(f"expected {expected_code} for {rel_cf}")
+
+        # HIGH-2: clean rollback clears operation_id from active-transactions.json.
+        rb_bundle = bundle(
+            "clean-rollback-clears-active",
+            [
+                {"path": "wiki/R1.md", "mode": "create", "content": "# R1\n"},
+                {"path": "wiki/R2.md", "mode": "create", "content": "# R2\n"},
+            ],
+        )
+        try:
+            apply_bundle(vault, rb_bundle, fail_after=1)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("expected injected failure")
+        active_doc = json.loads(
+            (vault / ".vault-meta/active-transactions.json").read_text(encoding="utf-8")
+        )
+        assert "clean-rollback-clears-active" not in active_doc["active"], active_doc
+
+        # WSL2 DrvFs/SMB lock release safety: lock_fd must be closed before os.rmdir().
+        real_rmdir = transaction_module.os.rmdir
+        saw_closed_before_rmdir = False
+        lock = MutationLock(vault)
+        lock.acquire()
+        observed_lock_fd = lock._lock_fd
+        assert observed_lock_fd is not None
+
+        def checking_rmdir(path, *, dir_fd=None):
+            nonlocal saw_closed_before_rmdir
+            if path == "mutation.lock":
+                assert lock._lock_fd is None, "lock_fd must be closed before os.rmdir"
+                saw_closed_before_rmdir = True
+            return real_rmdir(path, dir_fd=dir_fd)
+
+        transaction_module.os.rmdir = checking_rmdir
+        try:
+            lock.release()
+        finally:
+            transaction_module.os.rmdir = real_rmdir
+        assert saw_closed_before_rmdir
+
+        # CLI catches TerminationRequested cleanly with POSIX 128 + SIGTERM exit code.
+        import signal as signal_mod
+        from claude_obsidian import cli as cli_module
+        from claude_obsidian.errors import TerminationRequested
+
+        orig_build_parser = cli_module.build_parser
+
+        class _SigtermParser:
+            def parse_args(self, _argv=None):
+                class _NS:
+                    @staticmethod
+                    def handler(_args):
+                        raise TerminationRequested("SIGTERM received")
+
+                return _NS()
+
+        cli_module.build_parser = lambda: _SigtermParser()
+        try:
+            rc = cli_module.main(["doctor"])
+            assert rc == 128 + int(getattr(signal_mod, "SIGTERM", 15)), rc
+        finally:
+            cli_module.build_parser = orig_build_parser
+
+
+def test_lock_start_ticks_and_nonlocal_fstatfs_rejection() -> None:
+    from unittest import mock
+    from claude_obsidian import locks as locks_module
+
+    assert locks_module.process_start_ticks(0) is None
+    assert locks_module.process_start_ticks(-5) is None
+
+    if sys.platform.startswith("linux"):
+        my_ticks = locks_module.process_start_ticks(os.getpid())
+        assert isinstance(my_ticks, int) and not isinstance(my_ticks, bool) and my_ticks > 0
+
+        now = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            dir_fd = os.open(td, os.O_RDONLY)
+            try:
+                base_owner = {
+                    "host": socket.gethostname(),
+                    "pid": os.getpid(),
+                    "started_epoch": now - 600.0,
+                    "boot_id": locks_module.host_boot_id(),
+                    "pid_ns": locks_module.current_pid_namespace(),
+                    "flock_held": False,
+                }
+                # Matching start ticks keeps a live owner protected even past stale_after.
+                assert (
+                    locks_module.may_reap_lock_owner(
+                        {**base_owner, "pid_start_ticks": my_ticks},
+                        now=now,
+                        lock_fd=dir_fd,
+                        stale_after=60.0,
+                        force_stale_lock=False,
+                    )
+                    is False
+                )
+                # Mismatched start ticks proves the PID was recycled and allows reaping.
+                assert (
+                    locks_module.may_reap_lock_owner(
+                        {**base_owner, "pid_start_ticks": my_ticks + 1},
+                        now=now,
+                        lock_fd=dir_fd,
+                        stale_after=60.0,
+                        force_stale_lock=False,
+                    )
+                    is True
+                )
+                # Non-local Linux fstatfs magics (FUSE, 9p/DrvFs, NFS, SMB2, unknown) fail closed.
+                for remote_magic in (0x65735546, 0x01021997, 0x6969, 0xFE534D42, 0xDEADBEEF):
+                    with mock.patch.object(
+                        locks_module, "_linux_fstatfs_magic", return_value=remote_magic
+                    ):
+                        assert locks_module.is_local_kernel_filesystem(dir_fd) is False, hex(
+                            remote_magic
+                        )
+            finally:
+                os.close(dir_fd)
+
+    # Darwin fstatfs type checks accept local APFS/HFS and reject network/FUSE/unknown types.
+    with mock.patch.object(locks_module.sys, "platform", "darwin"):
+        with mock.patch.object(locks_module, "_darwin_fstatfs_type", return_value="apfs"):
+            assert locks_module.is_local_kernel_filesystem(0) is True
+        for remote_type in ("smbfs", "nfs", "macfuse", "osxfuse", None):
+            with mock.patch.object(
+                locks_module, "_darwin_fstatfs_type", return_value=remote_type
+            ):
+                assert locks_module.is_local_kernel_filesystem(0) is False, remote_type
 
 
 if __name__ == "__main__":

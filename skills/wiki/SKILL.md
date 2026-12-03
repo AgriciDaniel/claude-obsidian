@@ -13,7 +13,8 @@ Resolve the portable core from this skill's installation and invoke it by absolu
 path:
 
 ```bash
-CORE=/absolute/product/root/scripts/claude-obsidian.py
+PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
+CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
 python3 "$CORE" --help
 ```
 
@@ -69,11 +70,18 @@ Route the user's intent without silently broadening it:
 | Ingest supplied sources | `wiki-ingest` |
 | Answer from existing vault knowledge | `wiki-query` |
 | Save a specific conversation result | `save` |
-| Research the public web under a budget | `autoresearch` |
 | Check vault health | `wiki-lint` |
+| Research the public web under a budget | `autoresearch` |
 | Draft a cited glossary or consolidate overlapping notes | `wiki-ingest`, with an explicitly reviewed scope |
 | Roll up log entries | `wiki-fold` |
-| Work with a canvas | `canvas` |
+| Configure filing methodology (Generic, LYT, PARA, Zettelkasten) | `wiki-mode` |
+| Build, benchmark, or diagnose local BM25 and rerank retrieval | `wiki-retrieve` |
+| Detect or use the read-only Obsidian CLI transport | `wiki-cli` |
+| Plan a clean web-page capture | `defuddle` |
+| Work with a canvas board | `canvas` |
+| Draft or check Obsidian Flavored Markdown syntax | `obsidian-markdown` |
+| Draft or validate Obsidian Bases `.base` views | `obsidian-bases` |
+| Run a structured vault decision review | `think` |
 
 Query is read-only. Persistence from a query must be an explicit, separately
 scoped Save operation. Never capture a transcript or update the hot cache merely
@@ -130,12 +138,12 @@ Read only the reference needed for the current request:
   consolidation work;
 - [coordination.md](references/coordination.md) for external editors or multiple
   machines;
-- [native-conformance.md](../../docs/native-conformance.md) for versioned native
-  acceptance evidence;
-- [capacity-and-recovery.md](../../docs/capacity-and-recovery.md) for size limits
-  or recoverable legacy compaction;
-- [upstream-references.md](../../docs/upstream-references.md) when reconciling
-  pinned external syntax or design references.
+- `$PRODUCT_ROOT/docs/native-conformance.md` for versioned native acceptance
+  evidence;
+- `$PRODUCT_ROOT/docs/capacity-and-recovery.md` for size limits or recoverable
+  legacy compaction;
+- `$PRODUCT_ROOT/docs/upstream-references.md` when reconciling pinned external
+  syntax or design references;
 - [model-guidance.md](references/model-guidance.md) when evaluating a model,
   changing a generation adapter, or validating host-specific prompting.
 

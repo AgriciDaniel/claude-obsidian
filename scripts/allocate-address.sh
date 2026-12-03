@@ -91,7 +91,7 @@ if wiki.is_dir() and not wiki.is_symlink():
         for line in lines[1:]:
             if line.strip() == "---":
                 break
-            match = re.fullmatch(r"address:\s*c-([0-9]{6})\s*", line)
+            match = re.fullmatch(r"address:\s*[cl]-([0-9]{6})\s*", line)
             if match:
                 highest = max(highest, int(match.group(1)))
 print(highest + 1)

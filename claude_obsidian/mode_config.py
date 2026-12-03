@@ -7,6 +7,38 @@ from pathlib import PurePosixPath
 from typing import Any, Mapping
 
 
+VALID_MODES = ("generic", "lyt", "para", "zettelkasten")
+ZETTEL_ID_FORMAT = "YYYYMMDDHHMMSSffffff-UUID4HEX"
+DEFAULT_MODE_CONFIG = {
+    "schema_version": 1,
+    "mode": "generic",
+    "configured_at": None,
+    "config": {
+        "lyt": {
+            "moc_folder": "wiki/mocs/",
+            "notes_folder": "wiki/notes/",
+        },
+        "para": {
+            "projects_folder": "wiki/projects/",
+            "areas_folder": "wiki/areas/",
+            "resources_folder": "wiki/resources/",
+            "archives_folder": "wiki/archives/",
+        },
+        "zettelkasten": {
+            "id_format": ZETTEL_ID_FORMAT,
+            "no_folders": True,
+            "root_folder": "wiki/",
+        },
+        "generic": {
+            "sources_folder": "wiki/sources/",
+            "entities_folder": "wiki/entities/",
+            "concepts_folder": "wiki/concepts/",
+            "sessions_folder": "wiki/sessions/",
+            "questions_folder": "wiki/questions/",
+        },
+    },
+}
+
 MODE_FOLDER_KEYS = {
     "generic": (
         "sources_folder",
@@ -65,7 +97,12 @@ def validate_mode_folders(document: Mapping[str, Any]) -> None:
 def validate_wiki_route(value: Any) -> str:
     """Return one canonical Markdown page path contained below ``wiki/``."""
 
-    if not isinstance(value, str) or "\\" in value or _has_control(value):
+    if (
+        not isinstance(value, str)
+        or "\\" in value
+        or _has_control(value)
+        or unicodedata.normalize("NFC", value) != value
+    ):
         raise ValueError("routed page must be a canonical wiki Markdown path")
     parsed = PurePosixPath(value)
     if (
@@ -81,7 +118,10 @@ def validate_wiki_route(value: Any) -> str:
 
 
 __all__ = [
+    "DEFAULT_MODE_CONFIG",
     "MODE_FOLDER_KEYS",
+    "VALID_MODES",
+    "ZETTEL_ID_FORMAT",
     "validate_mode_folders",
     "validate_wiki_folder",
     "validate_wiki_route",

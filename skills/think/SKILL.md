@@ -1,6 +1,6 @@
 ---
 name: think
-description: Apply the Fable-derived 10-stage OBSERVE, OBSERVE, LISTEN, THINK, CONNECT, CONNECT, FEEL, ACCEPT, CREATE, GROW loop to consequential or ambiguous reasoning and decisions. Use for think this through, deep think, architecture review, postmortem, tradeoff analysis, or challenges to assumptions. This is a reasoning review, not a deterministic vault health check or repair workflow.
+description: "Apply the Fable-derived 10-stage OBSERVE, OBSERVE, LISTEN, THINK, CONNECT, CONNECT, FEEL, ACCEPT, CREATE, GROW loop to consequential or ambiguous vault and knowledge-base decisions. Use only on explicit /think requests or vault decision reviews (think this through for the wiki, vault tradeoff analysis, knowledge-base assumptions), not for generic coding or repository architecture reviews. This is a reasoning review, not a deterministic vault health check or repair workflow."
 ---
 
 # Think

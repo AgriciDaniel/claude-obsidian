@@ -28,8 +28,9 @@ the public issue tracker.
 
 Create a focused branch from a public fork. Python 3.11 or newer is required.
 The public default branch is an artifact-clean, self-validating product tree;
-never add root vault state (`wiki/`, `.raw/`, or `.vault-meta/`) to a
-contribution.
+never add root vault state (`wiki/`, `.raw/`, or `.vault-meta/`) or generated
+release manifests (`RELEASE_MANIFEST.json`, `SHA256SUMS`, which are generated
+by `make release-build` for reproducible release archives) to a contribution.
 
 ```bash
 make test

@@ -1,6 +1,6 @@
 {
   "schema": "claude-obsidian.upstream-references.v1",
-  "checked_on": "2026-10-17",
+  "checked_on": "2026-11-27",
   "update_policy": "manual-content-review-no-automatic-download-or-replacement",
   "references": [
     {
@@ -401,6 +401,66 @@
       "checked_on": "2026-10-17",
       "evidence_class": "source-review",
       "native_versions_tested": []
+    },
+    {
+      "url": "https://agentskills.io",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://geminicli.com/docs/cli/skills/",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://geminicli.com/docs/extensions",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://geminicli.com/docs/hooks",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://geminicli.com/docs/cli/gemini-md/",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://antigravity.google/docs",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://ai.google.dev/gemini-api/docs/models",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://ai.google.dev/gemini-api/docs/embeddings",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://help.obsidian.md/cli",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://help.obsidian.md/bases/functions",
+      "checked_on": "2026-11-27",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
     }
   ],
   "local_fallbacks": [
@@ -410,7 +470,7 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "93030e7ecb9799c4bd34cf6a82a0cc922bba932cb1b41cd53d75566d302e2376"
+      "sha256": "f1ef74108c03f4eeeec1e59722d8c81b88954c18404edc9bcd3ba20f0858ec4a"
     },
     {
       "path": "skills/defuddle/SKILL.md",
@@ -418,7 +478,7 @@
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "3cd5676434bc86618802e07cf44ff9c7a5d4c10fb7ecb412775b9fef9cfa82be"
+      "sha256": "311538c08d0fa1bc2db11644943840f27f5badaa87b577fd481cd22425f9cd74"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
@@ -426,7 +486,7 @@
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "47d267864295d6cda09c4f7f767cf24786ecfb843341506e7472c29ba870a2cf"
+      "sha256": "79491a7a3bac05296796b25b9d28b4499fd3d8f365e5b284f31c3a9bf300a4b2"
     },
     {
       "path": "skills/wiki/references/coordination.md",
@@ -434,11 +494,11 @@
     },
     {
       "path": "skills/wiki/references/dataview.md",
-      "sha256": "d4b16761560fc258eefe9a4fdad6ca774154e5ac24a3573cc91b02e8037113be"
+      "sha256": "ed336c5d8304bfb80b9414e97c305e68d578d26f106ae7d6ec65426d6ee6a168"
     },
     {
       "path": "skills/wiki/references/frontmatter.md",
-      "sha256": "650cb8ff10937d2289b48412a9ac7438d9d5eefa68a58fe99630d3d9102d224e"
+      "sha256": "ac5c0c16ddee0d3c8c54b8ce3be6428c23409e26324d4eb8e02e4bc9012499b3"
     },
     {
       "path": "skills/wiki/references/knowledge-recipes.md",
@@ -446,7 +506,7 @@
     },
     {
       "path": "skills/wiki/references/operation-transactions.md",
-      "sha256": "182a333e314f948d42504d48505bb76550276db17a27ae6081acfa9273330cd1"
+      "sha256": "d2ab6c980a6753ec34fa9f35236f0cf9e5128d25e05290bab39685069ea016c6"
     },
     {
       "path": "skills/wiki/references/plugins.md",

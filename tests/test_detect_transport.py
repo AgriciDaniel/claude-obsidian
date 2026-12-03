@@ -594,6 +594,59 @@ printf 'Obsidian 1.12.7\\n'
             self.assertFalse((vault / ".vault-meta").exists())
             self.assertFalse((held / ".vault-meta" / "transport.json").exists())
 
+    def test_omitted_vault_honors_env_and_ancestor_discovery_with_cwd_fallback(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env_vault = base / "env-vault"
+            (env_vault / ".obsidian").mkdir(parents=True)
+            nested_vault = base / "ancestor-vault"
+            nested_sub = nested_vault / "wiki" / "concepts"
+            nested_sub.mkdir(parents=True)
+            (nested_vault / ".obsidian").mkdir()
+            fresh_dir = base / "uninitialized"
+            fresh_dir.mkdir()
+            fake_bin = base / "bin"
+            fake_bin.mkdir()
+            path = _tool_path(fake_bin)
+
+            # 1. CLAUDE_OBSIDIAN_VAULT honored when --vault is omitted
+            res_env = _run(
+                fresh_dir,
+                "--peek",
+                path=path,
+                extra_env={"CLAUDE_OBSIDIAN_VAULT": str(env_vault)},
+            )
+            self.assertEqual(0, res_env.returncode, res_env.stderr)
+            self.assertEqual(
+                str(env_vault.resolve()), json.loads(res_env.stdout)["vault_root"]
+            )
+
+            # 2. Ancestor vault honored when --vault and env are omitted
+            res_anc = _run(
+                nested_sub,
+                "--peek",
+                path=path,
+                extra_env={"CLAUDE_OBSIDIAN_VAULT": ""},
+            )
+            self.assertEqual(0, res_anc.returncode, res_anc.stderr)
+            self.assertEqual(
+                str(nested_vault.resolve()), json.loads(res_anc.stdout)["vault_root"]
+            )
+
+            # 3. Uninitialized directory fallback still works when no vault exists
+            res_cwd = _run(
+                fresh_dir,
+                "--peek",
+                path=path,
+                extra_env={"CLAUDE_OBSIDIAN_VAULT": ""},
+            )
+            self.assertEqual(0, res_cwd.returncode, res_cwd.stderr)
+            self.assertEqual(
+                str(fresh_dir.resolve()), json.loads(res_cwd.stdout)["vault_root"]
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
