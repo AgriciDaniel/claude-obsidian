@@ -691,22 +691,29 @@ def _read_candidates_text(source):
             )
         return text
     candidate_path = assert_within(VAULT_ROOT, source)
+    vault_canonical = VAULT_ROOT.resolve()
     raw_arg = Path(source)
-    lexical = raw_arg if raw_arg.is_absolute() else (VAULT_ROOT / raw_arg)
-    if lexical.is_relative_to(VAULT_ROOT) and candidate_path.is_relative_to(
-        VAULT_ROOT.resolve()
-    ):
-        raw_bytes = read_confined_regular_bytes(
-            VAULT_ROOT,
-            lexical.relative_to(VAULT_ROOT),
-            limit=MAX_CANDIDATES_BYTES,
-        )
-        if raw_bytes is None:
-            raise OSError("candidates path is unreadable or not a confined regular file")
-    else:
-        raw_bytes = _read_regular_file_bounded(
-            candidate_path, limit=MAX_CANDIDATES_BYTES
-        )
+    lexical = raw_arg if raw_arg.is_absolute() else (vault_canonical / raw_arg)
+    rel = None
+    if lexical.is_relative_to(vault_canonical):
+        rel = lexical.relative_to(vault_canonical)
+    elif lexical.is_absolute():
+        for ancestor in reversed(lexical.parents):
+            try:
+                if ancestor.resolve() == vault_canonical:
+                    rel = lexical.relative_to(ancestor)
+                    break
+            except OSError:
+                continue
+    if rel is None or not candidate_path.is_relative_to(vault_canonical):
+        raise OSError("candidates path is unreadable or not a confined regular file")
+    raw_bytes = read_confined_regular_bytes(
+        vault_canonical,
+        rel,
+        limit=MAX_CANDIDATES_BYTES,
+    )
+    if raw_bytes is None:
+        raise OSError("candidates path is unreadable or not a confined regular file")
     return raw_bytes.decode("utf-8")
 
 

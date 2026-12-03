@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from claude_obsidian.paths import supports_confined_dirfd
 from claude_obsidian.transaction import MutationLock
 
 HELPER = ROOT / "scripts" / "bm25-index.py"
@@ -414,8 +415,17 @@ def test_cjk_normalization_and_one_character_queries_retrieve():
             (bm25.META_DIR, bm25.CHUNKS_DIR, bm25.BM25_DIR, bm25.INDEX_PATH) = original
 
 
+def _skip_without_write_confinement(name):
+    if not supports_confined_dirfd():
+        print(f"SKIP {name}: vault writes require directory-descriptor confinement")
+        return True
+    return False
+
+
 def test_token_growth_limit_rejects_oversized_manual_chunk_without_traceback():
     """The term ceiling is checked before a complete oversized list is built."""
+    if _skip_without_write_confinement("test_token_growth_limit_rejects_oversized_manual_chunk_without_traceback"):
+        return
     try:
         bm25.tokenize("a" * (bm25.MAX_TOKEN_INPUT_CHARS + 1))
         raise Fail("tokenize accepted input above MAX_TOKEN_INPUT_CHARS")
@@ -661,6 +671,8 @@ def test_crlf_source_page_stays_current():
 
 
 def test_invalid_utf8_source_is_stale_in_both_freshness_branches():
+    if _skip_without_write_confinement("test_invalid_utf8_source_is_stale_in_both_freshness_branches"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
         text = "Literal replacement marker \ufffd searchabletoken.\r\n"
@@ -730,6 +742,8 @@ def test_corrupt_source_is_removed_from_build_and_query_results():
 
 
 def test_cli_build_refuses_shared_vault_writer_lock():
+    if _skip_without_write_confinement("test_cli_build_refuses_shared_vault_writer_lock"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
         (root / "wiki").mkdir()
@@ -751,6 +765,8 @@ def test_cli_build_refuses_shared_vault_writer_lock():
 
 
 def test_pinned_build_survives_lexical_root_replacement():
+    if _skip_without_write_confinement("test_pinned_build_survives_lexical_root_replacement"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         temporary = Path(tmpdir)
         root = temporary / "vault"
@@ -815,6 +831,8 @@ def test_pinned_build_survives_lexical_root_replacement():
 
 
 def test_pinned_build_never_follows_meta_or_bm25_aliases():
+    if _skip_without_write_confinement("test_pinned_build_never_follows_meta_or_bm25_aliases"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         temporary = Path(tmpdir)
         root = temporary / "vault"
@@ -1156,6 +1174,8 @@ def test_load_index_rejects_symlink_and_outdated_schema():
 
 
 def test_cli_double_dash_preserves_vault_token_and_posix_paths():
+    if _skip_without_write_confinement("test_cli_double_dash_preserves_vault_token_and_posix_paths"):
+        return
     with tempfile.TemporaryDirectory() as tmp:
         vault = Path(tmp) / "vault"
         (vault / ".obsidian").mkdir(parents=True)

@@ -2030,10 +2030,71 @@ def test_main_exits_143_on_termination_requested():
         assert_eq("TerminationRequested exits with 128 + SIGTERM", expected, rc)
 
 
+def test_symlinked_vault_ancestor_allows_real_pages_and_rejects_in_vault_symlinks():
+    with tempfile.TemporaryDirectory() as tmp:
+        real_parent = Path(tmp) / "real"
+        link_parent = Path(tmp) / "link"
+        real_parent.mkdir()
+        link_parent.symlink_to(real_parent)
+        real_vault = real_parent / "vault"
+        link_vault = link_parent / "vault"
+        (real_vault / ".obsidian").mkdir(parents=True)
+        (real_vault / "wiki" / "concepts").mkdir(parents=True)
+        (real_vault / ".raw").mkdir()
+
+        real_page = real_vault / "wiki" / "concepts" / "note.md"
+        real_page.write_text("# Note\n\nBody text.\n", encoding="utf-8")
+        leaf_link = real_vault / "wiki" / "concepts" / "leaf-link.md"
+        leaf_link.symlink_to(real_page)
+        dir_link = real_vault / "wiki" / "dir-link"
+        dir_link.symlink_to(real_vault / "wiki" / "concepts")
+
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "contextual-prefix.py",
+                "--vault",
+                str(link_vault),
+                "--no-llm",
+                "--peek",
+                str(link_vault / "wiki" / "concepts" / "note.md"),
+            ],
+        ):
+            assert_eq("real page via symlinked ancestor succeeds", cp.EXIT_OK, cp.main())
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "contextual-prefix.py",
+                "--vault",
+                str(link_vault),
+                "--no-llm",
+                "--peek",
+                str(link_vault / "wiki" / "concepts" / "leaf-link.md"),
+            ],
+        ):
+            assert_eq("in-vault leaf symlink still rejected", cp.EXIT_USAGE, cp.main())
+        with mock.patch.object(
+            sys,
+            "argv",
+            [
+                "contextual-prefix.py",
+                "--vault",
+                str(link_vault),
+                "--no-llm",
+                "--peek",
+                str(link_vault / "wiki" / "dir-link" / "note.md"),
+            ],
+        ):
+            assert_eq("in-vault dir symlink still rejected", cp.EXIT_USAGE, cp.main())
+
+
 def main():
     print("=== test_contextual_prefix.py ===")
     test_anthropic_payload_separates_system_and_bounds_ollama_model_length()
     test_main_exits_143_on_termination_requested()
+    test_symlinked_vault_ancestor_allows_real_pages_and_rejects_in_vault_symlinks()
     test_process_selection_indexes_chunks_once_across_pages()
     test_process_selection_handles_address_swap_without_losing_chunks()
     test_invalid_utf8_aborts_selection_before_provider_or_cache_work()

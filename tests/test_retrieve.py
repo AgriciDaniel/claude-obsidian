@@ -26,6 +26,10 @@ import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from claude_obsidian.paths import supports_confined_dirfd
+
 RETRIEVE = ROOT / "scripts" / "retrieve.py"
 RERANK = ROOT / "scripts" / "rerank.py"
 BM25 = ROOT / "scripts" / "bm25-index.py"
@@ -1197,8 +1201,17 @@ def test_retrieve_translates_corrupt_index_to_documented_fallback_exit():
 
 
 # ─── Integration smoke test: end-to-end with synthetic data ──────────────────
+def _skip_without_write_confinement(name):
+    if not supports_confined_dirfd():
+        print(f"SKIP {name}: vault writes require directory-descriptor confinement")
+        return True
+    return False
+
+
 def test_end_to_end_with_synthetic_chunks():
     """Build a minimal vault with 2 chunks, index it, run retrieve, verify output."""
+    if _skip_without_write_confinement("test_end_to_end_with_synthetic_chunks"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         meta = sandbox / ".vault-meta"
@@ -1285,6 +1298,8 @@ def test_end_to_end_with_synthetic_chunks():
 
 def test_dedupe_happens_before_final_top_k():
     """Multiple top chunks from one page must not crowd out another page."""
+    if _skip_without_write_confinement("test_dedupe_happens_before_final_top_k"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         chunks_dir = sandbox / ".vault-meta" / "chunks"
@@ -1357,6 +1372,8 @@ def test_dedupe_happens_before_final_top_k():
 
 
 def test_retrieve_skips_page_deleted_after_index_build():
+    if _skip_without_write_confinement("test_retrieve_skips_page_deleted_after_index_build"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         chunks_dir = sandbox / ".vault-meta" / "chunks" / "c-000001"
@@ -1490,6 +1507,8 @@ def test_chunk_currency_accepts_crlf_pages():
 # ─── M8 closure: --explain and --no-rerank flag coverage ─────────────────────
 def test_explain_flag_adds_diagnostics_block():
     """v1.7.2 / closes audit M8: --explain must include an 'explain' diagnostics block."""
+    if _skip_without_write_confinement("test_explain_flag_adds_diagnostics_block"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         meta = sandbox / ".vault-meta"
@@ -1570,6 +1589,8 @@ def test_explain_flag_adds_diagnostics_block():
 
 def test_no_rerank_flag_strategy_bm25_only():
     """v1.7.2 / closes audit M8: --no-rerank must produce strategy='bm25-only'."""
+    if _skip_without_write_confinement("test_no_rerank_flag_strategy_bm25_only"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         meta = sandbox / ".vault-meta"
@@ -1680,6 +1701,8 @@ def test_json_conversion_failures_preserve_rerank_fallbacks():
 
 
 def test_retrieve_keeps_healthy_hits_when_one_chunk_is_corrupt():
+    if _skip_without_write_confinement("test_retrieve_keeps_healthy_hits_when_one_chunk_is_corrupt"):
+        return
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "wiki/concepts").mkdir(parents=True)
@@ -1785,6 +1808,8 @@ def _retrieve_with_fake(sandbox, server_url):
 
 
 def test_retrieve_falls_back_when_ollama_port_returns_garbage():
+    if _skip_without_write_confinement("test_retrieve_falls_back_when_ollama_port_returns_garbage"):
+        return
     for mode, strategy in (
         ("badstatus", "bm25+rerank:noop-no-ollama"),
         ("badproof", "bm25+rerank:noop-local-proof"),
@@ -1815,6 +1840,8 @@ def test_rerank_duplicate_remote_status_keys_send_no_query_text():
 
 
 def test_rerank_unrelated_cloud_model_still_reranks_locally():
+    if _skip_without_write_confinement("test_rerank_unrelated_cloud_model_still_reranks_locally"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir, FakeOllamaServer("othercloud", FAKE_MODEL) as server:
         sandbox = Path(tmpdir)
         _rerank_fixture(sandbox)
@@ -1859,6 +1886,8 @@ def test_chunk_snippet_strips_c1_bidi_and_invisible_unicode():
 
 
 def test_rerank_save_cache_evicts_oldest_entries_under_byte_cap():
+    if _skip_without_write_confinement("test_rerank_save_cache_evicts_oldest_entries_under_byte_cap"):
+        return
     with tempfile.TemporaryDirectory() as directory:
         vault = Path(directory)
         (vault / ".vault-meta").mkdir()
@@ -1908,6 +1937,41 @@ def test_rerank_candidates_rejects_symlinks_and_duplicate_keys():
         assert_eq("symlinked candidates rejected", rerank.EXIT_CANDIDATES, rc_link)
         assert_eq("duplicate JSON keys in candidates rejected", rerank.EXIT_CANDIDATES, rc_dup)
 
+    # Under a symlinked vault ancestor (e.g. macOS /var -> /private/var), a real
+    # candidates file must still be accepted while leaf and directory symlinks
+    # inside the vault remain rejected (exit 3).
+    with tempfile.TemporaryDirectory() as outer:
+        real_parent = Path(outer) / "real"
+        link_parent = Path(outer) / "link"
+        real_parent.mkdir()
+        link_parent.symlink_to(real_parent)
+        real_vault = real_parent / "vault"
+        link_vault = link_parent / "vault"
+        (real_vault / ".obsidian").mkdir(parents=True)
+        (real_vault / "sub").mkdir()
+        real_cand = real_vault / "sub" / "real.json"
+        real_cand.write_text('[{"path":"wiki/a.md","bm25_score":1.0}]', encoding="utf-8")
+        leaf_link = real_vault / "sub" / "link.json"
+        leaf_link.symlink_to(real_cand)
+        dir_link = real_vault / "sublink"
+        dir_link.symlink_to(real_vault / "sub")
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            rc_real = rerank.main(
+                ["--vault", str(link_vault), "query", "--candidates", str(link_vault / "sub" / "real.json")]
+            )
+            rc_leaf = rerank.main(
+                ["--vault", str(link_vault), "query", "--candidates", str(link_vault / "sub" / "link.json")]
+            )
+            rc_dir = rerank.main(
+                ["--vault", str(link_vault), "query", "--candidates", str(link_vault / "sublink" / "real.json")]
+            )
+        assert_eq("real candidates under symlinked ancestor accepted", rerank.EXIT_OK, rc_real)
+        assert_eq("leaf symlink candidates under symlinked ancestor rejected", rerank.EXIT_CANDIDATES, rc_leaf)
+        assert_eq("dir symlink candidates under symlinked ancestor rejected", rerank.EXIT_CANDIDATES, rc_dir)
+
 
 def test_rerank_embed_errors_are_sanitized_and_narrowed():
     candidates = [
@@ -1948,6 +2012,8 @@ def test_rerank_embed_errors_are_sanitized_and_narrowed():
 
 
 def test_retrieve_reports_top_level_stale_count_and_sanitizes_output():
+    if _skip_without_write_confinement("test_retrieve_reports_top_level_stale_count_and_sanitizes_output"):
+        return
     with tempfile.TemporaryDirectory() as tmpdir:
         sandbox = Path(tmpdir)
         (sandbox / ".obsidian").mkdir()

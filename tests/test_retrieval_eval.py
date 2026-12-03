@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import claude_obsidian.retrieval_eval as evaluation
+from claude_obsidian.paths import supports_confined_dirfd
 from claude_obsidian.retrieval_eval import (
     EvaluationError,
     QUERY_SCHEMA,
@@ -136,6 +137,10 @@ class LabelSafetyTests(unittest.TestCase):
             self.assertFalse(result.stdout)
 
 
+@unittest.skipUnless(
+    supports_confined_dirfd(),
+    "vault writes require directory-descriptor confinement",
+)
 class FixtureAcceptanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

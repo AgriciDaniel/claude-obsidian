@@ -240,9 +240,24 @@ def chunk_is_current(hit, chunk, page_path, page_hash_cache):
         try:
             # Confined binary read keeps CRLF content byte-identical with the
             # hash the chunker computed while rejecting symlinks, FIFOs, and
-            # oversized or out-of-vault files.
+            # oversized or out-of-vault files. Map a symlinked ancestor above
+            # VAULT_ROOT (such as macOS /var -> /private/var) to its vault-
+            # relative path without resolving symlinks inside the vault.
+            vault_canonical = VAULT_ROOT.resolve()
+            rel_target = Path(page_path)
+            if rel_target.is_absolute():
+                if rel_target.is_relative_to(vault_canonical):
+                    rel_target = rel_target.relative_to(vault_canonical)
+                else:
+                    for ancestor in reversed(rel_target.parents):
+                        try:
+                            if ancestor.resolve() == vault_canonical:
+                                rel_target = rel_target.relative_to(ancestor)
+                                break
+                        except OSError:
+                            continue
             raw_bytes = read_confined_regular_bytes(
-                VAULT_ROOT, page_path, limit=64 * 1024 * 1024
+                vault_canonical, rel_target, limit=64 * 1024 * 1024
             )
             page_hash_cache[cache_key] = (
                 sha256(raw_bytes.decode("utf-8")) if raw_bytes is not None else None

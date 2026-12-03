@@ -582,6 +582,28 @@ def reconcile_chunk_store(active_paths, peek=False, *, meta_fd=None):
     return remove_stale_chunks(stale, peek=peek, meta_fd=meta_fd)
 
 
+def _vault_relative_path(path: Path) -> Path:
+    """Return ``path`` relative to ``VAULT_ROOT`` without resolving in-vault symlinks.
+
+    When the vault sits under a symlinked system ancestor (such as macOS ``/var`` ->
+    ``/private/var`` or a symlinked home/Documents folder), match the shallowest
+    ancestor of ``path`` that resolves to ``VAULT_ROOT`` so interior and leaf
+    symlinks inside the vault remain intact for confinement checks.
+    """
+    try:
+        return path.relative_to(VAULT_ROOT)
+    except ValueError:
+        pass
+    if path.is_absolute():
+        for ancestor in reversed(path.parents):
+            try:
+                if ancestor.resolve() == VAULT_ROOT:
+                    return path.relative_to(ancestor)
+            except OSError:
+                continue
+    return path.relative_to(VAULT_ROOT)
+
+
 def read_page(path, *, root_fd=None):
     if root_fd is None:
         if not path.is_file():
@@ -592,7 +614,7 @@ def read_page(path, *, root_fd=None):
         raw = path.read_bytes()
         return _decode_page_utf8(raw, path)
     try:
-        relative = path.relative_to(VAULT_ROOT).as_posix()
+        relative = _vault_relative_path(path).as_posix()
         raw = read_vault_regular(
             VAULT_ROOT,
             relative,
@@ -637,7 +659,7 @@ def derive_synthetic_address(page_path):
     the historical six-hex form. Distinct from allocator addresses; used only
     for derived chunk filing.
     """
-    rel = page_path.relative_to(VAULT_ROOT).as_posix()
+    rel = _vault_relative_path(page_path).as_posix()
     return "syn-" + hashlib.sha256(rel.encode("utf-8")).hexdigest()
 
 
@@ -650,8 +672,8 @@ def preflight_unique_addresses(page_paths, *, root_fd=None):
         address = fm.get("address") or derive_synthetic_address(page_path)
         prior = seen.get(address)
         if prior is not None:
-            first = prior.relative_to(VAULT_ROOT).as_posix()
-            second = page_path.relative_to(VAULT_ROOT).as_posix()
+            first = _vault_relative_path(prior).as_posix()
+            second = _vault_relative_path(page_path).as_posix()
             log(
                 f"ERR: duplicate page address {address}: {first} and {second}; "
                 "no chunks were changed"
@@ -1259,7 +1281,7 @@ def process_page(
     tier = pick_prefix_tier(force_synthetic, allow_egress=allow_egress, local_ollama=local_ollama)
     prefix_profile = prefix_profile_for(tier, anthropic_model=anthropic_model, ollama_config=ollama_config)
     progress = (progress_label + " ") if progress_label else ""
-    page_rel = page_path.relative_to(VAULT_ROOT).as_posix()
+    page_rel = _vault_relative_path(page_path).as_posix()
     # Local mode without a current proof (preflight failed, or peek skipped
     # it): no request can be made, so existing records from the same local
     # endpoint and model stay authoritative for unchanged chunks.
@@ -1706,7 +1728,7 @@ def main():
             )
             return EXIT_USAGE
         try:
-            _safe_vault_path(VAULT_ROOT, pages[0].relative_to(VAULT_ROOT).as_posix())
+            _safe_vault_path(VAULT_ROOT, _vault_relative_path(pages[0]).as_posix())
         except (ValueError, TransactionError) as exc:
             log(f"ERR: explicit page path may not traverse symlinks: {exc}")
             return EXIT_USAGE

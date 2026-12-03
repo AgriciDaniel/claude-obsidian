@@ -474,6 +474,10 @@ tags:
                     os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                     0o600,
                 )
+            except UnicodeDecodeError:
+                self.skipTest(
+                    "platform rejects filenames that are not valid UTF-8"
+                )
             except OSError as exc:
                 if exc.errno in {errno.EILSEQ, errno.EINVAL}:
                     self.skipTest(
@@ -2287,6 +2291,8 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
         self.assertEqual("target-not-found", report["dead_links"][0]["reason"])
 
     def test_scanned_markdown_file_swap_is_rejected_at_confined_open(self) -> None:
+        if not transaction_module._supports_confined_dirfd():
+            self.skipTest("confined dirfd open unavailable")
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             vault = base / "vault"
@@ -2351,6 +2357,8 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
         self.assertEqual(0, report["summary"]["pages_scanned"])
 
     def test_parent_markdown_file_swap_is_a_controlled_fragment_failure(self) -> None:
+        if not transaction_module._supports_confined_dirfd():
+            self.skipTest("confined dirfd open unavailable")
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             vault = base / "vault"
@@ -2406,6 +2414,8 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
         )
 
     def test_parent_markdown_ancestor_swap_cannot_supply_fragment(self) -> None:
+        if not transaction_module._supports_confined_dirfd():
+            self.skipTest("confined dirfd open unavailable")
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             vault = base / "vault"
@@ -2490,11 +2500,13 @@ class WikiEntrypointResolutionTests(unittest.TestCase):
 
         self.assertEqual([], report["dead_links"])
         self.assertEqual(1, len(report["hidden_target_links"]))
-        self.assertEqual(
-            "hidden-target-exists-not-indexed",
-            report["hidden_target_links"][0]["reason"],
-        )
-        self.assertEqual(".raw/source.txt", report["hidden_target_links"][0]["resolved_path"])
+        hidden = report["hidden_target_links"][0]
+        if lint_engine._supports_hidden_checks():
+            self.assertEqual("hidden-target-exists-not-indexed", hidden["reason"])
+            self.assertEqual(".raw/source.txt", hidden["resolved_path"])
+        else:
+            self.assertEqual("hidden-target-status-unverified", hidden["reason"])
+            self.assertNotIn("resolved_path", hidden)
 
     def test_vault_root_exclusions_still_remove_resolution_targets(self) -> None:
         def lint_with_config(config: dict[str, object] | None = None, **options: object) -> dict:

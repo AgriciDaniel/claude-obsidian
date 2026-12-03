@@ -100,6 +100,9 @@ def _read_regular(path: Path, *, limit: int, label: str) -> bytes:
                 cursor /= part
                 inspected = cursor.lstat()
                 if is_name_surrogate(inspected):
+                    hint = linked_path_hint(path)
+                    if hint:
+                        raise PromptEvaluationError(f"cannot read {label}: {hint}")
                     raise PromptEvaluationError(
                         f"{label} path must not contain symlinks or directory junctions"
                     )
