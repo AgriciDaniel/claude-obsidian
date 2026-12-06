@@ -70,7 +70,7 @@ validates threshold schema version 1 and finite bands satisfying
 Malformed input exits through the documented controlled interface and sends no
 query, candidate, or page body to Ollama.
 Embedding responses and semantic tiling cache vectors must be bounded lists of
-finite, nonboolean numbers with one consistent dimension per model. Malformed
+finite, non-Boolean numbers with one consistent dimension per model. Malformed
 cache documents exit through the cache corruption contract before any cache
 publication. Rerank cache keys include the verified model digest. Semantic
 tiling cache schema version 2 binds reusable entries to the resolved model name
