@@ -20,6 +20,7 @@ portable CLI also exposes the same evaluation through `bench --queries FILE
 --vault VAULT`. Both require an existing index. Missing or corrupt derived
 state exits 10 with a rebuild diagnostic. Invalid labels, unsafe paths, or a
 changing snapshot exit 2. Rebuilding an index is a separate explicit operation.
+Both commands emit UTF-8 JSON, independent of the console code page.
 
 ## Write useful labels
 

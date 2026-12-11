@@ -211,11 +211,12 @@ def _index_snapshot(vault: Path, product_root: Path) -> bytes:
 def _execute_query(vault: Path, query: str, product_root: Path, depth: int) -> tuple[dict[str, Any], float]:
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     command = [sys.executable, str(product_root / "scripts/retrieve.py"), "--vault", str(vault),
                "--top", str(depth), "--bm25-top", str(depth), "--no-rerank", "--explain", "--", query]
     started = time.perf_counter()
     try:
-        completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, text=True, timeout=30)
+        completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, encoding="utf-8", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise EvaluationError(f"offline retrieval could not finish within its process budget: {exc}") from exc
     elapsed = (time.perf_counter() - started) * 1000

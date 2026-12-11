@@ -153,6 +153,24 @@ class FixtureAcceptanceTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.temporary.cleanup()
 
+    def test_evaluation_cli_preserves_unicode_under_legacy_stdio_encoding(self) -> None:
+        page = "wiki/concepts/Recherche japonaise.md"
+        path = labels(self.root / "unicode.json", [
+            {"id": "japanese", "query": "全文検索", "expected_pages": [page]},
+        ])
+        for entry_point in (["evaluate-retrieval.py"], ["claude-obsidian.py", "bench"]):
+            with self.subTest(entry_point=entry_point):
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / entry_point[0]), *entry_point[1:],
+                     "--vault", str(self.vault), "--queries", str(path)],
+                    env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+                    capture_output=True, encoding="utf-8", timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                row, = json.loads(result.stdout)["per_query"]
+                self.assertEqual(row["query"], "全文検索")
+                self.assertEqual(row["ranked_pages"], [page])
+
     def test_original_fixture_reports_each_miss_and_preserves_all_bytes(self) -> None:
         before = snapshot(self.vault)
         labels_before = self.query_file.read_bytes()
