@@ -7,6 +7,10 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve Unicode in offline retrieval evaluation on legacy console encodings.
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

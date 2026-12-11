@@ -208,14 +208,20 @@ def _index_snapshot(vault: Path, product_root: Path) -> bytes:
     return raw
 
 
-def _execute_query(vault: Path, query: str, product_root: Path, depth: int) -> tuple[dict[str, Any], float]:
+def _subprocess_environment() -> dict[str, str]:
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _execute_query(vault: Path, query: str, product_root: Path, depth: int) -> tuple[dict[str, Any], float]:
+    env = _subprocess_environment()
     command = [sys.executable, str(product_root / "scripts/retrieve.py"), "--vault", str(vault),
                "--top", str(depth), "--bm25-top", str(depth), "--no-rerank", "--explain", "--", query]
     started = time.perf_counter()
     try:
-        completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, text=True, timeout=30)
+        completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, encoding="utf-8", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise EvaluationError(f"offline retrieval could not finish within its process budget: {exc}") from exc
     elapsed = (time.perf_counter() - started) * 1000
@@ -343,15 +349,14 @@ def provision_fixture(destination: Path | str, product_root: Path | str) -> Path
         target = root / "wiki" / source.relative_to(fixture / "pages")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(_read_regular(source, limit=1024 * 1024))
-    environment = dict(os.environ)
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment = _subprocess_environment()
     for script, arguments in (
         ("contextual-prefix.py", ["--all", "--no-llm"]),
         ("bm25-index.py", ["build"]),
     ):
         completed = subprocess.run(
             [sys.executable, str(product / "scripts" / script), "--vault", str(root), *arguments],
-            cwd=product, env=environment, capture_output=True, text=True, timeout=30,
+            cwd=product, env=environment, capture_output=True, encoding="utf-8", timeout=30,
         )
         if completed.returncode:
             raise EvaluationError(f"fixture provisioning failed in {script}: {completed.stderr[-2000:]}")
