@@ -11,7 +11,7 @@ Concurrency:
 
 Index schema (.vault-meta/bm25/index.json):
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "params": {"k1": 1.5, "b": 0.75},
   "doc_count": 1234,
   "avg_dl": 487.5,
@@ -170,7 +170,7 @@ EXIT_NO_CHUNKS = 4
 # Schema 3 adds Arabic diacritic/tatweel stripping and Alef variant folding
 # on top of Schema 2's NFKC + CJK n-gram tokenizer. Older schema indexes must
 # be rebuilt so query normalization matches indexed vocabulary keys.
-INDEX_SCHEMA_VERSION = 3
+INDEX_SCHEMA_VERSION = 4
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_INDEX_COUNT = 2_147_483_647
 MAX_K1 = 100.0
@@ -348,6 +348,25 @@ def _normalize_arabic_for_bm25(text: str) -> str:
     return _ARABIC_DIACRITICS_RE.sub("", text).translate(_ARABIC_ALEF_TABLE)
 
 
+_TURKISH_I_TABLE = str.maketrans({
+    "\u0130": "i",  # LATIN CAPITAL LETTER I WITH DOT ABOVE -> i
+    "\u0131": "i",  # LATIN SMALL LETTER DOTLESS I -> i
+})
+
+
+def _normalize_turkish_i_for_bm25(text: str) -> str:
+    """Fold Turkish dotted/dotless I so case-insensitive matching stays stable.
+
+    ``str.lower()`` maps U+0130 to ``i`` plus U+0307 COMBINING DOT ABOVE, which
+    the token pattern drops as a separator, so "İKİNCİ" never matched "ikinci".
+    Dotless ``ı`` is folded with plain ``i`` because Turkish text is often typed
+    without it; this trades a few homographs for recall.
+    """
+    if "\u0130" not in text and "\u0131" not in text:
+        return text
+    return text.translate(_TURKISH_I_TABLE)
+
+
 def tokenize(text):
     """NFKC-normalize and segment text within input and term growth ceilings."""
     if not isinstance(text, str):
@@ -364,6 +383,7 @@ def tokenize(text):
             f"{MAX_TOKEN_INPUT_CHARS}-character limit"
         )
     normalized = _normalize_arabic_for_bm25(normalized)
+    normalized = _normalize_turkish_i_for_bm25(normalized)
     for match in TOKEN_RE.finditer(normalized):
         token = match.group(0).lower()
         for run, is_cjk in _script_runs(token):
