@@ -7,6 +7,13 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- BM25 tokenization folds Turkish dotted capital `İ` and dotless `ı` to `i`, so
+  uppercase Turkish queries such as `İKİNCİ` match `ikinci`. BM25
+  `schema_version` bumps from 3 to 4; rebuild derived indexes with
+  `python3 scripts/bm25-index.py --vault <VAULT> build`.
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

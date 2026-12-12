@@ -1090,6 +1090,25 @@ def test_tokenize_arabic_diacritics_tatweel_and_alef_variants():
     )
 
 
+def test_tokenize_turkish_dotted_and_dotless_i():
+    assert_eq(
+        "Uppercase dotted I matches lowercase",
+        bm25.tokenize("ikinci beyin"),
+        bm25.tokenize("İKİNCİ BEYİN"),
+    )
+    assert_eq(
+        "Dotless i folds with plain i",
+        bm25.tokenize("ILIK"),
+        bm25.tokenize("ılık"),
+    )
+    assert_eq("Turkish word keeps its letters", ["istanbul"], bm25.tokenize("İstanbul"))
+    assert_eq(
+        "Non-Turkish fast path stays byte-identical",
+        ["obsidian", "knowledge", "graph"],
+        bm25.tokenize("Obsidian knowledge graph"),
+    )
+
+
 def test_load_index_rejects_symlink_and_outdated_schema():
     with tempfile.TemporaryDirectory() as tmp:
         vault = Path(tmp) / "vault"
@@ -1233,6 +1252,7 @@ def main():
     test_tokenize_punctuation_and_apostrophe()
     test_tokenize_unicode_multilingual()
     test_tokenize_arabic_diacritics_tatweel_and_alef_variants()
+    test_tokenize_turkish_dotted_and_dotless_i()
     test_tokenize_normalizes_cjk_and_preserves_internal_underscores()
     test_tokenize_short_tokens_dropped()
     test_build_and_query()
