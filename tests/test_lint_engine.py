@@ -724,6 +724,92 @@ tags:
             messages,
         )
 
+    def _claim_ledger_text(self) -> str:
+        return json.dumps(
+            {
+                "schema": "claude-obsidian.claim-ledger.v1",
+                "generated_at": "2026-07-11T00:00:00Z",
+                "claims": {},
+            }
+        )
+
+    def test_oversized_source_ledger_with_claims_is_not_reported_missing(self) -> None:
+        # Refs #192: a source ledger just over the real read cap must yield
+        # only the capacity error, not a second "source ledger is required".
+        from claude_obsidian.limits import MAX_CANONICAL_LEDGER_BYTES
+
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "vault"
+            shutil.copytree(FIXTURE, copy)
+            ledgers = copy / "wiki/meta/ledgers"
+            ledgers.mkdir(parents=True)
+            prefix = (
+                '{"schema":"claude-obsidian.source-ledger.v1",'
+                '"generated_at":"2026-07-11T00:00:00Z","sources":{},"pad":"'
+            )
+            suffix = '"}'
+            pad = MAX_CANONICAL_LEDGER_BYTES + 1 - len(prefix) - len(suffix)
+            source_file = ledgers / "source-ledger.json"
+            with source_file.open("w", encoding="utf-8") as handle:
+                handle.write(prefix)
+                handle.write("x" * pad)
+                handle.write(suffix)
+            self.assertEqual(MAX_CANONICAL_LEDGER_BYTES + 1, source_file.stat().st_size)
+            (ledgers / "claim-ledger.json").write_text(
+                self._claim_ledger_text(), encoding="utf-8"
+            )
+            report = lint_engine.lint_vault(copy, as_of="2026-07-11")
+        errors = report["provenance_errors"]
+        self.assertEqual(1, len(errors), errors)
+        self.assertEqual("wiki/meta/ledgers/source-ledger.json", errors[0]["path"])
+        self.assertIn("VAULT_FILE_TOO_LARGE", errors[0]["message"])
+        self.assertIn("capacity compact", errors[0]["message"])
+
+    def test_invalid_source_ledger_with_claims_is_not_reported_missing(self) -> None:
+        # JSON null parses to None, so it must not be confused with an
+        # absent source ledger either.
+        for text in ("[]", "null"):
+            with self.subTest(source_ledger=text):
+                with tempfile.TemporaryDirectory() as directory:
+                    copy = Path(directory) / "vault"
+                    shutil.copytree(FIXTURE, copy)
+                    ledgers = copy / "wiki/meta/ledgers"
+                    ledgers.mkdir(parents=True)
+                    (ledgers / "source-ledger.json").write_text(text, encoding="utf-8")
+                    (ledgers / "claim-ledger.json").write_text(
+                        self._claim_ledger_text(), encoding="utf-8"
+                    )
+                    report = lint_engine.lint_vault(copy, as_of="2026-07-11")
+                self.assertEqual(
+                    [
+                        {
+                            "path": "wiki/meta/ledgers/source-ledger.json",
+                            "message": "provenance ledger must be a JSON object",
+                        }
+                    ],
+                    report["provenance_errors"],
+                )
+
+    def test_missing_source_ledger_with_claims_is_still_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "vault"
+            shutil.copytree(FIXTURE, copy)
+            ledgers = copy / "wiki/meta/ledgers"
+            ledgers.mkdir(parents=True)
+            (ledgers / "claim-ledger.json").write_text(
+                self._claim_ledger_text(), encoding="utf-8"
+            )
+            report = lint_engine.lint_vault(copy, as_of="2026-07-11")
+        self.assertEqual(
+            [
+                {
+                    "path": "wiki/meta/ledgers/source-ledger.json",
+                    "message": "source ledger is required when a claim ledger exists",
+                }
+            ],
+            report["provenance_errors"],
+        )
+
     def test_provenance_freshness_uses_declared_audit_date(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "vault"
