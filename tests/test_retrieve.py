@@ -1092,13 +1092,14 @@ def test_retrieve_validates_and_forwards_explicit_model():
                 return True
 
             @staticmethod
-            def rerank(query, candidates, top_k, allow_remote, model):
+            def rerank(query, candidates, top_k, allow_remote, model, persist_cache):
                 received.update(
                     {
                         "query": query,
                         "top_k": top_k,
                         "allow_remote": allow_remote,
                         "model": model,
+                        "persist_cache": persist_cache,
                     }
                 )
                 for candidate in candidates:
@@ -1131,6 +1132,7 @@ def test_retrieve_validates_and_forwards_explicit_model():
         payload = json.loads(stdout.getvalue())
         assert_eq("retrieve explicit-model run succeeds", retrieve.EXIT_OK, result)
         assert_eq("retrieve forwards exact model", selected_model, received["model"])
+        assert_eq("retrieve persists the embed cache by default", True, received["persist_cache"])
         assert_eq(
             "retrieve strategy includes exact model",
             f"bm25+rerank:cosine:{selected_model}",

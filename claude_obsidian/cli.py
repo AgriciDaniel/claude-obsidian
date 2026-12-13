@@ -332,7 +332,8 @@ def command_capacity(args: argparse.Namespace) -> int:
 def command_bench(args: argparse.Namespace) -> int:
     from .retrieval_eval import EvaluationError, IndexNotReadyError, run_quality
     try:
-        report = run_quality(_selection(args).root, args.queries, PLUGIN_ROOT, top_k=args.top)
+        report = run_quality(_selection(args).root, args.queries, PLUGIN_ROOT, top_k=args.top,
+                             stage=args.stage, model=args.model, allow_remote_ollama=args.allow_remote_ollama)
     except IndexNotReadyError as exc:
         print(f'ERR RETRIEVAL_INDEX_UNAVAILABLE: {exc}', file=sys.stderr)
         return 10
@@ -1138,6 +1139,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_vault_argument(bench)
     bench.add_argument('--queries', type=Path, required=True)
     bench.add_argument('--top', type=int, default=10)
+    bench.add_argument('--stage', choices=('bm25', 'rerank'), default='bm25',
+                       help='bm25 (default) makes no model calls; rerank also uses a local Ollama embedding model')
+    bench.add_argument('--model', help='Installed Ollama embedding model for --stage rerank')
+    bench.add_argument('--allow-remote-ollama', action='store_true',
+                       help='For --stage rerank only: accept a non-localhost OLLAMA_URL')
     bench.set_defaults(handler=command_bench)
 
     hook = subcommands.add_parser("hook", help="Host lifecycle adapter")

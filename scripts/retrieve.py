@@ -44,6 +44,7 @@ Usage:
   retrieve.py "query" --no-rerank         # skip rerank, BM25-only
   retrieve.py "query" --model nomic-embed-text  # explicit v1.5 reranker
   retrieve.py "query" --explain           # include per-stage diagnostics
+  retrieve.py "query" --no-cache-write    # rerank without writing the embed cache
 
 Exit codes:
   0: success
@@ -287,6 +288,8 @@ def main(argv=None):
                         help="Include per-stage diagnostics in output")
     parser.add_argument("--allow-remote-ollama", action="store_true",
                         help="Forwarded to rerank.py")
+    parser.add_argument("--no-cache-write", action="store_true",
+                        help="Read the embed cache but never write it (read-only evaluation)")
     args = parser.parse_args(argv)
     if not configure_vault(args.vault):
         return EXIT_USAGE
@@ -394,6 +397,7 @@ def main(argv=None):
             args.query, candidates, top_k=len(candidates),
             allow_remote=args.allow_remote_ollama,
             model=selected_model,
+            persist_cache=not args.no_cache_write,
         )
         # Derive strategy from first candidate's rerank_source
         first_src = (final[0].get("rerank_source") if final else "unknown")

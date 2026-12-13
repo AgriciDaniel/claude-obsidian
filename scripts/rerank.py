@@ -569,9 +569,10 @@ def load_chunk(chunk_rel_path):
         return None
 
 
-def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
+def rerank(query, candidates, top_k=5, allow_remote=False, model=None, persist_cache=True):
     """Returns candidates list, possibly truncated to top_k, with rerank_score added.
     Falls back to input-order if ollama is unavailable (still adds rerank_source: 'noop').
+    With persist_cache=False the embed cache is read but never written.
     """
     validate_rerank_inputs(query, candidates)
     selected_model = validate_model_name(model or DEFAULT_MODEL)
@@ -657,7 +658,7 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
         c["rerank_score"] = cosine(q_emb, emb)
         c["rerank_source"] = f"cosine:{resolved_model}"
 
-    if cache_dirty:
+    if cache_dirty and persist_cache:
         try:
             save_cache(cache)
         except (OSError, TransactionError) as e:
