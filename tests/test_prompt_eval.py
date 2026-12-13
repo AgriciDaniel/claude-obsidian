@@ -419,7 +419,7 @@ class PromptEvaluationTests(unittest.TestCase):
         text = "The Juniper reading room opens at 09:30 in ıstanbul."
         cases["cases"]["known"]["source"]["text"] = text
         with tempfile.TemporaryDirectory() as directory:
-            cases_path = Path(directory) / "cases.json"
+            cases_path = Path(directory).resolve() / "cases.json"
             cases_path.write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
             env = dict(os.environ)
             env["PYTHONDONTWRITEBYTECODE"] = "1"
