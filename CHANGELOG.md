@@ -7,6 +7,19 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/retrieve.py`, `scripts/boundary-score.py`, `scripts/tiling-check.py`,
+  `scripts/wiki-mode.py`, and `scripts/evaluate-prompts.py` now write UTF-8 with
+  LF line endings to stdout and stderr when run directly, overriding
+  `PYTHONIOENCODING` and the console code page the same way the main CLI does,
+  so non-ASCII queries, snippets, titles, and paths no longer crash with
+  `UnicodeEncodeError` on a legacy console encoding such as Windows cp1252.
+- `scripts/detect-transport.sh`, `scripts/wiki-lock.sh`, and
+  `scripts/setup-retrieve.sh` now export `PYTHONIOENCODING=utf-8` for their
+  Python steps, so a non-ASCII vault path or locked page path no longer crashes
+  `--peek`, `list`, or `--check` on a legacy console encoding.
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

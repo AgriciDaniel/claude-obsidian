@@ -1672,6 +1672,83 @@ def test_no_rerank_flag_strategy_bm25_only():
         )
 
 
+def test_retrieve_emits_utf8_under_a_legacy_console_encoding():
+    """Non-ASCII queries and snippets must not crash a cp1252 stdout."""
+    if _skip_without_write_confinement(
+        "test_retrieve_emits_utf8_under_a_legacy_console_encoding"
+    ):
+        return
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sandbox = Path(tmpdir)
+        chunks_dir = sandbox / ".vault-meta" / "chunks"
+        (chunks_dir / "c-000030").mkdir(parents=True)
+        (sandbox / ".vault-meta" / "bm25").mkdir(parents=True)
+        page_dir = sandbox / "wiki" / "fake"
+        page_dir.mkdir(parents=True)
+        page_text = "café in ıstanbul serves çay and 東京 tea"
+        (page_dir / "c-000030.md").write_text(page_text, encoding="utf-8")
+        (chunks_dir / "c-000030" / "chunk-000.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "page_path": "wiki/fake/c-000030.md",
+                    "page_address": "c-000030",
+                    "chunk_index": 0,
+                    "raw_text": page_text,
+                    "contextualized_text": page_text,
+                    "prefix": "",
+                    "prefix_source": "synthetic",
+                    "char_count": len(page_text),
+                    "body_hash": sha256_text(page_text),
+                    "page_body_hash": sha256_text(page_text),
+                    "created_at": "2026-05-17T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        env = sandbox_env(sandbox)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        subprocess.run(
+            [sys.executable, str(BM25), "--vault", str(sandbox), "build"],
+            env=env,
+            capture_output=True,
+            timeout=10,
+            check=True,
+        )
+        env["PYTHONIOENCODING"] = "cp1252"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(RETRIEVE),
+                "--vault",
+                str(sandbox),
+                "--no-rerank",
+                "--",
+                "café",
+            ],
+            env=env,
+            capture_output=True,
+            timeout=10,
+        )
+        stderr = result.stderr.decode("utf-8", "replace")
+        assert_eq("cp1252 retrieve rc=0", 0, result.returncode)
+        assert_true(
+            "cp1252 retrieve has no traceback",
+            "UnicodeEncodeError" not in stderr,
+            hint=stderr[-500:],
+        )
+        out = json.loads(result.stdout.decode("utf-8"))
+        assert_eq("cp1252 retrieve keeps the query", "café", out.get("query"))
+        candidates = out.get("candidates", [])
+        assert_eq("cp1252 retrieve returns the page", 1, len(candidates))
+        snippet = candidates[0].get("snippet", "")
+        assert_true(
+            "cp1252 retrieve keeps non-cp1252 snippet text",
+            "ıstanbul" in snippet and "東京" in snippet,
+            hint=repr(snippet),
+        )
+
+
 def test_json_conversion_failures_preserve_rerank_fallbacks():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -2143,6 +2220,7 @@ def main():
     test_chunk_currency_accepts_crlf_pages()
     test_explain_flag_adds_diagnostics_block()
     test_no_rerank_flag_strategy_bm25_only()
+    test_retrieve_emits_utf8_under_a_legacy_console_encoding()
     test_json_conversion_failures_preserve_rerank_fallbacks()
     test_retrieve_keeps_healthy_hits_when_one_chunk_is_corrupt()
     test_retrieve_falls_back_when_ollama_port_returns_garbage()

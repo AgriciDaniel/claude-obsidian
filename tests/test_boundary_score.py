@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -333,6 +334,32 @@ def test_collect_pages_rejects_symlinked_subdirectory():
         assert_eq("symlinked subdirectory is excluded", ["Safe"], sorted(pages))
 
 
+def test_cli_report_emits_utf8_under_a_legacy_console_encoding():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        wiki = vault / "wiki"
+        wiki.mkdir()
+        (wiki / "Café.md").write_text(
+            "---\ntitle: Café ıstanbul\n---\nSee [[Ölçü]].\n", encoding="utf-8"
+        )
+        (wiki / "Ölçü.md").write_text("Back to [[Café]].\n", encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "cp1252"
+        result = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "--include-score-zero"],
+            env=env,
+            capture_output=True,
+            timeout=10,
+        )
+        stderr = result.stderr.decode("utf-8", "replace")
+        assert_eq("cp1252 report exit 0", 0, result.returncode)
+        assert_true("cp1252 report has no traceback", "UnicodeEncodeError" not in stderr)
+        report = unicodedata.normalize("NFC", result.stdout.decode("utf-8"))
+        assert_true("cp1252 report keeps non-cp1252 title", "Café ıstanbul" in report)
+        assert_true("cp1252 report keeps non-ASCII path", "Ölçü.md" in report)
+
+
 if __name__ == "__main__":
     try:
         test_collect_pages_rejects_symlinked_subdirectory()
@@ -350,6 +377,7 @@ if __name__ == "__main__":
         test_cli_top_zero_usage_error()
         test_cli_page_no_match()
         test_cli_json_structure()
+        test_cli_report_emits_utf8_under_a_legacy_console_encoding()
     except Fail as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

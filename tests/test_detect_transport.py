@@ -165,6 +165,31 @@ class DetectTransportTests(unittest.TestCase):
                 f"{vault.resolve()}|version\n{vault.resolve()}|vault info=path\n{vault.resolve()}|help read\n", log.read_text(encoding="utf-8")
             )
 
+    def test_peek_emits_utf8_on_a_legacy_console_encoding(self) -> None:
+        # Omega is outside cp1252, so the report crashed there before the
+        # launcher forced UTF-8 for its Python child.
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            vault = base / "Vault Ω"
+            vault.mkdir()
+            fake_bin = base / "tools"
+            fake_bin.mkdir()
+            env = os.environ.copy()
+            env.update({"PATH": _tool_path(fake_bin), "PYTHONIOENCODING": "cp1252"})
+            result = subprocess.run(
+                ["/bin/bash", str(SCRIPT), "--peek", "--vault", str(vault)],
+                cwd=vault,
+                env=env,
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(
+                0, result.returncode, result.stderr.decode("utf-8", "replace")
+            )
+            report = json.loads(result.stdout.decode("utf-8"))
+            self.assertEqual(str(vault.resolve()), report["vault_root"])
+
     def test_version_is_insufficient_when_cli_selects_another_vault(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

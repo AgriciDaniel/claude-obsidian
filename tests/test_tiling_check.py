@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from unittest import mock
 
@@ -1052,6 +1053,33 @@ def test_unrelated_cloud_model_does_not_block_local_tiling():
     assert_true("requested remote model is not called malformed", "malformed" not in errors)
 
 
+def test_report_emits_utf8_under_a_legacy_console_encoding():
+    with tempfile.TemporaryDirectory() as directory, FakeOllamaServer("good", FAKE_MODEL) as server:
+        vault, _cache = _fake_server_vault(directory, pages=0)
+        for name in ("Café ıstanbul", "Ölçü"):
+            (vault / "wiki" / f"{name}.md").write_text(
+                "---\ntype: concept\n---\nsame body\n", encoding="utf-8"
+            )
+        env = dict(os.environ)
+        env["OLLAMA_URL"] = server.url
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "cp1252"
+        result = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "--model", FAKE_MODEL],
+            env=env,
+            capture_output=True,
+            timeout=30,
+        )
+    stderr = result.stderr.decode("utf-8", "replace")
+    assert_eq("cp1252 tiling report exit 0", tc.EXIT_OK, result.returncode)
+    assert_true("cp1252 tiling report has no traceback", "UnicodeEncodeError" not in stderr)
+    report = unicodedata.normalize("NFC", result.stdout.decode("utf-8"))
+    assert_true(
+        "cp1252 tiling report keeps non-cp1252 page paths",
+        "Café ıstanbul.md" in report and "Ölçü.md" in report,
+    )
+
+
 def test_request_deadline_bounds_slow_drip_transport():
     with SlowDripServer(phase="body", interval=0.2) as server:
         started = time.monotonic()
@@ -1231,6 +1259,7 @@ if __name__ == "__main__":
         test_malformed_http_status_uses_documented_exits()
         test_unrelated_cloud_model_does_not_block_local_tiling()
         test_request_deadline_bounds_slow_drip_transport()
+        test_report_emits_utf8_under_a_legacy_console_encoding()
     except Fail as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

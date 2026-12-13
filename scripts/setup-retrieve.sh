@@ -3,6 +3,9 @@
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
+# Python output carries vault paths and page text; emit UTF-8 on any console
+# code page (for example Windows cp1252), like the main CLI does.
+export PYTHONIOENCODING=utf-8
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VAULT_INPUT=""

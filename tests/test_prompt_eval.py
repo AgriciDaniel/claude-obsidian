@@ -414,6 +414,30 @@ class PromptEvaluationTests(unittest.TestCase):
         with self.assertRaisesRegex(PromptEvaluationError, "frozen public fixture"):
             evaluate_response(packet, response, product_root=ROOT)
 
+    def test_cli_packet_emits_utf8_under_a_legacy_console_encoding(self) -> None:
+        cases = json.loads((FIXTURE / "cases.json").read_text(encoding="utf-8"))
+        text = "The Juniper reading room opens at 09:30 in ıstanbul."
+        cases["cases"]["known"]["source"]["text"] = text
+        with tempfile.TemporaryDirectory() as directory:
+            cases_path = Path(directory).resolve() / "cases.json"
+            cases_path.write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
+            env = dict(os.environ)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["PYTHONIOENCODING"] = "cp1252"
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "packet", "--cases", str(cases_path)],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        stderr = result.stderr.decode("utf-8", "replace")
+        self.assertEqual(0, result.returncode, stderr)
+        self.assertNotIn("UnicodeEncodeError", stderr)
+        packet = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(text, packet["cases"]["known"]["source"]["text"])
+
     def test_cli_help_packet_and_exit_codes(self) -> None:
         help_result = subprocess.run(
             [sys.executable, str(SCRIPT), "--help"],
