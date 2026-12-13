@@ -7,6 +7,17 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in rerank stage for retrieval evaluation (#156):
+  `scripts/evaluate-retrieval.py --stage rerank` and `claude-obsidian.py bench
+  --stage rerank` score the Ollama cosine rerank of the same BM25 pool, with
+  `--model` and an explicit `--allow-remote-ollama` passed through. The report
+  records the stage, strategy, and resolved model, and a run that fell back to
+  BM25 order is refused. The default stays BM25-only with no model calls.
+  `scripts/retrieve.py --no-cache-write` keeps the embed cache read-only for
+  this evaluation.
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

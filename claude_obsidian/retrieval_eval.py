@@ -1,4 +1,8 @@
-"""Read-only, offline page-retrieval evaluation against explicit local labels."""
+"""Read-only page-retrieval evaluation against explicit local labels.
+
+The default stage is offline BM25. The opt-in rerank stage also calls the
+selected Ollama embedding model and refuses runs that fell back to BM25 order.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Sequence
 
@@ -29,6 +34,9 @@ MAX_QUERIES = 1000
 MAX_GOLD_PAGES_PER_QUERY = 64
 MAX_QUERY_CHARS = 8000
 INDEX_PATH = ".vault-meta/bm25/index.json"
+STAGES = ("bm25", "rerank")
+RERANK_STRATEGY_PREFIX = "bm25+rerank:cosine:"
+NO_CANDIDATE_RERANK_STRATEGY = "bm25+noop-rerank:no-current-candidates"
 
 
 class EvaluationError(ValueError):
@@ -37,6 +45,73 @@ class EvaluationError(ValueError):
 
 class IndexNotReadyError(EvaluationError):
     """Derived retrieval state is unavailable; the command should exit 10."""
+
+
+class RerankFallbackError(EvaluationError):
+    """The rerank stage returned BM25 order instead of a cosine rerank."""
+
+
+@dataclass(frozen=True)
+class RetrievalStage:
+    """The retrieval stage under evaluation and its explicit rerank knobs."""
+
+    name: str = "bm25"
+    model: str | None = None
+    allow_remote_ollama: bool = False
+
+    @property
+    def label(self) -> str:
+        """Name used in error messages; the BM25 wording predates the rerank stage."""
+
+        return "offline retrieval" if self.name == "bm25" else "rerank retrieval"
+
+    def retrieve_arguments(self) -> list[str]:
+        if self.name == "bm25":
+            return ["--no-rerank"]
+        arguments = ["--no-cache-write"]
+        if self.model is not None:
+            arguments.append(f"--model={self.model}")
+        if self.allow_remote_ollama:
+            arguments.append("--allow-remote-ollama")
+        return arguments
+
+
+BM25_STAGE = RetrievalStage()
+
+
+def retrieval_stage(stage: str = "bm25", model: str | None = None, allow_remote_ollama: bool = False) -> RetrievalStage:
+    """Validate a stage selection; rerank knobs are refused for the BM25 stage."""
+
+    if stage not in STAGES:
+        raise EvaluationError(f"stage must be one of: {', '.join(STAGES)}")
+    if type(allow_remote_ollama) is not bool:
+        raise EvaluationError("allow_remote_ollama must be a boolean")
+    if model is not None and (not isinstance(model, str) or not model.strip() or model.startswith("-")):
+        raise EvaluationError("model must be a non-empty Ollama model name")
+    if stage == "bm25" and (model is not None or allow_remote_ollama):
+        raise EvaluationError("--model and --allow-remote-ollama apply only to the rerank stage")
+    return RetrievalStage(stage, model, allow_remote_ollama)
+
+
+def _rerank_model(result: dict[str, Any], query_id: str) -> str | None:
+    """Return the cosine model that reranked one query, or None with no candidates."""
+
+    strategy = result.get("strategy")
+    candidates = result["candidates"]
+    if strategy == NO_CANDIDATE_RERANK_STRATEGY and not candidates:
+        return None
+    if isinstance(strategy, str) and strategy.startswith(RERANK_STRATEGY_PREFIX):
+        model = strategy[len(RERANK_STRATEGY_PREFIX):]
+        if model and candidates and all(
+            isinstance(candidate, dict) and candidate.get("rerank_source") == f"cosine:{model}"
+            for candidate in candidates
+        ):
+            return model
+    raise RerankFallbackError(
+        f"rerank stage did not rerank query {query_id} (strategy {strategy!r}); its ranking "
+        "would be BM25 order, so the run was refused. Make the embedding model available in "
+        "local Ollama, or evaluate --stage bm25"
+    )
 
 
 def _sha256(data: bytes) -> str:
@@ -208,37 +283,47 @@ def _index_snapshot(vault: Path, product_root: Path) -> bytes:
     return raw
 
 
-def _execute_query(vault: Path, query: str, product_root: Path, depth: int) -> tuple[dict[str, Any], float]:
+def _execute_query(vault: Path, query: str, product_root: Path, depth: int,
+                   stage: RetrievalStage = BM25_STAGE) -> tuple[dict[str, Any], float]:
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     command = [sys.executable, str(product_root / "scripts/retrieve.py"), "--vault", str(vault),
-               "--top", str(depth), "--bm25-top", str(depth), "--no-rerank", "--explain", "--", query]
+               "--top", str(depth), "--bm25-top", str(depth), *stage.retrieve_arguments(), "--explain", "--", query]
     started = time.perf_counter()
     try:
         completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise EvaluationError(f"offline retrieval could not finish within its process budget: {exc}") from exc
+        raise EvaluationError(f"{stage.label} could not finish within its process budget: {exc}") from exc
     elapsed = (time.perf_counter() - started) * 1000
     if completed.returncode == 10:
         raise IndexNotReadyError("retrieval index is not ready: " + completed.stderr[-2000:].strip())
     if completed.returncode:
-        raise EvaluationError(f"offline retrieval exited {completed.returncode}: {completed.stderr[-2000:].strip()}")
+        raise EvaluationError(f"{stage.label} exited {completed.returncode}: {completed.stderr[-2000:].strip()}")
     if len(completed.stdout.encode("utf-8")) > 4 * 1024 * 1024:
-        raise EvaluationError("offline retrieval response exceeds its 4 MiB evaluation bound")
+        raise EvaluationError(f"{stage.label} response exceeds its 4 MiB evaluation bound")
     try:
         result = strict_json_loads(completed.stdout)
     except (ValueError, RecursionError) as exc:
-        raise EvaluationError("offline retrieval returned malformed JSON") from exc
-    if not isinstance(result, dict) or result.get("strategy") != "bm25-only" or not isinstance(result.get("candidates"), list):
-        raise EvaluationError("offline evaluation requires an explicit bm25-only result with candidates")
+        raise EvaluationError(f"{stage.label} returned malformed JSON") from exc
+    if not isinstance(result, dict) or not isinstance(result.get("candidates"), list) or (
+        stage.name == "bm25" and result.get("strategy") != "bm25-only"
+    ):
+        raise EvaluationError("offline evaluation requires an explicit bm25-only result with candidates"
+                              if stage.name == "bm25" else "rerank evaluation requires a result with candidates")
     return result, elapsed
 
 
-def run_quality(vault: Path | str, query_file: Path | str, product_root: Path | str, top_k: int = 10) -> dict[str, Any]:
-    """Evaluate a prebuilt index without provisioning, reranking, or writes."""
+def run_quality(vault: Path | str, query_file: Path | str, product_root: Path | str, top_k: int = 10, *,
+                stage: str = "bm25", model: str | None = None, allow_remote_ollama: bool = False) -> dict[str, Any]:
+    """Evaluate a prebuilt index without provisioning or writes.
+
+    The default BM25 stage makes no model calls. ``stage="rerank"`` reranks the
+    same BM25 pool through retrieve.py and refuses any query that fell back.
+    """
 
     if type(top_k) is not int or not 1 <= top_k <= 1000:
         raise EvaluationError("top_k must be an integer between 1 and 1000")
+    selected_stage = retrieval_stage(stage, model, allow_remote_ollama)
     root = Path(vault).expanduser().resolve()
     product = Path(product_root).expanduser().resolve()
     queries, labels_hash = load_queries(query_file)
@@ -260,6 +345,8 @@ def run_quality(vault: Path | str, query_file: Path | str, product_root: Path | 
             else:
                 gold_exists[path] = True
     per_query = []
+    rerank_models: set[str] = set()
+    no_candidate_queries = 0
     for item in queries:
         missing = [path for path in item["expected_pages"] if not gold_exists[path]]
         row: dict[str, Any] = {"id": item["id"], "query": item["query"],
@@ -268,7 +355,16 @@ def run_quality(vault: Path | str, query_file: Path | str, product_root: Path | 
             row.update(status="skipped", skip_reason=item.get("skip_reason", "missing gold pages"), missing_gold_pages=missing)
             per_query.append(row)
             continue
-        result, latency = _execute_query(root, item["query"], product, pool_depth)
+        result, latency = _execute_query(root, item["query"], product, pool_depth, selected_stage)
+        if selected_stage.name == "rerank":
+            reranked_by = _rerank_model(result, item["id"])
+            if reranked_by is None:
+                no_candidate_queries += 1
+            else:
+                rerank_models.add(reranked_by)
+                if len(rerank_models) > 1:
+                    raise EvaluationError("rerank model changed during evaluation; results were not accepted")
+            row["strategy"] = result["strategy"]
         paths = []
         for candidate in result["candidates"]:
             if not isinstance(candidate, dict):
@@ -299,7 +395,7 @@ def run_quality(vault: Path | str, query_file: Path | str, product_root: Path | 
     answerable = [row for row in scored if row["expected_pages"]]
     unanswerable = [row for row in scored if not row["expected_pages"]]
     latencies = sorted(row["latency_ms"] for row in scored)
-    return {
+    report = {
         "schema": REPORT_SCHEMA, "evidence_class": "offline-local-prebuilt-index",
         "strategy": "bm25-only", "query_set_sha256": labels_hash, "index_snapshot_sha256": index_hash,
         "query_count": len(queries), "scored_query_count": len(scored),
@@ -323,6 +419,22 @@ def run_quality(vault: Path | str, query_file: Path | str, product_root: Path | 
         "stale_candidates_skipped": sum(row.get("explain", {}).get("stale_candidates_skipped", 0) for row in scored),
         "per_query": per_query,
     }
+    if selected_stage.name == "rerank":
+        resolved = next(iter(rerank_models), None)
+        report.update({
+            "evidence_class": "local-prebuilt-index-ollama-rerank",
+            "strategy": RERANK_STRATEGY_PREFIX + resolved if resolved else "bm25+rerank:not-exercised",
+            "stage": "rerank",
+            "rerank": {
+                "requested_model": selected_stage.model,
+                "model": resolved,
+                "reranked_query_count": len(scored) - no_candidate_queries,
+                "no_candidate_query_count": no_candidate_queries,
+                "remote_ollama_allowed": selected_stage.allow_remote_ollama,
+                "embed_cache": "read only; new embeddings are not persisted",
+            },
+        })
+    return report
 
 
 def provision_fixture(destination: Path | str, product_root: Path | str) -> Path:
@@ -363,16 +475,20 @@ def provision_fixture(destination: Path | str, product_root: Path | str) -> Path
     return fixture / "queries.json"
 
 
-def run_fixture(product_root: Path | str) -> dict[str, Any]:
+def run_fixture(product_root: Path | str, *, stage: str = "bm25", model: str | None = None,
+                allow_remote_ollama: bool = False) -> dict[str, Any]:
     """Measure the original frozen fixture inside a disposable vault only."""
 
+    retrieval_stage(stage, model, allow_remote_ollama)
     product = Path(product_root).resolve()
     fixture = product / "tests/fixtures/retrieval-quality"
     with tempfile.TemporaryDirectory(prefix="claude-obsidian-quality-") as temporary:
         vault = Path(temporary) / "fixture-vault"
         labels = provision_fixture(vault, product)
-        report = run_quality(vault, labels, product)
-        report["evidence_class"] = "offline-original-synthetic-fixture"
+        report = run_quality(vault, labels, product, stage=stage, model=model,
+                             allow_remote_ollama=allow_remote_ollama)
+        report["evidence_class"] = ("offline-original-synthetic-fixture" if stage == "bm25"
+                                    else "original-synthetic-fixture-ollama-rerank")
         files = {path.relative_to(fixture).as_posix(): _sha256(_read_regular(path, limit=1024 * 1024))
                  for path in sorted(fixture.rglob("*")) if path.is_file()}
         report["fixture_content_sha256"] = _sha256(json.dumps(files, sort_keys=True, ensure_ascii=False).encode("utf-8"))
