@@ -7,6 +7,21 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Added
+
+- Documented the lint engine's wikilink resolution order in
+  `skills/wiki-lint/references/link-resolution.md`: exact paths, name and
+  alias lookup, trailing paths, the `.md` preference over same-stem `.canvas`
+  and `.base` files, `Name.md.md` handling, and the cases kept ambiguous on
+  purpose, including where an exact path still picks one file. Each rule is
+  marked as stated or not stated in Obsidian Help. The known divergence for
+  extensionless `.canvas` and `.base` links, the possible divergence for
+  relative path links written without `./` or `../`, and the `[[./N]]`
+  fall-through to a trailing path match are recorded. The Internal links,
+  Aliases and Settings Help pages are now listed in
+  `config/upstream-references.json`, and a table test pins the documented
+  examples (#190).
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

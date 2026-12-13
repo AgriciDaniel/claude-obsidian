@@ -1,6 +1,6 @@
 {
   "schema": "claude-obsidian.upstream-references.v1",
-  "checked_on": "2026-11-27",
+  "checked_on": "2026-12-13",
   "update_policy": "manual-content-review-no-automatic-download-or-replacement",
   "references": [
     {
@@ -461,6 +461,24 @@
       "checked_on": "2026-11-27",
       "evidence_class": "source-review",
       "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/links",
+      "checked_on": "2026-12-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/aliases",
+      "checked_on": "2026-12-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/settings",
+      "checked_on": "2026-12-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
     }
   ],
   "local_fallbacks": [
@@ -470,7 +488,7 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "f1ef74108c03f4eeeec1e59722d8c81b88954c18404edc9bcd3ba20f0858ec4a"
+      "sha256": "ada23c9cd476ae675b8f09973900d6cf779b074e4023a8bd767e1c15bfff68d2"
     },
     {
       "path": "skills/defuddle/SKILL.md",

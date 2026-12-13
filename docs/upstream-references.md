@@ -81,3 +81,16 @@ Compare direct subtraction/division, the Duration day field, and explicit
 values. Record app version, timezone, expression, actual value/type, and errors
 using [native-conformance.md](native-conformance.md). Do not rewrite existing
 formulas or assert that any candidate is correct before that check.
+
+## Obsidian link resolution references (checked 2026-12-13)
+
+`primary_web_sources` also records the official
+[Internal links](https://obsidian.md/help/links),
+[Aliases](https://obsidian.md/help/aliases) and
+[Settings](https://obsidian.md/help/settings) Help pages. They are the
+documented source for the lint engine's link resolution order, which is
+written out in `skills/wiki-lint/references/link-resolution.md` together with
+the rules those pages confirm, the rules they do not state, the known
+divergence for extensionless `.canvas` and `.base` links, and the possible
+divergence for relative path links written without `./` or `../`. No native
+app observation backs the unstated rules yet.
