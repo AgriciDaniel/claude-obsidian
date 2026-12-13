@@ -488,6 +488,28 @@ def test_cli_route_mode_override_previews_without_writing():
         assert_eq("current mode unchanged by preview", before, after)
 
 
+def test_cli_route_emits_utf8_under_a_legacy_console_encoding():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / "wiki").mkdir()
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "cp1252"
+        result = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "route", "concept", "Café ıstanbul"],
+            env=env,
+            capture_output=True,
+            timeout=5,
+        )
+        stderr = result.stderr.decode("utf-8", "replace")
+        assert_eq("cp1252 route rc=0", 0, result.returncode)
+        assert_true(
+            "cp1252 route has no traceback", "UnicodeEncodeError" not in stderr, hint=stderr[-500:]
+        )
+        path = result.stdout.decode("utf-8").strip()
+        assert_true("cp1252 route keeps non-cp1252 name", "ıstanbul" in path, hint=path)
+
+
 def test_cli_route_mode_override_rejects_invalid():
     with tempfile.TemporaryDirectory() as directory:
         vault = Path(directory)
@@ -962,6 +984,7 @@ def main():
     test_route_path_blocks_traversal_for_para_entity_and_concept()
     test_mode_folder_overrides_and_final_routes_are_confined_to_wiki()
     test_cli_route_mode_override_previews_without_writing()
+    test_cli_route_emits_utf8_under_a_legacy_console_encoding()
     test_cli_route_mode_override_rejects_invalid()
     test_invalid_content_type_raises()
     test_cli_get_returns_mode()

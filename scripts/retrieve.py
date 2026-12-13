@@ -16,7 +16,7 @@ gracefully when index or rerank stage is missing:
 - If .vault-meta/chunks/ is empty              → exit 10 (same).
 - If rerank stage cannot embed (no ollama)     → no-op rerank, returns BM25 order.
 
-Output schema (JSON to stdout):
+Output schema (UTF-8 JSON to stdout, independent of the console code page):
 {
   "query": "...",
   "strategy": "bm25+rerank:cosine:<model>" | "bm25+noop-rerank",
@@ -72,6 +72,7 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import TransactionError, _safe_vault_path
@@ -268,6 +269,7 @@ def chunk_is_current(hit, chunk, page_path, page_hash_cache):
 
 
 def main(argv=None):
+    force_utf8_stdio()
     parser = argparse.ArgumentParser(description="Hybrid retrieval over the vault.")
     parser.add_argument("--vault", help="Explicit vault root")
     parser.add_argument("query", help="Natural-language query")

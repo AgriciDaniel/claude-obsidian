@@ -46,6 +46,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.ledgers import strict_json_loads
 from claude_obsidian.mode_config import (
     DEFAULT_MODE_CONFIG as DEFAULT_CONFIG,
@@ -316,6 +317,7 @@ def route_path(mode, content_type, name, cfg):
 
 
 def main(argv=None):
+    force_utf8_stdio()
     parser = argparse.ArgumentParser(description="Methodology-mode router for v1.8 Compound Vault.")
     parser.add_argument("--vault", help="Explicit vault root (overrides environment and cwd discovery)")
     sub = parser.add_subparsers(dest="cmd", required=True)
