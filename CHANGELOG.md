@@ -7,6 +7,43 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in privacy perimeter (`scripts/setup-perimeter.sh`,
+  `docs/privacy-perimeter.md`): local `pre-commit` and `pre-push` hooks for a
+  vault kept in its own Git repository. `pre-commit` blocks `git commit` when
+  a staged path matches a glob in `.vault-meta/perimeter-paths.txt` or an
+  added line matches a built-in secrets baseline or a regex in
+  `.vault-meta/perimeter-patterns.txt`, minus `perimeter-whitelist.txt`; it
+  reports file, line and pattern name, never the matched value. `--air-gap`
+  makes `pre-push` block every push. Preview by default, `--apply` to write,
+  `--check` and `--uninstall`. It requires an explicit `--vault` at the root
+  of the main worktree, refuses the plugin tree and linked worktrees,
+  installs into the hooks directory every worktree shares (configuration is
+  read from the main worktree's `.vault-meta/`), never replaces a hook it
+  did not write without `--replace-existing` (restored on uninstall), and
+  fails closed on an invalid pattern or whitelist line, a whitelist line
+  that matches empty text or a one-character text such as `.`, or a
+  failing helper command. A `core.hooksPath` that names the default hooks
+  directory is accepted; a linked worktree of a bare repository is refused
+  as unsupported. The secrets baseline catches private key blocks, AWS
+  (`AKIA`, `ASIA`), GitHub, Stripe, Slack and Google key formats, bearer
+  tokens, passwords inside URLs, and credential assignments: key names in
+  any case and inside identifiers such as `GITHUB_TOKEN`, `apiKey` or
+  `DB_PASS`, with `:`, `=` or `=>`. It ignores values that look like prose,
+  settings, URLs, wiki links, code, emails, dates or paths, and keys such as
+  `token_model` or `password_manager`, and the match spans the whole value
+  so a whitelist entry can accept one exact value. Path globs are not
+  validated as regular expressions, `.gitattributes` `binary` or `-diff`
+  does not hide content from the scan, and the script and hooks avoid
+  constructs that bash 3.2 (macOS `/bin/bash`) cannot parse.
+  It is a guard rail for manual commits: `--no-verify`, `core.hooksPath`,
+  and commits made without the pre-commit hook, including claude-obsidian's
+  own checkpoints, are not checked.
+  Adapted from the proposal by @HeroiDeComic (#108, #109).
+- Multi-source consolidation guide (`docs/consolidation-guide.md`), adapted
+  from the same contribution by @HeroiDeComic (#109).
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

@@ -45,3 +45,10 @@ bundle, or capture queue. Distribution builds also reject recognizable personal
 email addresses; only reserved example domains and GitHub-generated noreply
 identities are accepted. Release scanning is defense in depth, not a secrets or
 identity-discovery service. See [SECURITY.md](SECURITY.md) for private reporting.
+
+For a vault kept in Git, the opt-in [privacy perimeter](docs/privacy-perimeter.md)
+adds local pre-commit and pre-push hooks that stop ordinary commits containing
+secrets or patterns you list, and can block all pushes. It runs locally and is
+a guard rail for manual commits, not a security boundary: `--no-verify`,
+`core.hooksPath` and commits made without the pre-commit hook, including
+claude-obsidian's own Git checkpoints, are not checked.

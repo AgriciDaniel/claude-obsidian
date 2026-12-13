@@ -217,6 +217,18 @@ Read each script's preview before applying. Retrieval may use local BM25 alone;
 model-based contextual prefixes or remote endpoints require explicit egress
 consent. Optional tools such as Ollama and defuddle are capability-detected.
 
+For a vault kept in its own Git repository, the opt-in
+[privacy perimeter](privacy-perimeter.md) installs local hooks that stop a
+manual `git commit` containing secrets or patterns you list, and can block
+every push. It is a guard rail, not a security boundary:
+
+```bash
+bash scripts/setup-perimeter.sh --vault <vault>
+```
+
+Merging several vaults into one? See the
+[multi-source consolidation guide](consolidation-guide.md).
+
 ## First operation
 
 Place a source in `inbox/`. Inspect the byte-capture plan:
