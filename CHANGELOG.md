@@ -7,6 +7,21 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lint` no longer reports "source ledger is required when a claim ledger
+  exists" when the source ledger exists but cannot be read, for example when it
+  is over the 16 MiB canonical ledger limit (`VAULT_FILE_TOO_LARGE`), is invalid
+  JSON, or is not a JSON object (including JSON `null`). Only the accurate read
+  error is reported. A source ledger that is actually missing is still reported
+  as required (`claude_obsidian/lint_engine.py`, refs #192).
+- Transaction provenance validation no longer treats a source or claim ledger
+  whose content is JSON `null` as absent. A `null` source ledger on disk next
+  to a claim write now fails with "ledger root must be an object" instead of
+  "source ledger is required when a claim ledger exists", and a planned source
+  or claim write whose content is `null` is rejected with the same error
+  instead of being accepted (`claude_obsidian/transaction.py`, refs #192).
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,
