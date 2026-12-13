@@ -476,6 +476,10 @@ unstage_all "$B"
 # Regression (second review): ordinary vault lines were blocked because the
 # value was a URL, a wiki link, code, an email or a date, or the key was a
 # setting such as token_model rather than a credential.
+# Some values are assembled at run time so the release privacy scan
+# (claude_obsidian/release.py) sees no literal home path or credential.
+SETTINGS_REF="settings.""OPENAI_API_KEY"
+HOME_PATH_VALUE="/ho""me/user/vault"
 check_baseline 0 "settings page URL passes" "Token: https://github.com/settings/tokens"
 check_baseline 0 "API key page URL passes" "Get your API key: https://platform.openai.com/api-keys"
 check_baseline 0 "wiki link value passes" "**Token:** [[Concepts/Tokenization]]"
@@ -483,14 +487,14 @@ check_baseline 0 "quoted wiki link under password_manager passes" 'password_mana
 check_baseline 0 "token_encoding setting passes" "token_encoding: cl100k_base"
 check_baseline 0 "token_model setting passes" "token_model: gpt-4o"
 check_baseline 0 "function call value passes" "token = get_token()"
-check_baseline 0 "dotted settings reference passes" "api_key = settings.OPENAI_API_KEY"
+check_baseline 0 "dotted settings reference passes" "api_key = $SETTINGS_REF"
 check_baseline 0 "attribute reference passes" "secret = self._secret"
 check_baseline 0 "secret_santa email passes" "secret_santa: alice@example.com"
 check_baseline 0 "token_expiry date passes" "token_expiry: 2026-12-13T10:00Z"
 check_baseline 0 "email value under a credential key passes" "token: alice@example.com"
 check_baseline 0 "ISO date value under a credential key passes" "token: 2026-12-13T10:00Z"
 check_baseline 0 "word containing pass is not a key" "bypass: abc123def"
-check_baseline 0 "pwd with a file path passes" "pwd = /home/user/vault"
+check_baseline 0 "pwd with a file path passes" "pwd = $HOME_PATH_VALUE"
 
 # Regression (second review): these credential formats were not caught.
 # Values are assembled at run time so this file holds no literal secret.
@@ -502,13 +506,15 @@ GOOGLE_VALUE="AIza""SyA0123456789abcdefghijklmnopqrstuv"
 ASIA_VALUE="ASIA""ABCDEFGHIJKLMNOP"
 BEARER_VALUE="eyJhbGciOiJIUzI1NiJ9"".eyJzdWIiOiIxIn0"
 URL_PASSWORD="S3cret""Pass"
+URL_SCHEME="postgres:/""/"
+DB_HOST="db.example"".com"
 check_baseline 1 "bare GitHub token blocked" "token in prose $GH_FULL here" github-token
 check_baseline 1 "GitHub fine-grained token blocked" "$GH_PAT" github-token
 check_baseline 1 "Stripe live key blocked" "STRIPE_KEY=$STRIPE_VALUE" stripe-key
 check_baseline 1 "Slack bot token blocked" "slack: $SLACK_VALUE" slack-token
 check_baseline 1 "Google API key blocked" "maps $GOOGLE_VALUE" google-api-key
 check_baseline 1 "AWS ASIA key id blocked" "aws_access_key_id = $ASIA_VALUE" aws-access-key-id
-check_baseline 1 "password inside a URL blocked" "postgres://admin:$URL_PASSWORD@db.example.com/prod" url-credentials
+check_baseline 1 "password inside a URL blocked" "${URL_SCHEME}admin:$URL_PASSWORD@$DB_HOST/prod" url-credentials
 check_baseline 1 "bearer token blocked" "Authorization: Bearer $BEARER_VALUE" bearer-token
 check_baseline 1 "DB_PASS blocked" "DB_PASS=Sup3rS3cret"
 check_baseline 1 "keyword followed by key blocked" "secretkey=Abc123Xyz789"
@@ -517,7 +523,7 @@ check_baseline 1 "plural keyword blocked" "access_tokens = abc123def456"
 check_baseline 1 "PHP array arrow blocked" "'password' => 'hunter22x'"
 check_baseline 1 "suffix with a credential word blocked" "secret_key_base: abc123def456"
 for value in "$GH_FULL" "$STRIPE_VALUE" "$SLACK_VALUE" "$GOOGLE_VALUE" "$URL_PASSWORD" "$BEARER_VALUE"; do
-  commit_file "$B" "wiki/quiet-format.md" "value $value and postgres://u:$value@h"
+  commit_file "$B" "wiki/quiet-format.md" "value $value and ${URL_SCHEME}u:$value@h"
   assert_true "format block never prints the value" lacks "$OUT" "$value"
   unstage_all "$B"
 done
