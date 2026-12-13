@@ -7,6 +7,23 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Documented `transaction prune` (candidates, what it never removes, the
+  dry-run default, `--keep-last`, what to do when it finds nothing to remove,
+  the 256 entry `Stop` hook scan limit, and when recovery's 4,096 entry limit
+  applies) in `docs/capacity-and-recovery.md` and the operation transactions
+  reference (#217).
+
+### Fixed
+
+- The `Stop` hook's transaction scan limit warning now names the next step: a
+  `claude-obsidian transaction prune` dry run, then `--apply`, and says to run
+  `transaction recover` or the checkpoint step first if prune finds nothing to
+  remove. It appears on vaults without a valid
+  `.vault-meta/active-transactions.json` once history passes 256 entries, and
+  the hook stays read-only (#217).
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,

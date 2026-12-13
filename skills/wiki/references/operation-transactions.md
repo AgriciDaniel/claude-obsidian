@@ -138,3 +138,34 @@ verifies the candidate tree's blob bytes against transaction hashes, runs
 deterministic lint by default, and excludes raw source payloads unless the user
 explicitly opts in. `--as-of` pins and records the UTC provenance audit date; a
 pending record resumes the same commit and pinned date after interruption.
+
+## Transaction history and prune
+
+Each apply keeps `.vault-meta/transactions/<operation-id>/` (journal, bundle
+copy, backups, `changed-paths.json` receipt), and nothing removes it
+automatically. To remove old finished history:
+
+```bash
+python3 "$CORE" transaction prune --vault VAULT
+python3 "$CORE" transaction prune --vault VAULT --apply
+```
+
+- Without `--apply` it is a read-only dry run (no lock, no `.vault-meta/`
+  creation) that reports `total_operations`, `prunable_count` and
+  `retained_count`. Show that report to the user and run `--apply` only after
+  they approve it.
+- Candidates are `rolled-back` journals and `complete` journals with their
+  `changed-paths.json` receipt. Active journals listed in a valid
+  `active-transactions.json`, other incomplete or unreadable journals, and
+  operations with a pending Git checkpoint are never removed.
+- The newest `--keep-last` candidates are kept (default 64). Checkpoint any
+  operation that still needs a Git commit before pruning it.
+- If prune finds nothing to remove, the remaining entries are active,
+  incomplete or awaiting a checkpoint. Run `transaction recover` or finish the
+  pending checkpoint first, then preview prune again.
+- Without a valid `active-transactions.json`, the `Stop` hook scans at most 256
+  transaction entries and then warns `transaction scan limit (256) reached`,
+  naming these commands.
+
+See `$PRODUCT_ROOT/docs/capacity-and-recovery.md` for ordering and the 4,096
+entry recovery limit.
