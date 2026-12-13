@@ -20,6 +20,7 @@ SETUP_SCRIPT_NAMES = frozenset(
         "setup-dragonscale.sh",
         "setup-mode.sh",
         "setup-multi-agent.sh",
+        "setup-perimeter.sh",
         "setup-retrieve.sh",
         "setup-vault.sh",
     }
@@ -168,6 +169,16 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
                             "codex",
                         ],
                         {0},
+                    ),
+                    (
+                        [
+                            "bash",
+                            str(installed / "scripts/setup-perimeter.sh"),
+                            "--vault",
+                            str(vault),
+                            "--check",
+                        ],
+                        {3},
                     ),
                     (
                         [
