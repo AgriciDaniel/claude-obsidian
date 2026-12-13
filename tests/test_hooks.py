@@ -547,6 +547,84 @@ def test_stop_status_scopes_recovery_advice_for_mixed_journals() -> None:
         assert "inspect manually" in status
 
 
+def test_stop_scan_limit_warning_names_transaction_prune_and_stays_read_only() -> None:
+    from claude_obsidian.transaction import prune_transactions
+
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        vault = make_vault(base / "vault", "safe\n")
+        transactions = vault / ".vault-meta/transactions"
+        transactions.mkdir(parents=True)
+        # Legacy layout: finished receipts and no active-transactions.json.
+        for index in range(300):
+            op = transactions / f"completed-{index:04d}"
+            op.mkdir()
+            (op / "journal.json").write_text(
+                json.dumps({"state": "complete", "completed_epoch": index}),
+                encoding="utf-8",
+            )
+            (op / "changed-paths.json").write_text("{}", encoding="utf-8")
+
+        def snapshot() -> list[str]:
+            return sorted(
+                str(path.relative_to(vault)) for path in vault.rglob("*")
+            )
+
+        before = snapshot()
+        status = stop_status(start=vault, environ={}, plugin_root=base / "plugin")
+
+        assert status.startswith("CLAUDE_OBSIDIAN_STATUS: ")
+        assert "transaction scan limit (256) reached" in status
+        assert "`claude-obsidian transaction prune`" in status
+        assert "`--apply`" in status
+        assert (
+            "if it finds nothing to remove, the remaining entries are active, "
+            "incomplete or awaiting a checkpoint" in status
+        )
+        assert "`claude-obsidian transaction recover`" in status
+        # No recognized recoverable journal, so no recover recommendation suffix.
+        assert "recognized recoverable journals" not in status
+        assert snapshot() == before
+
+        preview = prune_transactions(vault, keep_last=64)
+        assert preview["status"] == "dry-run"
+        assert preview["prunable_count"] == 236
+        assert snapshot() == before
+
+        pruned = prune_transactions(vault, keep_last=64, apply=True)
+        assert pruned["pruned_count"] == 236
+        assert stop_status(start=vault, environ={}, plugin_root=base / "plugin") == ""
+
+
+def test_stop_scan_limit_warning_names_recovery_when_prune_finds_nothing() -> None:
+    from claude_obsidian.transaction import prune_transactions
+
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        vault = make_vault(base / "vault", "safe\n")
+        transactions = vault / ".vault-meta/transactions"
+        transactions.mkdir(parents=True)
+        # Legacy layout where nothing is prunable: every finished operation
+        # still awaits its Git checkpoint, and no active-transactions.json.
+        for index in range(300):
+            op = transactions / f"pending-{index:04d}"
+            op.mkdir()
+            (op / "journal.json").write_text(
+                json.dumps({"state": "complete", "completed_epoch": index}),
+                encoding="utf-8",
+            )
+            (op / "changed-paths.json").write_text("{}", encoding="utf-8")
+            (op / "checkpoint.pending.json").write_text("{}", encoding="utf-8")
+
+        preview = prune_transactions(vault, keep_last=0)
+        assert preview["prunable_count"] == 0
+
+        status = stop_status(start=vault, environ={}, plugin_root=base / "plugin")
+        assert "transaction scan limit (256) reached" in status
+        assert "if it finds nothing to remove" in status
+        assert "or the checkpoint step first" in status
+
+
 def test_stop_status_uses_o1_active_state_over_large_completed_history() -> None:
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
@@ -586,7 +664,7 @@ def test_stop_status_uses_o1_active_state_over_large_completed_history() -> None
         )
         status = stop_status(start=vault, environ={}, plugin_root=base / "plugin")
         assert "1 transaction journal(s) need recovery (applying=1)" in status
-        assert "scan limit reached" not in status
+        assert "scan limit" not in status
 
         # Traversal entries (".." / ".") in active-transactions.json must be rejected.
         (vault / ".vault-meta/journal.json").write_text(

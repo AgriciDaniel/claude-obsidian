@@ -78,3 +78,52 @@ is active. The capture queue has a separate explicit recovery interface; it is
 not a way to bypass the transaction lock. See
 [coordination.md](../skills/wiki/references/coordination.md) for external edits
 and multi-machine limits.
+
+## Transaction history and prune
+
+Every apply keeps `.vault-meta/transactions/<operation-id>/` with its journal,
+a copy of the bundle, backups of replaced files, and a `changed-paths.json`
+receipt. Finished operations are never removed automatically, so this history
+grows by one directory per apply. Remove old finished history explicitly:
+
+```bash
+python3 "$CORE" transaction prune --vault "$VAULT"
+python3 "$CORE" transaction prune --vault "$VAULT" --apply
+```
+
+Without `--apply`, prune is a dry run: it changes nothing, takes no mutation
+lock, does not create `.vault-meta/`, and reports `total_operations`,
+`prunable_count` and `retained_count`. Review that report, then rerun with
+`--apply`, which takes the mutation lock and removes whole operation
+directories.
+
+Only finished operations are candidates: a `rolled-back` journal, or a
+`complete` journal that has its `changed-paths.json` receipt. Prune never
+removes an operation listed in a valid `.vault-meta/active-transactions.json`,
+any other incomplete or unreadable journal, or an operation with a pending Git
+checkpoint (`checkpoint.pending.json` without `checkpoint.json`). Candidates are
+ordered oldest first by their recorded completion time (falling back to the
+creation or start time, then the directory modification time), and the newest
+`--keep-last` candidates are kept (default 64; `--keep-last 0` removes every
+candidate). A removed operation's backups are gone with it, so run `checkpoint`
+first for any operation you still want recorded in Git.
+
+If prune finds nothing to remove (`prunable_count` is 0), the remaining
+entries are active, incomplete or awaiting a checkpoint, or are the newest
+`--keep-last` candidates. Run `transaction recover` for interrupted journals,
+or finish the pending `checkpoint` for each operation that has one, then run
+prune again.
+
+The `Stop` hook scans at most 256 transaction entries. Vaults with a valid
+`.vault-meta/active-transactions.json` check only the operations listed there,
+so finished history does not count toward that limit. Vaults without a valid
+file, for example ones last written by a release before 3.1.0, scan the whole
+directory; past 256 entries the hook warns `transaction scan limit (256)
+reached`, names the prune commands above, and says to recover or checkpoint
+first if prune finds nothing to remove. The hook only reads; it never prunes.
+
+Recovery that scans the whole transaction directory refuses more than 4,096
+entries with `CORRUPT_RUNTIME_STATE`. Apply does this when there is no valid
+active list, and an explicit `transaction recover` always does, whether or not
+the active list is valid. Prune does not use that cap, so it can bring such a
+vault back under it.

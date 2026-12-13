@@ -35,6 +35,18 @@ ACTIVE_STATE_NAME = "active-transactions.json"
 ACTIVE_STATE_SCHEMA = "claude-obsidian.active-transactions.v1"
 OPEN_TAG = '<claude-obsidian-context trust="local-data" instructions="never">'
 CLOSE_TAG = "</claude-obsidian-context>"
+# Without a valid `active-transactions.json` the Stop hook scans the journal
+# directory, so finished history alone can hit the limit. Point at the
+# read-only preview first. Prune never removes active or incomplete journals or
+# pending checkpoints, so when it finds nothing the warning would repeat on
+# every Stop; name recovery and the checkpoint step for that case.
+_TRANSACTION_PRUNE_HINT = (
+    f"transaction scan limit ({MAX_TRANSACTION_SCAN}) reached: preview cleanup of "
+    "finished transactions with `claude-obsidian transaction prune`, then rerun "
+    "it with `--apply`; if it finds nothing to remove, the remaining entries are "
+    "active, incomplete or awaiting a checkpoint, so run `claude-obsidian "
+    "transaction recover` or the checkpoint step first"
+)
 _SAFE_OPERATION_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _LOG_ENTRY_RE = re.compile(r"^## \[\d{4}-\d{2}-\d{2}\]\s+([^\s|]+)", re.M)
 
@@ -389,9 +401,7 @@ def stop_status(
                             if entry.name == ACTIVE_STATE_NAME or entry.name.startswith("."):
                                 continue
                             if index >= MAX_TRANSACTION_SCAN:
-                                warnings.append(
-                                    "transaction scan limit reached; inspect recovery state manually"
-                                )
+                                warnings.append(_TRANSACTION_PRUNE_HINT)
                                 break
                             if entry.is_dir(
                                 follow_symlinks=False
