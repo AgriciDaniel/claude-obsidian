@@ -2655,5 +2655,104 @@ class GitignoreDisambiguationTests(unittest.TestCase):
         )
 
 
+class DocumentedResolutionOrderTests(unittest.TestCase):
+    """Pin the order written in skills/wiki-lint/references/link-resolution.md (#190)."""
+
+    CASES = (
+        # (name, files, link, expected resolved path, or "dead", or sorted candidates)
+        ("vault root path beats wiki prefix",
+         {"a/N.md": "# R\n", "wiki/a/N.md": "# W\n"}, "[[a/N]]", "a/N.md"),
+        ("explicit extension reaches double extension when it is the only file",
+         {"wiki/a/N.md.md": "# D\n"}, "[[N.md]]", "wiki/a/N.md.md"),
+        ("bare stem never reaches double extension",
+         {"wiki/a/N.md.md": "# D\n"}, "[[N]]", "dead"),
+        ("non-markdown formats other than canvas and base need the extension",
+         {"wiki/a/Fig.png": "x\n"}, "[[Fig]]", "dead"),
+        ("names compare case-insensitively",
+         {"wiki/a/Name.md": "# N\n"}, "[[name]]", "wiki/a/Name.md"),
+        ("bare alias resolves to the aliased note",
+         {"wiki/a/Long.md": "---\naliases: [Short]\n---\n# L\n"}, "[[Short]]",
+         "wiki/a/Long.md"),
+        ("trailing path matches a deeper folder",
+         {"wiki/x/a/N.md": "# X\n", "wiki/b/N.md": "# B\n"}, "[[a/N]]", "wiki/x/a/N.md"),
+        ("markdown preference applies to path-qualified links",
+         {"wiki/a/N.md": "# N\n", "wiki/a/N.canvas": "{}\n"}, "[[a/N]]", "wiki/a/N.md"),
+        ("markdown preference keeps two same-name notes ambiguous",
+         {"wiki/a/N.md": "# A\n", "wiki/b/N.md": "# B\n", "wiki/c/N.canvas": "{}\n"},
+         "[[N]]", ["wiki/a/N.md", "wiki/b/N.md"]),
+        ("note name versus alias stays ambiguous",
+         {"wiki/a/X.md": "# X\n", "wiki/b/Y.md": "---\naliases: [X]\n---\n# Y\n"},
+         "[[X]]", ["wiki/a/X.md", "wiki/b/Y.md"]),
+        ("case-only collision stays ambiguous",
+         {"wiki/a/Name.md": "# A\n", "wiki/b/name.md": "# B\n"}, "[[NAME]]",
+         ["wiki/a/Name.md", "wiki/b/name.md"]),
+        ("two trailing path matches stay ambiguous",
+         {"wiki/x/a/N.md": "# X\n", "wiki/y/a/N.md": "# Y\n"}, "[[a/N]]",
+         ["wiki/x/a/N.md", "wiki/y/a/N.md"]),
+        ("canvas versus base stays ambiguous with a folder path",
+         {"wiki/a/N.base": "views: []\n", "wiki/a/N.canvas": "{}\n"}, "[[a/N]]",
+         ["wiki/a/N.base", "wiki/a/N.canvas"]),
+        ("exact wiki path beats a same-name note in a subfolder",
+         {"wiki/N.md": "# W\n", "wiki/a/N.md": "# A\n"}, "[[N]]", "wiki/N.md"),
+        ("exact vault root path beats a same-name note under wiki",
+         {"N.md": "# R\n", "wiki/a/N.md": "# A\n"}, "[[N]]", "N.md"),
+        ("exact path note beats an alias on another note",
+         {"wiki/X.md": "# X\n", "wiki/b/Y.md": "---\naliases: [X]\n---\n# Y\n"},
+         "[[X]]", "wiki/X.md"),
+        ("leading slash is dropped, not anchored at the vault root",
+         {"wiki/x/a/N.md": "# X\n"}, "[[/a/N]]", "wiki/x/a/N.md"),
+        ("markdown link with leading slash still tries the source folder first",
+         {"N.md": "# R\n", "wiki/N.md": "# W\n"}, "[x](/N.md)", "wiki/N.md"),
+        ("dot slash wikilink falls through to a trailing path match",
+         {"wiki/z/N.md": "# Z\n"}, "[[./N]]", "wiki/z/N.md"),
+        ("escaped hash in a wikilink still starts the fragment",
+         {"wiki/a.md": "# b\n", "wiki/a#b.md": "# X\n"}, "[[a\\#b]]", "wiki/a.md"),
+        ("escaped hash in a markdown link still starts the fragment",
+         {"wiki/a.md": "# b\n", "wiki/a#b.md": "# X\n"}, "[x](a\\#b)", "wiki/a.md"),
+        ("percent-encoded hash in a markdown link stays in the file name",
+         {"wiki/a.md": "# b\n", "wiki/a#b.md": "# X\n"}, "[x](a%23b.md)",
+         "wiki/a#b.md"),
+        ("note and extensionless file in one folder stay ambiguous with the folder",
+         {"wiki/a/N.md": "# N\n", "wiki/a/N": "x\n"}, "[[a/N]]",
+         ["wiki/a/N", "wiki/a/N.md"]),
+        ("extension picks the note beside an extensionless file",
+         {"wiki/a/N.md": "# N\n", "wiki/a/N": "x\n"}, "[[a/N.md]]", "wiki/a/N.md"),
+    )
+
+    def _lint(self, files: dict[str, str]) -> dict:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "vault"
+            for relative, content in files.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            return lint_engine.lint_vault(root)
+
+    def test_documented_resolution_examples(self) -> None:
+        for name, files, link, expected in self.CASES:
+            with self.subTest(name):
+                report = self._lint({**files, "wiki/Probe.md": f"{link}\n"})
+                links = [
+                    entry for category in ("dead_links", "ambiguous_targets")
+                    for entry in report[category] if entry["source"] == "wiki/Probe.md"
+                ]
+                if expected == "dead":
+                    self.assertEqual(["target-not-found"],
+                                     [entry.get("reason") for entry in links])
+                elif isinstance(expected, list):
+                    self.assertEqual([expected], [entry["candidates"] for entry in links])
+                else:
+                    self.assertEqual([], links)
+                    orphans = {entry["path"] for entry in report["orphans"]}
+                    if expected.startswith("wiki/"):
+                        self.assertNotIn(expected, orphans)
+                    others = {
+                        relative for relative in files
+                        if relative.endswith(".md") and relative.startswith("wiki/")
+                        and relative != expected
+                    }
+                    self.assertTrue(others <= orphans, (others, orphans))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

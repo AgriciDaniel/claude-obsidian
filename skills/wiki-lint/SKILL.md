@@ -61,6 +61,8 @@ It skips dot-prefixed directories by default, mirroring Obsidian's own
 indexer. Link resolution honors `.gitignore` files inside the vault (no `git`
 subprocess): when a link is ambiguous between a page and a gitignored file
 such as a build artifact, the gitignored candidate is dropped.
+The exact resolution order, what stays ambiguous on purpose, and which rules
+Obsidian Help documents are in [link-resolution.md](references/link-resolution.md).
 It reports such categories as dead or ambiguous links, orphan pages, required
 frontmatter gaps (including `title`), empty sections, stale index entries, and
 source/claim ledger contract violations. Report only the
