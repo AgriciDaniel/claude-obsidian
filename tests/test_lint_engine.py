@@ -1904,6 +1904,155 @@ class ParserScalingTests(unittest.TestCase):
             with self.subTest(label=label):
                 self._assert_fast(label, lambda: scan(text))
 
+    # One 256 KiB line of repeated container markers ending in a single
+    # non-marker character. Stripping each marker used to rescan the rest of
+    # the line for a thematic break, which is quadratic for "- " and "* "
+    # runs. The other units guard the same loop against a regression, and
+    # the bare quote run is a control that was always linear.
+    MARKER_RUN_BYTES = 256 * 1024
+    MARKER_RUN_UNITS = {
+        "dash list": "- ",
+        "star list": "* ",
+        "plus list": "+ ",
+        "ordered list": "1. ",
+        "quote and list": "> - ",
+        "quote only control": "> ",
+    }
+
+    def _marker_run_line(self, unit: str) -> str:
+        return unit * (self.MARKER_RUN_BYTES // len(unit)) + "x"
+
+    def test_container_state_marker_runs_are_linear(self) -> None:
+        for label, unit in self.MARKER_RUN_UNITS.items():
+            line = self._marker_run_line(unit)
+            with self.subTest(label=label):
+                result: list[tuple[bool, int | None]] = []
+                self._assert_fast(
+                    label, lambda: result.append(lint_engine._container_state(line))
+                )
+                # Trailing text after the markers is open paragraph text.
+                self.assertEqual([(True, None)], result)
+
+    def test_marker_run_line_lints_quickly_in_inbox_and_wiki(self) -> None:
+        for folder in ("inbox", "wiki"):
+            for label, unit in self.MARKER_RUN_UNITS.items():
+                with self.subTest(folder=folder, label=label), \
+                        tempfile.TemporaryDirectory() as directory:
+                    vault = Path(directory)
+                    _mark_vault(vault)
+                    (vault / "wiki").mkdir()
+                    (vault / folder).mkdir(exist_ok=True)
+                    (vault / folder / "Note.md").write_text(
+                        self._marker_run_line(unit) + "\n", encoding="utf-8"
+                    )
+                    reports: list[dict] = []
+                    self._assert_fast(
+                        f"{folder} {label}",
+                        lambda: reports.append(
+                            lint_engine.lint_vault(vault, as_of="2026-10-18")
+                        ),
+                    )
+                    summary = reports[0]["summary"]
+                    # The note was discovered and parsed, not skipped.
+                    self.assertEqual(1, summary["markdown_files_discovered"])
+                    self.assertEqual(1, summary["link_targets_indexed"])
+                    self.assertEqual(
+                        1 if folder == "wiki" else 0, summary["pages_scanned"]
+                    )
+                    self.assertEqual([], reports[0]["read_errors"])
+
+    def test_marker_run_line_in_dot_directory_stays_fast(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory)
+            _mark_vault(vault)
+            (vault / "wiki").mkdir()
+            (vault / ".raw").mkdir()
+            (vault / ".raw" / "Note.md").write_text(
+                self._marker_run_line("- ") + "\n", encoding="utf-8"
+            )
+            reports: list[dict] = []
+            self._assert_fast(
+                ".raw dash list",
+                lambda: reports.append(lint_engine.lint_vault(vault, as_of="2026-10-18")),
+            )
+            self.assertEqual(0, reports[0]["summary"]["markdown_files_discovered"])
+            self.assertEqual(0, reports[0]["summary"]["pages_scanned"])
+
+
+class ContainerStateSemanticsTests(unittest.TestCase):
+    """Pin what ``_container_state`` reports so a rewrite keeps its meaning.
+
+    Each expected value was produced by the original, quadratic
+    implementation and checked by hand against its rules: the first value is
+    true only when paragraph text stays open after the container markers, and
+    the second is the content column of a list-only HTML block.
+    """
+
+    CASES = (
+        ("- x", (True, None)),
+        ("> x", (True, None)),
+        (">x", (True, None)),
+        ("- - x", (True, None)),
+        ("- - - x", (True, None)),
+        ("* - x", (True, None)),
+        ("* - * - x", (True, None)),
+        ("+ x", (True, None)),
+        ("1. x", (True, None)),
+        ("1) x", (True, None)),
+        ("10. x", (True, None)),
+        ("-\tx", (True, None)),
+        ("-  x", (True, None)),
+        ("  - x", (True, None)),
+        ("- > x", (True, None)),
+        ("> > x", (True, None)),
+        ("1. " * 20 + "x", (True, None)),
+        ("> - " * 25 + "x", (True, None)),
+        ("- " * 50 + "x", (True, None)),
+        # Thematic breaks, alone or inside a container.
+        ("---", (False, None)),
+        ("- ---", (False, None)),
+        ("* * *", (False, None)),
+        ("- * * *", (False, None)),
+        ("- - - -", (False, None)),
+        ("> - - -", (False, None)),
+        ("- > - - -", (False, None)),
+        ("- " * 50, (False, None)),
+        ("- " * 50 + "---", (False, None)),
+        # Empty markers and text that is not a container at all.
+        ("", (False, None)),
+        ("x", (False, None)),
+        ("-x", (False, None)),
+        ("-", (False, None)),
+        ("- ", (False, None)),
+        ("- -", (False, None)),
+        (">", (False, None)),
+        ("> >", (False, None)),
+        ("1234567890. x", (False, None)),
+        # Indented code, before or after the markers.
+        ("    - x", (False, None)),
+        ("\t- x", (False, None)),
+        ("-     code", (False, None)),
+        ("- \t  x", (False, None)),
+        # Headings and fences inside a container leave no paragraph.
+        ("- # h", (False, None)),
+        ("- ```", (False, None)),
+        # HTML blocks: list-only containers report the content column.
+        ("- <div>", (False, 2)),
+        ("- <!-- c", (False, 2)),
+        ("2. <div>", (False, 3)),
+        ("- - <div>", (False, 4)),
+        ("- " * 50 + "<div>", (False, 100)),
+        ("> <div>", (False, None)),
+        ("> - <div>", (False, None)),
+        ("> - <!-- c", (False, None)),
+        ("> " * 50 + "- <div>", (False, None)),
+    )
+
+    def test_container_state_matches_hand_checked_values(self) -> None:
+        for line, expected in self.CASES:
+            with self.subTest(line=line):
+                self.assertEqual(expected, lint_engine._container_state(line))
+
 
 class WalkScopeTests(unittest.TestCase):
     def test_raw_claude_and_trash_captures_are_not_walked(self) -> None:

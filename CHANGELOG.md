@@ -7,6 +7,14 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Lint no longer slows down quadratically on one very long line of repeated
+  list or quote markers (`claude_obsidian/lint_engine.py`, `_container_state()`).
+  A 16 KiB line of `- ` markers took seconds and a 64 KiB line about half a
+  minute, in `wiki/` and `inbox/` notes alike. Parsing is now linear and results
+  are unchanged. Reported privately by Siwen Jin and colleagues (BUPT).
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,
