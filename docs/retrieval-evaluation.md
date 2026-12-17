@@ -57,7 +57,7 @@ to fit the candidate ranking.
 An optional `skip_reason` marks an explicit exclusion. The report records it.
 A query with a missing gold page is also excluded from aggregate metrics and
 listed with its missing paths. Unsafe symlinks, junctions, traversal, absolute
-paths, duplicate labels, and nonregular files fail closed. Label files are
+paths, duplicate labels, and files that are not regular files fail closed. Label files are
 bounded at 1 MiB, query sets at 1,000 entries, each query at 8,000 normalized
 characters, and each gold set at 64 pages. Reads use no-follow descriptors on
 platforms that support them and reject link components on other platforms.

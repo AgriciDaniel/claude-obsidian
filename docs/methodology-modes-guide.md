@@ -95,5 +95,5 @@ its authority, freshness, or confidence.
 | Missing config | Generic is active; nothing is broken. |
 | Invalid JSON | Repair or replace it through a reviewed transaction; the router fails safely. |
 | Unexpected route | Preview with an explicit `--mode`, inspect custom settings, and sanitize the name. |
-| Mixed old/new layout | Expected after switching; do not auto-move older notes. |
+| Mixed old/new layout | Expected after switching; do not automatically move older notes. |
 | Zettelkasten ID concern | New IDs combine a sortable UTC microsecond prefix with a UUIDv4 nonce. Existing timestamp-only IDs remain valid; still detect target collisions before apply. |

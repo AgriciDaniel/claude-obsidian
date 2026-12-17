@@ -157,3 +157,9 @@ _attachments/
 
 # Local release archive output from `make release-build`
 dist/
+
+# Vale: synced style packages are build output; styles/config/ (vocabularies) is source
+styles/*
+!styles/config/
+styles/config/grammars/
+styles/config/models/
