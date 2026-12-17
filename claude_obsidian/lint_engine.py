@@ -51,7 +51,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Mapping, Sequence, cast
+from typing import Any, Callable, Iterable, Mapping, Sequence, cast
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -481,6 +481,44 @@ def _wikilink_visible_label(match: re.Match[str]) -> str:
     return _unescape_wikilink(visible.strip())
 
 
+def _thematic_break_suffixes(text: str) -> Callable[[int], bool]:
+    """Return a test equal to ``_THEMATIC_BREAK_RE.match(text[pos:])``.
+
+    One scan from the right finds the break character (the last character
+    that is not a space or tab), the start of the trailing run made only of
+    that character, spaces and tabs, and the start of its third to last
+    break character. A suffix is a break when it lies in that run, has at most
+    three leading spaces, then the break character with at least three of
+    them left. ``$`` also matches before one final newline, so that is skipped.
+    """
+    end = len(text) - 1 if text.endswith("\n") else len(text)
+    index = end - 1
+    while index >= 0 and text[index] in " \t":
+        index -= 1
+    char = text[index] if index >= 0 else ""
+    if char not in ("*", "_", "-"):
+        return lambda pos: False
+    third_last = -1
+    seen = 0
+    while index >= 0 and text[index] in (char, " ", "\t"):
+        if text[index] == char:
+            seen += 1
+            if seen == 3:
+                third_last = index
+        index -= 1
+    run_start = index + 1
+
+    def is_break(pos: int) -> bool:
+        if pos < run_start:
+            return False
+        first = pos
+        while first < end and first - pos < 4 and text[first] == " ":
+            first += 1
+        return first - pos <= 3 and first <= third_last and text[first] == char
+
+    return is_break
+
+
 def _container_state(line: str) -> tuple[bool, int | None]:
     """Describe what a blockquote or list line leaves open for later lines.
 
@@ -490,13 +528,19 @@ def _container_state(line: str) -> tuple[bool, int | None]:
     continue. The second value is the content column of a list-only container
     whose HTML block continues on lines indented at least that far.
     """
-    rest = line.expandtabs(4)
+    expanded = line.expandtabs(4)
+    # Walk the markers with a cursor and answer the thematic break check from
+    # the line's tail: slicing or rescanning the suffix per marker made long
+    # lines such as "- - - ... x" quadratic.
+    is_break = _thematic_break_suffixes(expanded)
+    pos = 0
     container = quoted = False
-    while not _THEMATIC_BREAK_RE.match(rest) and (marker := _CONTAINER_MARKER_RE.match(rest)):
+    while not is_break(pos) and (marker := _CONTAINER_MARKER_RE.match(expanded, pos)):
         container = True
         quoted = quoted or ">" in marker.group(0)
-        rest = rest[marker.end():]
-    column = len(line.expandtabs(4)) - len(rest)
+        pos = marker.end()
+    rest = expanded[pos:]
+    column = pos
     if not container or not rest.strip() or _THEMATIC_BREAK_RE.match(rest):
         return False, None
     if len(rest) - len(rest.lstrip(" ")) >= 4:
