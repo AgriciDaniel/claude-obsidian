@@ -7,6 +7,17 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pure-Python `.gitignore` matching in `claude_obsidian/gitignore.py` now keeps
+  bracket character classes (`[...]`, `[!...]`, `[^...]`) from crossing `/`,
+  parses leading `]` and backslash escapes inside `[...]`, rejects malformed
+  bracket classes and dangling trailing backslashes as non-matching, and strips
+  unescaped trailing spaces after an even run of backslashes (matching
+  `git check-ignore`). Negated filename classes such as `*[!a-zA-Z0-9._-]*` no
+  longer falsely treat canonical notes in subdirectories as gitignored during
+  `lint` wikilink resolution.
+
 ## [3.1.1] - 2026-12-17
 
 Patch release for one lint performance fix. No other code changes.
