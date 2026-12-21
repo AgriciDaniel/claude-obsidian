@@ -10,7 +10,7 @@ semantics that matter for link resolution:
 - a pattern containing a non-trailing ``/`` is anchored to its
   ``.gitignore`` directory, otherwise it matches at any depth;
 - a trailing ``/`` restricts a pattern to directories;
-- ``*`` and ``?`` never cross ``/``; ``**`` does;
+- ``*``, ``?``, and ``[...]`` character classes never cross ``/``; ``**`` does;
 - everything inside an excluded directory stays excluded (``.gitignore``
   files inside excluded directories are not read).
 
@@ -39,50 +39,112 @@ class _Rule:
     dir_only: bool
 
 
-def _translate_segment(segment: str) -> str:
+def _trailing_backslashes(value: str, end: int | None = None) -> int:
+    cursor = (len(value) if end is None else end) - 1
+    count = 0
+    while cursor >= 0 and value[cursor] == "\\":
+        count += 1
+        cursor -= 1
+    return count
+
+
+def _escape_class_char(char: str) -> str:
+    return "\\" + char if char in "\\]-^[&~|" else char
+
+
+def _translate_bracket(pattern: str, start: int) -> tuple[str, int] | None:
+    cursor = start + 1
+    negate = cursor < len(pattern) and pattern[cursor] in {"!", "^"}
+    if negate:
+        cursor += 1
+    first = cursor
+    items: list[tuple[str, bool]] = []
+    closed = False
+    while cursor < len(pattern):
+        char = pattern[cursor]
+        if char == "]" and cursor > first:
+            closed = True
+            cursor += 1
+            break
+        if char == "\\":
+            if cursor + 1 >= len(pattern):
+                return None
+            items.append((pattern[cursor + 1], False))
+            cursor += 2
+            continue
+        items.append((char, char == "-"))
+        cursor += 1
+    if not closed or not items:
+        return None
+    body: list[str] = []
+    pos = 0
+    while pos < len(items):
+        char, _ = items[pos]
+        if pos + 2 < len(items) and items[pos + 1][1]:
+            end_char = items[pos + 2][0]
+            if ord(char) <= ord(end_char):
+                body.append(
+                    f"{_escape_class_char(char)}-{_escape_class_char(end_char)}"
+                )
+            else:
+                body.append(_escape_class_char(char))
+            pos += 3
+            continue
+        body.append(_escape_class_char(char))
+        pos += 1
+    prefix = "^" if negate else ""
+    return f"(?!/)[{prefix}{''.join(body)}]", cursor
+
+
+def _translate(pattern: str) -> str | None:
     parts: list[str] = []
     index = 0
-    while index < len(segment):
-        char = segment[index]
-        if char == "\\" and index + 1 < len(segment):
-            parts.append(re.escape(segment[index + 1]))
+    at_segment_start = True
+    while index < len(pattern):
+        if at_segment_start:
+            if pattern.startswith("**/", index):
+                while pattern.startswith("**/", index):
+                    index += 3
+                if pattern[index:] == "**":
+                    parts.append(".*")
+                    break
+                parts.append("(?:[^/]+/)*")
+                continue
+            if pattern[index:] == "**":
+                parts.append(".*")
+                break
+        char = pattern[index]
+        if char == "\\":
+            if index + 1 >= len(pattern):
+                return None
+            escaped = pattern[index + 1]
+            parts.append("/" if escaped == "/" else re.escape(escaped))
             index += 2
+            at_segment_start = escaped == "/"
             continue
+        if char == "/":
+            parts.append("/")
+            index += 1
+            at_segment_start = True
+            continue
+        at_segment_start = False
         if char == "*":
+            while index < len(pattern) and pattern[index] == "*":
+                index += 1
             parts.append("[^/]*")
-        elif char == "?":
+            continue
+        if char == "?":
             parts.append("[^/]")
         elif char == "[":
-            end = segment.find("]", index + 2)
-            if end < 0:
-                parts.append(re.escape(char))
-            else:
-                inner = segment[index + 1 : end]
-                if inner.startswith("!"):
-                    inner = "^" + inner[1:]
-                parts.append(f"[{inner}]")
-                index = end + 1
-                continue
+            translated = _translate_bracket(pattern, index)
+            if translated is None:
+                return None
+            expr, index = translated
+            parts.append(expr)
+            continue
         else:
             parts.append(re.escape(char))
         index += 1
-    return "".join(parts)
-
-
-def _translate(pattern: str) -> str:
-    segments = pattern.split("/")
-    parts: list[str] = []
-    for position, segment in enumerate(segments):
-        last = position == len(segments) - 1
-        if segment == "**":
-            if position == 0:
-                parts.append("(?:[^/]+/)*" if not last else ".*")
-            elif last:
-                parts.append(".*")
-            else:
-                parts.append("(?:[^/]+/)*")
-            continue
-        parts.append(_translate_segment(segment) + ("" if last else "/"))
     return "".join(parts)
 
 
@@ -90,9 +152,9 @@ def _parse_line(line: str) -> _Rule | None:
     line = line.rstrip("\r\n")
     if not line or line.startswith("#"):
         return None
-    while line.endswith(" ") and not line.endswith("\\ "):
+    while line.endswith(" ") and _trailing_backslashes(line, len(line) - 1) % 2 == 0:
         line = line[:-1]
-    if not line:
+    if not line or _trailing_backslashes(line) % 2 == 1:
         return None
     negate = line.startswith("!")
     if negate:
@@ -108,9 +170,12 @@ def _parse_line(line: str) -> _Rule | None:
     line = line.lstrip("/")
     if not line:
         return None
+    translated = _translate(line)
+    if translated is None:
+        return None
     prefix = "" if anchored else "(?:.*/)?"
     try:
-        regex = re.compile(prefix + _translate(line))
+        regex = re.compile(prefix + translated)
     except re.error:
         return None
     return _Rule(regex=regex, negate=negate, dir_only=dir_only)
