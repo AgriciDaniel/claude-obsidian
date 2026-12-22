@@ -4,6 +4,14 @@
 
 ---
 
+## Contents
+
+- [Optional Expanded CSS Snippet](#optional-expanded-css-snippet)
+- [Enable the Snippet](#enable-the-snippet)
+- [Graph View Groups](#graph-view-groups)
+- [Custom Callouts](#custom-callouts)
+- [Theme compatibility](#theme-compatibility)
+
 ## Optional Expanded CSS Snippet
 
 To extend the seeded `.obsidian/snippets/vault-colors.css` with custom callouts and folder colors, the user can edit `.obsidian/snippets/vault-colors.css` inside their vault:

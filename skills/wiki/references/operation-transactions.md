@@ -2,6 +2,17 @@
 
 Use this reference whenever a skill will change vault state.
 
+## Contents
+
+- [Contract](#contract)
+- [Workflow](#workflow)
+- [What the hash proves](#what-the-hash-proves)
+- [Delegation](#delegation)
+- [Bundle shape](#bundle-shape)
+- [Required coupled writes](#required-coupled-writes)
+- [Failure behavior](#failure-behavior)
+- [Explicit checkpoint](#explicit-checkpoint)
+
 ## Contract
 
 One logical operation produces one versioned transaction bundle and one

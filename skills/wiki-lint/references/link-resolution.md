@@ -6,6 +6,14 @@ that order Obsidian's own Help documents. The engine code and its tests in
 `tests/test_lint_engine.py` are the source of truth for lint behavior. This page
 must change in the same commit as any change to that order.
 
+## Contents
+
+- [Before matching](#before-matching)
+- [Resolution order](#resolution-order)
+- [After matching](#after-matching)
+- [Ambiguous on purpose](#ambiguous-on-purpose)
+- [What Obsidian Help documents](#what-obsidian-help-documents)
+
 ## Before matching
 
 1. The target is the text before the first `#`, trimmed. Each syntax removes

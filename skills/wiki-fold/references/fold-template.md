@@ -2,6 +2,12 @@
 
 Every fold is extractive, deterministic, and uses flat Obsidian properties.
 
+## Contents
+
+- [Frontmatter](#frontmatter)
+- [Body](#body)
+- [Validation](#validation)
+
 ## Frontmatter
 
 ```yaml
