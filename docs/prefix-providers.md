@@ -157,8 +157,9 @@ Without a usable key the script stops with exit 2. Neither the key nor the flag
 counts as consent: a person approves each run, as described in the next section.
 
 The model is `claude-haiku-5-5` with low effort, adaptive thinking and at most
-2,048 output tokens. Claude Haiku 4.5 was removed because Anthropic may retire
-it at any time since 2026-10-15
+2,048 output tokens. Claude Haiku 4.5 was removed because Anthropic does
+not guarantee it after 2026-10-15. It is still active, and at least 60 days' notice
+applies before a retirement
 ([deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations),
 checked 2026-12-22); its old model id is refused with the current one in the
 message. Refused, truncated, empty or unusable output falls back directly to a

@@ -647,6 +647,12 @@ class MainSkillTextTests(unittest.TestCase):
                            "Sync all other types", "ob sync --continuous", "mirror-remote"):
                 self.assertIn(needle, text, relative)
 
+    def test_haiku_4_5_is_described_as_the_deprecations_page_does(self) -> None:
+        # Active, not guaranteed after 2026-10-15, no retirement announced (2026-12-22).
+        for name in ("CHANGELOG.md", "docs/prefix-providers.md", "scripts/contextual-prefix.py"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            self.assertNotRegex(text, r"retired? (?:it )?at any time", name)
+
     def test_security_policy_names_the_fallback_and_the_shared_sessions(self) -> None:
         text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
         self.assertIn('"security contact request" and nothing else', text)

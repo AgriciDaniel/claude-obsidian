@@ -46,8 +46,9 @@ problems. We wrote the fixes ourselves.
   write, name the vault with `--vault` or `CLAUDE_OBSIDIAN_VAULT`.
 - **Checkpoints of saves that share files go together.** `checkpoint A B` makes
   one commit. When it refuses, it prints the exact command.
-- **Claude Haiku 4.5 is gone from the prefix models.** Anthropic may retire it at
-  any time since 2026-10-15. Claude Haiku 5.5 is the default.
+- **Claude Haiku 4.5 is gone from the prefix models.** Anthropic lists it as
+  active, but guarantees it only until 2026-10-15; at least 60 days' notice applies.
+  Claude Haiku 5.5 is the default.
 - **The Obsidian command line needs Obsidian 1.15.1.** With an older version the
   skills read the files instead.
 - **Claude Code 2.1.295 or newer** is needed for the hooks.

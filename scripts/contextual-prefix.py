@@ -162,7 +162,8 @@ ANTHROPIC_MODEL_PROFILES = {
         "output_config": {"effort": "low"},
     },
 }
-# Haiku 4.5 may be retired at any time since 2026-10-15 (deprecations page above).
+# Haiku 4.5 is active, but not guaranteed after 2026-10-15; at least 60 days' notice
+# applies (deprecations page above, checked 2026-12-22).
 ANTHROPIC_REMOVED_MODELS = ("claude-haiku-4-5-20251001", "claude-haiku-4-5")
 # USD per million tokens, checked 2026-12-22:
 # https://platform.claude.com/docs/en/about-claude/pricing
@@ -2058,7 +2059,7 @@ def _bounded_positive_int(value, *, maximum, label):
 def _anthropic_model_arg(value):
     if value in ANTHROPIC_REMOVED_MODELS:
         raise argparse.ArgumentTypeError(
-            f"{value} was removed because Anthropic may retire it at any time; "
+            f"{value} was removed because it is not guaranteed after 2026-10-15; "
             f"use {ANTHROPIC_MODEL}, the default"
         )
     if value not in ANTHROPIC_MODEL_PROFILES:
