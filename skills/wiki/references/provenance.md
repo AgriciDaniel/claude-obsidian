@@ -52,9 +52,11 @@ Do not overload one ledger with all three jobs.
 ## Example records
 
 A source ID starts with `src-` and a claim ID with `clm-`. For a new record, take
-the source ID from the engine:
+the source ID from the engine. `URL_FILE` is a temporary file outside the vault
+that you wrote with your file tools; never type the address into the command:
 
 ```bash
+URL="$(cat "$URL_FILE")"
 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_obsidian.ledgers import stable_source_id; print(stable_source_id("url", sys.argv[2], None))' "$PRODUCT_ROOT" "$URL"
 ```
 
