@@ -583,16 +583,6 @@ def detect_transport_main(
                 "vault_root": vault_str,
                 "note": "universal fallback; uses the agent host's filesystem tools directly",
             },
-            "mcp_obsidian": {
-                "present": None,
-                "detection": "deferred",
-                "note": "MCP server detection is deferred; configure and pin it with manual_override if needed.",
-            },
-            "mcpvault": {
-                "present": None,
-                "detection": "deferred",
-                "note": "MCP server detection is deferred; configure and pin it with manual_override if needed.",
-            },
         },
     }
     serialized = (
