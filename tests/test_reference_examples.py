@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -151,7 +153,7 @@ class ReferenceExampleTests(unittest.TestCase):
         plans = [argv for argv in commands if argv[2:5] == ["capture", "external-plan", "url"]]
         self.assertEqual(1, len(plans))
         argv = [str(ROOT / "scripts/claude-obsidian.py") if token == "$CORE"
-                else "https://example.com/reference" if token == "HTTPS_URL" else token
+                else "https://example.com/reference" if token == "$URL" else token
                 for token in plans[0][1:]]
         result = subprocess.run([sys.executable, *argv], cwd=ROOT, check=True,
                                 capture_output=True, text=True)
@@ -160,13 +162,39 @@ class ReferenceExampleTests(unittest.TestCase):
         self.assertTrue(all(command[0] == "python3" for command in commands))
         self.assertTrue(all("defuddle" not in command[0] for command in commands))
 
+    def test_defuddle_plan_snippet_does_not_run_a_command_hidden_in_a_url(self) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash is unavailable")
+        snippet = next(block for block in blocks("skills/defuddle/SKILL.md", "bash")
+                       if "external-plan" in block)
+        plan_lines = "\n".join(line for line in snippet.splitlines()
+                               if " contracts " not in line)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            url_file = base / "url.txt"
+            hostile = "https://example.com/$(touch${IFS}ran)`touch${IFS}ran`"
+            url_file.write_text(hostile + "\n", encoding="utf-8")
+            result = subprocess.run(
+                [bash, "-c", plan_lines], cwd=base, capture_output=True, text=True,
+                timeout=30, check=False,
+                env={**os.environ, "URL_FILE": str(url_file),
+                     "CORE": str(ROOT / "scripts/claude-obsidian.py")})
+            self.assertFalse((base / "ran").exists())
+            self.assertIn("touch${IFS}ran", result.stdout + result.stderr)
+
     def test_manifest_pins_reviewed_sources_and_matches_actual_fallback_bytes(self) -> None:
         document = json.loads((ROOT / "config/upstream-references.json").read_text(encoding="utf-8"))
         self.assertEqual("claude-obsidian.upstream-references.v1", document["schema"])
         self.assertEqual(10, len(document["references"]))
+        for entry in document["references"] + document["primary_web_sources"]:
+            name = entry.get("repository") or entry["url"]
+            age = date.fromisoformat(entry["recheck_by"]) - date.fromisoformat(entry["checked_on"])
+            self.assertIn(age.days, (90, 180), name)
+        repositories = {reference["repository"] for reference in document["references"]}
+        self.assertIn("obsidianmd/obsidian-skills", repositories)
         for reference in document["references"]:
             self.assertRegex(reference["revision"], r"^[0-9a-f]{40}$")
-            date.fromisoformat(reference["checked_on"])
             self.assertTrue(reference["license"])
             self.assertTrue(reference["intentional_divergences"])
             self.assertEqual([], reference["native_versions_tested"])

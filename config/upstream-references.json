@@ -1,13 +1,14 @@
 {
   "schema": "claude-obsidian.upstream-references.v1",
-  "checked_on": "2026-11-27",
+  "checked_on": "2026-12-22",
   "update_policy": "manual-content-review-no-automatic-download-or-replacement",
   "references": [
     {
-      "repository": "kepano/obsidian-skills",
-      "url": "https://github.com/kepano/obsidian-skills",
-      "revision": "3ccff5338ea700537839b21900aa5358a0402c98",
-      "checked_on": "2026-10-17",
+      "repository": "obsidianmd/obsidian-skills",
+      "url": "https://github.com/obsidianmd/obsidian-skills",
+      "revision": "43d0e1faa2c671b07264cfd5e2406d6f5745eba5",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -15,41 +16,60 @@
       "inspected_files": [
         {
           "path": "LICENSE",
-          "url": "https://github.com/kepano/obsidian-skills/blob/3ccff5338ea700537839b21900aa5358a0402c98/LICENSE",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/LICENSE",
           "sha256": "64c64d48361edfe8610016441bf593256ea9b67f133b00f47c55aa29ee878567"
         },
         {
-          "path": "skills/knap/SKILL.md",
-          "url": "https://github.com/kepano/obsidian-skills/blob/3ccff5338ea700537839b21900aa5358a0402c98/skills/knap/SKILL.md",
-          "sha256": "ef5666573358cd7d18e04195f3e7c473b88d3e3140c41ab59bbee01c81e9989f"
+          "path": "plugins/obsidian/skills/defuddle/SKILL.md",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/plugins/obsidian/skills/defuddle/SKILL.md",
+          "sha256": "03f6b519e691cc79290369f05305c1608c0d9f2cfd82e1a8ca430d339b9f862f"
         },
         {
-          "path": "skills/defuddle/SKILL.md",
-          "url": "https://github.com/kepano/obsidian-skills/blob/3ccff5338ea700537839b21900aa5358a0402c98/skills/defuddle/SKILL.md",
-          "sha256": "8669cdcc9f7b4679a49753d2d7f8ee4d90c3119305d866d6c439aa1cbacb83f3"
+          "path": "plugins/obsidian/skills/json-canvas/SKILL.md",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/plugins/obsidian/skills/json-canvas/SKILL.md",
+          "sha256": "4db4e69eea910b598c249e41bcdda85a70856348adaf11c35371198e258d50a6"
         },
         {
-          "path": "skills/obsidian-bases/SKILL.md",
-          "url": "https://github.com/kepano/obsidian-skills/blob/3ccff5338ea700537839b21900aa5358a0402c98/skills/obsidian-bases/SKILL.md",
-          "sha256": "c0037f20926c7d8591cdd040365e4c0e4c0c4146386a506f28f241faee9a27d9"
+          "path": "plugins/obsidian/skills/knap/SKILL.md",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/plugins/obsidian/skills/knap/SKILL.md",
+          "sha256": "3245ee279c7936e55136454a4a9231ce7eea16c3a1fdbd36e1a1a77c17de789b"
+        },
+        {
+          "path": "plugins/obsidian/skills/obsidian-bases/SKILL.md",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/plugins/obsidian/skills/obsidian-bases/SKILL.md",
+          "sha256": "8146863c4b5cfee9174f6cb81f97347a356ab1a4c4c3f33475493c709457521c"
+        },
+        {
+          "path": "plugins/obsidian/skills/obsidian-cli/SKILL.md",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/plugins/obsidian/skills/obsidian-cli/SKILL.md",
+          "sha256": "d7220e9734270cfcca254b6b92412c41aa07e5301d11bc34602fb6d205386833"
+        },
+        {
+          "path": "plugins/obsidian/skills/obsidian-markdown/SKILL.md",
+          "url": "https://github.com/obsidianmd/obsidian-skills/blob/43d0e1faa2c671b07264cfd5e2406d6f5745eba5/plugins/obsidian/skills/obsidian-markdown/SKILL.md",
+          "sha256": "e70f4cff55c6dacb83eeb81853abd3b4521c5414d3ff6696146573fefc553792"
         }
       ],
       "local_paths": [
         "skills/obsidian-markdown/SKILL.md",
         "skills/obsidian-bases/SKILL.md",
-        "skills/defuddle/SKILL.md"
+        "skills/canvas/SKILL.md",
+        "skills/defuddle/SKILL.md",
+        "skills/wiki-cli/SKILL.md"
       ],
       "intentional_divergences": [
         "Local mutations require one reviewed transaction; upstream syntax advice never overrides selected-vault or consent rules.",
         "Existing skill identities remain stable; no Knap dependency is added.",
-        "Date arithmetic remains unresolved until a native versioned observation."
+        "The CLI stays a read-only transport here; upstream create, append, move, rename and delete commands are not used.",
+        "The local defuddle skill plans and stores only; running the extractor is left to the upstream skill."
       ]
     },
     {
       "repository": "kepano/defuddle",
       "url": "https://github.com/kepano/defuddle",
-      "revision": "556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5",
-      "checked_on": "2026-10-17",
+      "revision": "aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -57,32 +77,32 @@
       "inspected_files": [
         {
           "path": "LICENSE",
-          "url": "https://github.com/kepano/defuddle/blob/556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5/LICENSE",
+          "url": "https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/LICENSE",
           "sha256": "c63e6774d9c9da3de01428e0809080c4758de3636c8e9e6fe51525c9ab4cd092"
         },
         {
           "path": "src/extractors/_base.ts",
-          "url": "https://github.com/kepano/defuddle/blob/556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5/src/extractors/_base.ts",
-          "sha256": "e5001fe72d47dbbc8f71a01b02cef4b06887ca38db6aff46097311aebdcc548d"
+          "url": "https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/src/extractors/_base.ts",
+          "sha256": "3706022ac6e768bb3f16b816be04f35b3891a118562a09407cba8edc6ae66e6a"
         },
         {
           "path": "src/cli.ts",
-          "url": "https://github.com/kepano/defuddle/blob/556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5/src/cli.ts",
+          "url": "https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/src/cli.ts",
           "sha256": "3b87d6364ddff2238670824e413dac74517cb1aa045b961be2e11924202d08bd"
         },
         {
           "path": "src/node.ts",
-          "url": "https://github.com/kepano/defuddle/blob/556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5/src/node.ts",
+          "url": "https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/src/node.ts",
           "sha256": "e4b54a61170eccd676957ec0b05428bff486711e2710e687651acde2dee450b9"
         },
         {
           "path": "src/fetch.ts",
-          "url": "https://github.com/kepano/defuddle/blob/556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5/src/fetch.ts",
-          "sha256": "356b95861d72b936f169e1c0188436f826e80080d1b73dd208990d7be56ab6ad"
+          "url": "https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/src/fetch.ts",
+          "sha256": "65bfbc4291e2a3b40b75c185b90cf296dfe3fb4cbe22ffd7bbf9fbaa9c4eb10e"
         },
         {
           "path": "tests/fixture-comparison.test.ts",
-          "url": "https://github.com/kepano/defuddle/blob/556d74e8c8fd68c49912d4b11a4ae9ec04d7b2b5/tests/fixture-comparison.test.ts",
+          "url": "https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/tests/fixture-comparison.test.ts",
           "sha256": "64e37ca15e54801cf45a058618c261a5c502fc361f13a06a1626f2fea4e0e6d8"
         }
       ],
@@ -97,8 +117,9 @@
     {
       "repository": "obsidianmd/obsidian-api",
       "url": "https://github.com/obsidianmd/obsidian-api",
-      "revision": "9abd9605ce081383674aae1ed111c456edde0688",
-      "checked_on": "2026-10-17",
+      "revision": "3dd534d82a0bba0cc383657c95d83fa351646d72",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -106,32 +127,37 @@
       "inspected_files": [
         {
           "path": "LICENSE.md",
-          "url": "https://github.com/obsidianmd/obsidian-api/blob/9abd9605ce081383674aae1ed111c456edde0688/LICENSE.md",
+          "url": "https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/LICENSE.md",
           "sha256": "c7e9eeb6640ebb1c22d8888f6d2c771b1f058a54e6216d69c7e2224b3cbad394"
         },
         {
           "path": "obsidian.d.ts",
-          "url": "https://github.com/obsidianmd/obsidian-api/blob/9abd9605ce081383674aae1ed111c456edde0688/obsidian.d.ts",
+          "url": "https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/obsidian.d.ts",
           "review_scope": "excerpts-only",
           "reviewed_ranges": [
+            {
+              "start_line": 3579,
+              "end_line": 3618,
+              "sha256": "988e8511ff4651150a47aa74d579d471d2921207e6e973938262876c1c640f18"
+            },
             {
               "start_line": 4430,
               "end_line": 4455,
               "sha256": "2984f5e8b0cd30f9b6874e00b5fd949e5ddebc3ecffe41aef2d6625f63049b1f"
             },
             {
-              "start_line": 4899,
-              "end_line": 4908,
+              "start_line": 4900,
+              "end_line": 4909,
               "sha256": "a9053be6ee6f30541f53bcfe789b36b7c4f264f4bb465eee3e0684b873b6cce5"
             },
             {
-              "start_line": 6450,
-              "end_line": 6461,
+              "start_line": 6462,
+              "end_line": 6473,
               "sha256": "b6627001fc5cca95deebb674bcad1e3906ad1da2cc02187da42ae1e50a604366"
             },
             {
-              "start_line": 7960,
-              "end_line": 7974,
+              "start_line": 8006,
+              "end_line": 8020,
               "sha256": "e20ab5cb530455dcab3f763f573d4afd1acc02f9dc2f84219e76374a3894be58"
             }
           ]
@@ -143,7 +169,7 @@
       ],
       "intentional_divergences": [
         "Native metadata-cache resolution informs conformance cases; the portable core does not require the application API.",
-        "Duration API descriptions conflict with current Help date arithmetic examples."
+        "DurationValue agrees with the Help text that subtracting dates gives a duration; the portable core evaluates no formulas."
       ]
     },
     {
@@ -151,6 +177,7 @@
       "url": "https://github.com/coddingtonbear/obsidian-local-rest-api",
       "revision": "bbb3e75adad369fb63c7eb680506ce350bbaa9c9",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -186,6 +213,7 @@
       "url": "https://github.com/blacksmithgu/obsidian-dataview",
       "revision": "5ad0994ff384cbb797de382e7edff2388141b73a",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -215,6 +243,7 @@
       "url": "https://github.com/SilentVoid13/Templater",
       "revision": "28c1ff7c7f0e535692dc829b3ed46f70a25d0c66",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "AGPL-3.0",
@@ -239,6 +268,7 @@
       "url": "https://github.com/obsidian-tasks-group/obsidian-tasks",
       "revision": "d37646b67cae0329234e73cbd3478661da2383af",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -268,6 +298,7 @@
       "url": "https://github.com/platers/obsidian-linter",
       "revision": "1363c4049e5286754b59513d11f06c8d7c49ba31",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -306,6 +337,7 @@
       "url": "https://github.com/brianpetro/obsidian-smart-connections",
       "revision": "3bfe2b259fda93d7935ffb5d530fc8e99ba90c34",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "LicenseRef-Smart-Plugins",
@@ -340,6 +372,7 @@
       "url": "https://github.com/obsidianmd/obsidian-clipper",
       "revision": "6d56d618b00bd970aa738d6a7a61edee27783e81",
       "checked_on": "2026-10-17",
+      "recheck_by": "2027-01-15",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -374,109 +407,197 @@
   "primary_web_sources": [
     {
       "url": "https://obsidian.md/help/tags",
-      "checked_on": "2026-10-17",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/help/bases/syntax",
-      "checked_on": "2026-10-17",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/help/bases/views",
-      "checked_on": "2026-10-17",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/help/bases/views/kanban",
-      "checked_on": "2026-10-17",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/changelog/2025-06-26-desktop-v1.9.3/",
-      "checked_on": "2026-10-17",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://agentskills.io",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-05-26",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://geminicli.com/docs/cli/skills/",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://geminicli.com/docs/extensions",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://geminicli.com/docs/hooks",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://geminicli.com/docs/cli/gemini-md/",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://antigravity.google/docs",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://ai.google.dev/gemini-api/docs/models",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://ai.google.dev/gemini-api/docs/embeddings",
       "checked_on": "2026-11-27",
+      "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
-      "url": "https://help.obsidian.md/cli",
-      "checked_on": "2026-11-27",
+      "url": "https://obsidian.md/help/cli",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
-      "url": "https://help.obsidian.md/bases/functions",
-      "checked_on": "2026-11-27",
+      "url": "https://obsidian.md/help/bases/functions",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/help/links",
-      "checked_on": "2026-12-13",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/help/aliases",
       "checked_on": "2026-12-13",
+      "recheck_by": "2027-03-13",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
       "url": "https://obsidian.md/help/settings",
       "checked_on": "2026-12-13",
+      "recheck_by": "2027-03-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/syntax",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/advanced-syntax",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/plugins/canvas",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://docs.obsidian.md/Plugins/Vault",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/changelog/2026-10-05-desktop-v1.14.4/",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/changelog/2026-11-12-desktop-v1.15.1/",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/changelog/2026-12-02-desktop-v1.16.0/",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/changelog/2026-12-21-desktop-v1.16.2/",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://jsoncanvas.org/spec/1.0/",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-06-20",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://github.com/kepano/defuddle/security/advisories",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
     }
@@ -484,27 +605,27 @@
   "local_fallbacks": [
     {
       "path": "docs/native-conformance.md",
-      "sha256": "96f46f402c1d7e2b992eb75e57cf5bc858e5fd119a3f83a3c87bcc180480fa74"
+      "sha256": "567479ae1f4b1e59a5f7687041d2fa2479bffbe1ac06d935897fca32713ec19c"
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "ada23c9cd476ae675b8f09973900d6cf779b074e4023a8bd767e1c15bfff68d2"
+      "sha256": "3e321e7a2895ce510d4e8629cdccce85e6d532317f0f1fefa0eb795dc6e97f6e"
     },
     {
       "path": "skills/defuddle/SKILL.md",
-      "sha256": "7cffd51feb4a84f3ff53e68a9ceae7debebcd17b5dd4feaa67442628e62ec819"
+      "sha256": "96ddd1afb5e82249b00490151b8b116f9ea1fe7dbcd1922f2bc325962365f142"
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "da5a3fa97788b17d1aceff86b3a2db4b5b370aa14172964aa052922ae1bd7839"
+      "sha256": "1dc74ab012783d43f86bb5cc95da4b04d59188b3668d4b714c54cdaab34119eb"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
-      "sha256": "af5d9fc8f332b0be5aafaae5c50434fa0b9a14c712b79041e68cdf975690a008"
+      "sha256": "fea22211d639857a6b097aa869f25f98933a079891b382dfc93c30cc4864008b"
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "aee347c252ebdaa47a85227a46b3b39b00fc95156c0ee2425c3a7cf4bb4ff444"
+      "sha256": "cc11ac7e4ee3796d731809e7edba67a14aa48ee2e50f7daed830aaea28b69aa3"
     },
     {
       "path": "skills/wiki/references/coordination.md",

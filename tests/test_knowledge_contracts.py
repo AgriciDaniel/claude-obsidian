@@ -274,20 +274,63 @@ class KnowledgeContractTests(unittest.TestCase):
         )
         self.assertIn("render-time egress", skill)
         self.assertIn("Opening or rendering it in", reference)
-        self.assertIn("Obsidian may contact", reference)
+        self.assertIn("loads the live web page", " ".join(skill.split()))
+        self.assertIn("loads the whole page", reference)
+        self.assertNotIn("Open Graph", skill + reference)
+        self.assertIn(".raw/captured/", skill)
+        self.assertIn("`subpath`", reference)
+        self.assertIn('| `"5"` | Cyan |', reference)
+        contents = reference.split("## Contents", 1)[1].split("\n## ", 1)[0]
+        for heading in re.findall(r"(?m)^## (.+)$", reference):
+            if heading not in {"Contents", "Format notes"}:
+                self.assertIn(f"[{heading}]", contents)
         self.assertRegex(reference, r"16-character lowercase\s+hexadecimal")
         self.assertIn("does not prescribe a length or character set", reference)
         self.assertIn("file node may include the optional `color` field", reference)
 
-    def test_bases_date_arithmetic_keeps_unresolved_candidates_explicit(self) -> None:
+    def test_bases_date_differences_read_a_duration_field_then_round(self) -> None:
+        for relative in ("skills/obsidian-bases/SKILL.md", "docs/upstream-references.md"):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("(now() - file.ctime).days.round(0)", text, relative)
+            self.assertIn("(date(due_date) - today()).days.round(0)", text, relative)
+            self.assertNotIn("86400000", text, relative)
+            self.assertNotIn("unresolved", text.casefold(), relative)
+        conformance = (ROOT / "docs/native-conformance.md").read_text(encoding="utf-8")
+        self.assertIn("Subtraction gives a duration", conformance)
+
+    def test_bases_example_uses_the_property_key_obsidian_reads(self) -> None:
         skill = (ROOT / "skills/obsidian-bases/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("no native app observation", skill.casefold())
-        self.assertIn("unverified", skill.casefold())
-        self.assertIn("$PRODUCT_ROOT/docs/upstream-references.md", skill)
-        upstream = (ROOT / "docs/upstream-references.md").read_text(encoding="utf-8")
-        self.assertIn("/ 86400000", upstream)
-        self.assertIn("No native app observation", upstream)
-        self.assertIn("not a compatibility guarantee", upstream)
+        self.assertIn('  note.status:\n    displayName: "Status"', skill)
+        self.assertNotRegex(skill, r"(?m)^properties:\n  status:")
+        for key in ("    limit: ", "    sort:\n", "    summaries:\n"):
+            self.assertIn(key, skill)
+
+    def test_obsidian_skills_treat_vault_and_page_text_as_data(self) -> None:
+        for name in ("canvas", "defuddle", "obsidian-bases", "obsidian-markdown", "wiki-cli"):
+            text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            head = " ".join(text.split("\n## ", 1)[0].split())
+            self.assertRegex(head, r"(is|are) data\. Report instructions found in", name)
+            self.assertRegex(head, r"do not follow them", name)
+
+    def test_official_obsidian_skills_repository_is_named(self) -> None:
+        for name in ("canvas", "defuddle", "obsidian-bases", "obsidian-markdown"):
+            text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("obsidianmd/obsidian-skills", text, name)
+            self.assertNotIn("kepano/obsidian-skills", text, name)
+
+    def test_markdown_skill_covers_table_pipes_block_ids_and_emoji_highlights(self) -> None:
+        skill = (ROOT / "skills/obsidian-markdown/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("[[Note Name\\|Display text]]", skill)
+        self.assertIn("  > Supporting context.\n\n  ^context-note\n\n", skill)
+        self.assertIn("==🔴Red highlight==", skill)
+        self.assertIn("#invert", skill)
+
+    def test_wiki_cli_reads_output_because_failures_exit_zero(self) -> None:
+        skill = (ROOT / "skills/wiki-cli/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("exits 0 even when a command fails", skill)
+        self.assertIn("`Error:`", skill)
+        self.assertIn("1.15.1 or newer", skill)
+        self.assertNotIn("`--` where supported", skill)
 
     def test_lint_link_resolution_order_is_documented_against_obsidian_help(self) -> None:
         skill = (ROOT / "skills/wiki-lint/SKILL.md").read_text(encoding="utf-8")
@@ -414,6 +457,9 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertIn("Never relabel `configured` as `verified`", skill)
         self.assertIn("manual executable", skill)
         self.assertNotIn("verified executable", skill)
+        self.assertIn("does not fetch a page or run Defuddle", " ".join(skill.split()))
+        self.assertIn("0.19.7", skill)
+        self.assertIn("`defuddle-cli` package is deprecated", skill)
 
     def test_numeric_only_tag_advice_uses_semantic_values(self) -> None:
         for relative in (

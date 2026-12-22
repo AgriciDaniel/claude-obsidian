@@ -20,7 +20,7 @@ machine-readable result per case; do not infer a passing render from valid YAML.
 | Properties | Flat typed properties, quoted wikilinks and link lists, semantic year tags and Unicode tags. Numeric-only values belong in a number property, not tags. |
 | Embeds | Named `.base` view, PDF page/options, image size, and Canvas file nodes. Record named-view selection and render-time network behavior separately. |
 | Bases | Table/cards on 1.9+, list on 1.10+, kanban on 1.14+, groupOrder absent/empty/explicit/null, and read-only formula grouping. Record result rows and group visibility. |
-| Date formulas | Fixed one-day, multi-month, negative, missing-date and timezone cases. Compare subtraction/division, Duration day field, and explicit number conversion. Record actual result type/value and errors without choosing a winner in advance. |
+| Date formulas | Fixed one-day, multi-month, negative, missing-date and timezone cases. Subtraction gives a duration, so use `(date(due_date) - today()).days.round(0)` and the same shape with `.hours`. Record the actual result type, value and errors, including the rounding of a part day. |
 | Optional syntax | Existing DQL, DataviewJS, Templater, Tasks recurrence/indentation and trailing spaces. Normal read/ingest/lint must not execute code; unrelated prose edits preserve those bytes. |
 | CLI selection | Two open fixture vaults. Run the read-only allowlist through explicit selected-vault identity; prove the other vault is unchanged. |
 
