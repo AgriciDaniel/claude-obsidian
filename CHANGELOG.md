@@ -37,7 +37,7 @@ problems. We wrote the fixes ourselves.
   one of these flags changes nothing and prints the commands to run in order.
 - **Paid prefixes stay.** A free refresh or a small budget no longer replaces a
   prefix that a model made for unchanged text. `--no-llm` still does. The plan
-  names the pages that its budget leaves out.
+  says how many pages its budget leaves out and names the first ten.
 - **`wiki-lock.sh clear-stale` keeps locks younger than an hour**, whatever age you
   give it. `release PATH` still ends one lock.
 - **Pruning and forced locks need an approval.** `transaction prune --apply`,
@@ -47,7 +47,8 @@ problems. We wrote the fixes ourselves.
   `.claude-obsidian.json` points to a vault elsewhere, reading still works. To
   write, name the vault with `--vault` or `CLAUDE_OBSIDIAN_VAULT`.
 - **Checkpoints of saves that share files go together.** `checkpoint A B` makes
-  one commit. When it refuses, it prints the exact command.
+  one commit. When you leave out a save that shares files, it refuses and prints the
+  exact command, unless you edited one of those files afterwards.
 - **Claude Haiku 4.5 is gone from the prefix models.** Anthropic lists it as
   active, but guarantees it only until 2026-10-15; at least 60 days' notice applies.
   Claude Haiku 5.5 is the default.
@@ -75,7 +76,7 @@ problems. We wrote the fixes ourselves.
 - Scripts and skill commands no longer load Python modules from the folder you work
   in. A cloned project with a file such as `json.py` could run its own code.
 - Every script that writes derived data now refuses a vault that a project config
-  selects outside that project, as the main command already did.
+  selects outside that project, and so does the main command.
 - SECURITY.md lists the places where one session still reads outside text while it
   can also run commands.
 
@@ -110,9 +111,7 @@ problems. We wrote the fixes ourselves.
   path of the command to run (#231).
 - Two saves in a row no longer leave the first one impossible to checkpoint, and a
   checkpoint no longer commits an index that links to notes Git does not have.
-- A checkpoint accepts an older save that you committed yourself, also when you
-  edited the note before or after. An interrupted checkpoint can be finished after
-  you committed something else.
+- An interrupted checkpoint can be finished after you committed something else.
 - An empty `--vault` is an error. Before, an unset variable selected the current
   folder.
 - Local Ollama prefixes work with long pages and thinking models. One failed page
