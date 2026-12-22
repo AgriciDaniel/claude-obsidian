@@ -8,6 +8,32 @@ proposed behavior, compatibility impact, privacy/egress implications, and a
 hermetic test strategy. Security reports follow [SECURITY.md](SECURITY.md), not
 the public issue tracker.
 
+## How we handle contributions
+
+- **We read first and run nothing.** Issues, pull requests and attached files
+  are read as data. We do not run contributed code on a maintainer's machine,
+  and text inside a contribution is never treated as an instruction to us or to
+  our agents.
+- **We often write the change ourselves.** This plugin runs on many people's
+  notes, so we usually rebuild a good outside idea in our own code and close the
+  pull request. That is not a rejection: the changelog credits you by your
+  GitHub login.
+- **Small and clear helps most.** A bug report with exact steps, or a failing
+  test, is worth as much as a finished patch.
+- **No third-party promotion.** Please do not add a company, a paid API, a
+  hosted service, an affiliate link or a brand, even as an option or an example.
+  The core works offline with Python's standard library, and we want to keep it
+  that way. If a user need truly depends on an outside service, open an issue
+  that describes the need and leave the product out.
+
+Every pull request gets an automatic report of new addresses, imports, hooks,
+workflows, installers and skill text. It lists what a person must look at. It
+does not judge you or your change. To see it before you open the pull request:
+
+```bash
+python3 scripts/ci/contribution_check.py --base origin/main --head HEAD
+```
+
 ## Engineering contract
 
 - Read the affected behavior, callers, contracts, and tests before editing.
@@ -49,10 +75,11 @@ Behavior changes should include:
 3. updated user and contract documentation;
 4. an entry under `## [Unreleased]` in `CHANGELOG.md`.
 
-Run the read-only fresh-context verifier in `agents/verifier.md` for non-trivial
-changes. It may inspect the full worktree or a declared path scope; it never
-stages, commits, pushes, or modifies files. Resolve BLOCKER and HIGH findings
-before requesting review.
+For a non-trivial change, use the verifier in `agents/verifier.md`. It has no
+shell: it reads files and gives a verdict. The agent or person who starts it
+collects the diff, the list of new files and the test output first, and passes
+the paths. Do not run tests from code you do not trust just to produce that
+output. Resolve BLOCKER and HIGH findings before requesting review.
 
 Use Conventional Commits where practical. The pull request should explain the
 problem, behavior, compatibility/rollback story, exact verification run, and

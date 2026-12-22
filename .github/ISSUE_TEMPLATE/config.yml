@@ -1,0 +1,7 @@
+# The security fallback in SECURITY.md is an issue without a template, so blank
+# issues stay possible.
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/AgriciDaniel/claude-obsidian/blob/main/SECURITY.md
+    about: Please read this first and do not post details in a public issue.

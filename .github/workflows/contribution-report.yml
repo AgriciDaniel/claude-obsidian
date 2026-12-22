@@ -1,0 +1,46 @@
+name: Contribution report
+
+# Lists what a person must review by hand in a pull request.
+#
+# The report script comes from the base commit and reads the contribution as Git
+# data. No file from the pull request is checked out or run. GitHub takes this
+# workflow file from the pull request itself, so a pull request that edits
+# .github/ can change or remove the report: read such an edit first. The job has
+# a read-only token and no secrets either way.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contribution-report-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: List what needs a human look
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the report
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ ! -f scripts/ci/contribution_check.py ]; then
+            echo "The base commit has no contribution check, so there is no report." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch --no-tags --quiet origin "$HEAD_SHA"
+          python3 -I scripts/ci/contribution_check.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"

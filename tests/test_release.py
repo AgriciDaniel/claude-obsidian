@@ -71,6 +71,23 @@ class CanonicalReleasePolicyTests(unittest.TestCase):
             self.assertFalse(_selected(name, config), name)
         self.assertTrue(_selected("tests/test_retrieval_eval.py", config))
 
+    def test_ci_checks_ship_with_the_workflows_that_call_them_and_evals_do_not(self) -> None:
+        config, errors = _load_config(ROOT)
+        self.assertEqual([], errors)
+        assert config is not None
+        for name in (
+            "scripts/ci/hidden_unicode.py",
+            "scripts/ci/hidden_unicode_allow.txt",
+            "tests/test_ci_checks.py",
+            ".github/workflows/contribution-report.yml",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
+            ".github/ISSUE_TEMPLATE/config.yml",
+        ):
+            self.assertTrue((ROOT / name).is_file(), name)
+            self.assertTrue(_selected(name, config), name)
+        for name in ("evals/wiki-ingest/case.json", "evals/README.md"):
+            self.assertFalse(_selected(name, config), name)
+
     def test_public_policy_never_selects_root_contributor_vault_state(self) -> None:
         config, errors = _load_config(ROOT)
         self.assertEqual([], errors)

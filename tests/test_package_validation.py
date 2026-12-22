@@ -466,6 +466,66 @@ class PackageValidationTests(unittest.TestCase):
             codes = {item["code"] for item in validate_package(root)["findings"]}
             self.assertNotIn("unanchored_wiki_reference_link", codes)
 
+    def test_plugin_root_placeholder_needs_a_path_for_other_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root, frontmatter="---\nname: sample\ndescription: Sample.\n---")
+            skill = root / "skills/sample/SKILL.md"
+            initial = skill.read_text(encoding="utf-8")
+            use = '\n```bash\npython3 "${CLAUDE_PLUGIN_ROOT}/scripts/claude-obsidian.py" lint\n```\n'
+            link = (
+                "\nRead [the contract](../wiki/references/operation-transactions.md), relative to"
+                " this skill's own directory under `${CLAUDE_PLUGIN_ROOT}`.\n"
+            )
+            skill.write_text(initial + use + link, encoding="utf-8")
+            findings = validate_package(root)["findings"]
+            self.assertEqual(["plugin_root_without_fallback"], [item["code"] for item in findings])
+
+            fallback = "\nOn other hosts use /absolute/path/to/installed/claude-obsidian instead.\n"
+            skill.write_text(initial + use + link + fallback, encoding="utf-8")
+            self.assertEqual([], validate_package(root)["findings"])
+
+    def test_hook_args_beside_command_are_rejected_for_copilot_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root, frontmatter="---\nname: sample\ndescription: Sample.\n---")
+            hooks = root / "hooks/hooks.json"
+            for handler, ok in (
+                ({"type": "command", "command": "python3 -I -c \"print(1)\" hook stop"}, True),
+                ({"type": "command", "command": "python3", "args": ["-I", "x.py"]}, False),
+                ({"type": "command", "command": "python3", "args": []}, False),
+            ):
+                with self.subTest(handler=handler):
+                    hooks.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [handler]}]}}), encoding="utf-8")
+                    result = validate_package(root)
+                    self.assertEqual(ok, result["ok"], result["findings"])
+                    if not ok:
+                        self.assertEqual("hook_args_beside_command", result["findings"][0]["code"])
+                        self.assertIn("Copilot CLI", result["findings"][0]["message"])
+
+    def test_recheck_dates_must_be_real_and_after_the_check(self) -> None:
+        cases = (
+            ({"checked_on": "2026-12-22", "recheck_by": "2027-03-22"}, True),
+            ({"checked_on": "2026-12-22"}, True),
+            ({"checked_on": "2026-12-22", "recheck_by": "2027-02-30"}, False),
+            ({"checked_on": "2026-12-22", "recheck_by": "20270322"}, False),
+            ({"checked_on": "2026-12-22", "recheck_by": None}, False),
+            ({"checked_on": "2026-12-22", "recheck_by": "2026-12-22"}, False),
+            ({"recheck_by": "2027-03-22"}, False),
+        )
+        for section in ("references", "primary_web_sources"):
+            for entry, ok in cases:
+                with self.subTest(section=section, entry=entry), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    self.fixture(root, frontmatter="---\nname: sample\ndescription: Sample.\n---")
+                    (root / "config/upstream-references.json").write_text(
+                        json.dumps({section: [entry]}), encoding="utf-8"
+                    )
+                    result = validate_package(root)
+                    self.assertEqual(ok, result["ok"], result["findings"])
+                    if not ok:
+                        self.assertEqual("invalid_recheck_date", result["findings"][0]["code"])
+
     def test_top_level_bin_directory_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

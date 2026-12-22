@@ -1,0 +1,62 @@
+name: Outside facts
+
+# Once a week, open or update one issue that lists the sources in
+# config/upstream-references.json whose re-check date has come. The text is
+# built from that file only.
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: facts-due
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    name: Remind about facts that are due
+    if: github.repository == 'AgriciDaniel/claude-obsidian'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the facts that are due
+        id: facts
+        run: |
+          status=0
+          python3 -I scripts/ci/facts_due.py > "$RUNNER_TEMP/facts.md" || status=$?
+          cat "$RUNNER_TEMP/facts.md"
+          case "$status" in
+            0) echo "due=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "due=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Open or update the one issue
+        if: steps.facts.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Outside facts are due for a re-check
+        run: |
+          # Only an open issue that this workflow made is updated, so there is
+          # never a second one and nobody else's issue is touched.
+          number="$(gh issue list --app github-actions --state open --limit 200 \
+            --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file "$RUNNER_TEMP/facts.md"
+          else
+            gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/facts.md"
+          fi

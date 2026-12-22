@@ -1,0 +1,3 @@
+# One "path U+XXXX" entry per line. Say why above each entry.
+# A joined emoji that proves lint handles it.
+tests/test_lint_engine.py U+200D

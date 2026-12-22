@@ -73,7 +73,9 @@ def _hook_shells() -> list[list[str]]:
         return found
     found = []
     git = shutil.which("git")
-    bash = Path(git).resolve().parents[1] / "bin/bash.exe" if git else None
+    # Git for Windows has several git.exe files at different depths.
+    parents = Path(git).resolve().parents if git else ()
+    bash = next((p / "bin/bash.exe" for p in parents if (p / "bin/bash.exe").is_file()), None)
     if bash and bash.is_file():
         found.append([str(bash), "-c"])
     for name in ("powershell", "pwsh"):
