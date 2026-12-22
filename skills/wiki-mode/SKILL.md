@@ -40,7 +40,9 @@ python3 "$MODE_HELPER" --vault "$VAULT" route source --name-file "$NAME_FILE"
 Write the note name with the host's file tool, as one line of UTF-8 text in a
 new temporary file outside the vault, and set `NAME_FILE` to its path. Never put
 a title in the command or create the file with `echo`: a source title that
-holds `$(...)` or a backtick would run as shell code.
+holds `$(...)` or a backtick would run as shell code. The printed path leaves
+shell characters out, but type neither it nor another vault file name into a
+command: see [Names in commands](../wiki/references/operation-transactions.md#names-in-commands).
 
 The helper validates the selected vault, confines paths, sanitizes names, and
 prints a suggestion only. A calling skill may override the suggestion when the

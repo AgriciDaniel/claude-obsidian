@@ -542,6 +542,48 @@ class MainSkillTextTests(unittest.TestCase):
         self.assertIn('checkpoint FIRST_ID SECOND_ID --vault VAULT', shared)
         self.assertIn("`lint-fix`", shared)
 
+    def test_names_from_the_vault_stay_out_of_commands(self) -> None:
+        for path in sorted((ROOT / "skills").glob("*/SKILL.md")):
+            text = path.read_text(encoding="utf-8")
+            if re.search(r"SHA-256 (?:preconditions|for each)|expected SHA-256|wiki-mode\.py|\$NOTE\b", text):
+                self.assertIn(
+                    "operation-transactions.md#names-in-commands", text, path.parent.name)
+
+        shared = (ROOT / "skills/wiki/references/operation-transactions.md").read_text(encoding="utf-8")
+        section = shared.split("## Names in commands", 1)[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"```bash\n(.*?)```", section, re.S)
+        self.assertEqual(2, len(blocks))
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            vault, name = base / "vault", "Pump $(touch canary) `touch canary`.md"
+            for folder in (".obsidian", ".raw", "wiki", "inbox"):
+                (vault / folder).mkdir(parents=True)
+            for folder in ("wiki", "inbox"):
+                (vault / folder / name).write_text("text\n", encoding="utf-8")
+            (base / "path.txt").write_text(f"inbox/{name}\n", encoding="utf-8")
+            (base / "bundle.json").write_text(json.dumps({
+                "expected_hashes": {f"wiki/{name}": None, "wiki/New $(touch canary).md": None},
+                "writes": [],
+            }), encoding="utf-8")
+            environment = {
+                **os.environ, "VAULT": str(vault), "PATH_FILE": str(base / "path.txt"),
+                "BUNDLE": str(base / "bundle.json"),
+                "CORE": str(ROOT / "scripts/claude-obsidian.py"),
+            }
+            digest = hashlib.sha256(b"text\n").hexdigest()
+            planned, hashes = (
+                subprocess.run(["bash", "-c", block], cwd=base, env=environment,
+                               capture_output=True, text=True, timeout=60)
+                for block in blocks
+            )
+            self.assertEqual(0, planned.returncode, planned.stderr)
+            self.assertIn(digest, planned.stdout)
+            self.assertEqual(0, hashes.returncode, hashes.stderr)
+            self.assertEqual(
+                {f"wiki/{name}": digest, "wiki/New $(touch canary).md": None},
+                json.loads(hashes.stdout))
+            self.assertEqual([], list(base.rglob("canary")))
+
     def test_plan_hash_is_never_called_the_approval(self) -> None:
         for name in self.WRITERS:
             self.assertIn(

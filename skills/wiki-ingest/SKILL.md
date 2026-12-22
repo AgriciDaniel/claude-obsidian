@@ -99,6 +99,10 @@ vault, because a title inside the command could run as shell code.
 python3 "$PRODUCT_ROOT/scripts/wiki-mode.py" --vault "$VAULT" route source --name-file "$NAME_FILE"
 ```
 
+Never type a routed path or the name of a vault or inbox file into a command.
+[Names in commands](../wiki/references/operation-transactions.md#names-in-commands) shows how to
+hash and pass one.
+
 For several sources, delegate reading to `wiki-ingest` agents: one source each,
 at most four at once. A single short source needs no worker. The agents have no
 `Bash`, so hostile source text cannot reach a shell. Brief each one as

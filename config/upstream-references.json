@@ -625,7 +625,7 @@
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "409dd1bfbcf3922a10f0fc2bf641258635a9a0c67b3e4f5c2421069721fd2f9c"
+      "sha256": "f94744e6c3bd3a4229cba76f766c87ac7e912ce42f8379e2f85d9d27c40e3238"
     },
     {
       "path": "skills/wiki/references/coordination.md",
@@ -645,7 +645,7 @@
     },
     {
       "path": "skills/wiki/references/operation-transactions.md",
-      "sha256": "7f0305cb687bb0c719dbeaf0a6ea31eb649dfc147458899d322904f3ded6f3a2"
+      "sha256": "f60ea924a30f5d3a663ea0067811b1cc1a20abb1388e9cd38b388f4b23cb745c"
     },
     {
       "path": "skills/wiki/references/plugins.md",

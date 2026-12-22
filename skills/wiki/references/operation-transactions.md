@@ -6,6 +6,7 @@ Use this reference whenever a skill will change vault state.
 
 - [Contract](#contract)
 - [Workflow](#workflow)
+- [Names in commands](#names-in-commands)
 - [What the hash proves](#what-the-hash-proves)
 - [Delegation](#delegation)
 - [Bundle shape](#bundle-shape)
@@ -31,7 +32,7 @@ commit from a generic lifecycle hook.
    write stops with `VAULT_OUTSIDE_WORKSPACE`. Ask the user whether that is the
    vault they mean, then pass `--vault`.
 2. Read every expected target and record its SHA-256, or `null` when it must be
-   absent.
+   absent. [Names in commands](#names-in-commands) has the command.
 3. Use workers only for large independent reading, as in [Delegation](#delegation).
 4. Build one `claude-obsidian.transaction.v1` JSON bundle.
 5. Run `python3 "$CORE" transaction inspect BUNDLE --vault VAULT`.
@@ -42,6 +43,29 @@ commit from a generic lifecycle hook.
    `python3 "$CORE" transaction apply BUNDLE --vault VAULT --approved-plan-sha256 HASH`.
 8. Report the resulting operation ID and changed paths.
 9. If the user wants Git history, run the separate explicit checkpoint command.
+
+## Names in commands
+
+A title, a routed path and the name of a file in the vault can come from a
+stranger. `$(...)` or a backtick in one runs as shell code, even inside double
+quotes. Never type such a name into a command. Write it with the host's file tool
+as one line in a temporary file outside the vault, and pass the content as one
+quoted argument:
+
+```bash
+python3 "$CORE" capture plan --vault "$VAULT" "$VAULT/$(cat "$PATH_FILE")"
+```
+
+Take the hashes of all targets from the bundle draft. This reads the paths in its
+`expected_hashes` and prints each hash, or `null` for a file that does not exist:
+
+```bash
+python3 -c 'import hashlib, json, pathlib, sys
+bundle, vault = json.load(open(sys.argv[1], encoding="utf-8")), pathlib.Path(sys.argv[2])
+print(json.dumps({name: hashlib.sha256((vault / name).read_bytes()).hexdigest()
+                  if (vault / name).is_file() else None
+                  for name in bundle["expected_hashes"]}, indent=2, ensure_ascii=False))' "$BUNDLE" "$VAULT"
+```
 
 ## What the hash proves
 

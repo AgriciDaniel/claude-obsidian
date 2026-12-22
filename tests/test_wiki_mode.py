@@ -301,9 +301,6 @@ def test_routes_bound_portable_component_bytes():
         "LPT9.log",
         "COM¹.txt",
         "LPT³.log",
-        "CONIN$.txt",
-        "CONOUT$.log",
-        "CLOCK$.old",
     )
     reserved_paths = [
         wm.route_path("generic", "concept", name, generic) for name in reserved_names
@@ -312,6 +309,10 @@ def test_routes_bound_portable_component_bytes():
         "Windows reserved device stems and extensions are made portable",
         all(path.rsplit("/", 1)[1].startswith("_") for path in reserved_paths),
         hint=repr(reserved_paths),
+    )
+    assert_eq(
+        "without its $ this is no device name", "wiki/concepts/CONIN.txt.md",
+        wm.route_path("generic", "concept", "CONIN$.txt", generic),
     )
 
 
@@ -347,6 +348,36 @@ def test_safe_name_strips_obsidian_link_syntax():
         "brackets and hash stripped", "Issue 42 draft", wm.safe_name("Issue #42 [draft]")
     )
     assert_eq("caret stripped", "ab", wm.safe_name("a^b"))
+
+
+def test_routed_path_runs_nothing_in_a_shell():
+    """Every page type and mode, typed into each kind of shell quoting."""
+    title = "Pump $(touch canary) `touch canary` ${IFS} it's; touch canary & (x)"
+    cfg = wm.default_config()
+    with tempfile.TemporaryDirectory() as tmp:
+        for mode in wm.VALID_MODES:
+            for kind in wm.VALID_TYPES:
+                path = wm.route_path(mode, kind, title, cfg)
+                assert_true(f"{mode} {kind}: no shell characters", not set(path) & set("$`;&'()"))
+                for quoted in (f'"{path}"', f"'{path}'"):
+                    subprocess.run(["bash", "-c", f"printf %s {quoted}"], cwd=tmp,
+                                   capture_output=True, timeout=10, check=True)
+        assert_eq("nothing ran", [], list(Path(tmp).iterdir()))
+
+
+def test_route_mentions_a_page_filed_under_its_older_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp)
+        (vault / "wiki/concepts").mkdir(parents=True)
+        (vault / "wiki/concepts/Q&A (new).md").write_text("x", encoding="utf-8")
+        for name, expected in (("Q&A (new)", True), ("Other (new)", False)):
+            run = subprocess.run(
+                [sys.executable, str(HELPER), "--vault", str(vault), "route", "concept", name],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert_eq(f"{name}: routed", 0, run.returncode)
+            assert_eq(f"{name}: older page is mentioned", expected, "older file name" in run.stderr)
+            assert_true(f"{name}: the older name is not printed", "(new)" not in run.stdout + run.stderr)
 
 
 def test_generic_source_and_question_reuse_legacy_slug_pages():
@@ -940,9 +971,10 @@ def test_route_reads_a_hostile_title_from_a_file():
 
         canary = base / "canary"
         for title, expected in (
-            ("Report $(touch canary)", "Report $(touch canary)"),
-            ("Report `touch canary`", "Report `touch canary`"),
-            ("Say \"hi\" and 'bye'", "Say hi and 'bye'"),
+            ("Report $(touch canary)", "Report touch canary"),
+            ("Report `touch canary`", "Report touch canary"),
+            ("Say \"hi\" and 'bye'", "Say hi and bye"),
+            ("A & B; rm -rf ~ (new)", "A B rm -rf ~ new"),
             ("--vault /etc", "vault etc"),
             ("-rf Ölçü 東京", "rf Ölçü 東京"),
         ):
@@ -1075,6 +1107,8 @@ def main():
     test_routes_bound_portable_component_bytes()
     test_safe_name_strips_path_separators()
     test_safe_name_strips_obsidian_link_syntax()
+    test_routed_path_runs_nothing_in_a_shell()
+    test_route_mentions_a_page_filed_under_its_older_name()
     test_generic_source_and_question_reuse_legacy_slug_pages()
     test_route_path_blocks_traversal_for_generic_entity_and_concept()
     test_route_path_blocks_traversal_for_para_entity_and_concept()

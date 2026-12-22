@@ -98,7 +98,9 @@ When the user explicitly says to apply or commit the fold, build one
 - the fold catalog entry in `wiki/index.md`;
 - one new top-of-file fold entry in `wiki/log.md`.
 
-Do not update `wiki/hot.md`. Record SHA-256 preconditions for all three targets.
+Do not update `wiki/hot.md`. Record SHA-256 preconditions for all three
+targets; [Names in commands](../wiki/references/operation-transactions.md#names-in-commands)
+has the command.
 Do not use host Write/Edit, Obsidian transport writes, deprecated locks, automatic
 commits, or one apply per file.
 

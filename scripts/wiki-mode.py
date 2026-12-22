@@ -171,6 +171,11 @@ def slugify(name):
     return s or "untitled"
 
 
+# Characters with a meaning in a shell, also inside double or single quotes. The
+# routed path is a file name that people and agents paste into commands.
+_SHELL_CHARACTERS = re.compile(r"[$`;&'()]+")
+
+
 def safe_name(name):
     """Sanitize a name that intentionally preserves case + spaces
     (entity/concept/source/question).
@@ -178,8 +183,13 @@ def safe_name(name):
     hyphens so the returned string cannot escape its parent directory or be
     interpreted as a hidden file or flag. Spaces and case are preserved.
     Obsidian link syntax (``#``, ``^``, ``[``, ``]``) is also stripped, since a
-    filename holding it cannot be the target of a wikilink.
+    filename holding it cannot be the target of a wikilink. Shell characters are
+    stripped as well.
     """
+    return _portable_name(_SHELL_CHARACTERS.sub("", unicodedata.normalize("NFC", name)))
+
+
+def _portable_name(name):
     name = unicodedata.normalize("NFC", name)
     cleaned = re.sub(r"[/\\\x00-\x1f\x7f<>:\"|?*#^\[\]\ud800-\udfff]+", "", name)
     cleaned = re.sub(r" {2,}", " ", cleaned)
@@ -239,6 +249,16 @@ def _existing_page(relative):
         return stat.S_ISREG((VAULT_ROOT / relative).lstat().st_mode)
     except (OSError, ValueError):
         return False
+
+
+def _older_name_exists(relative, name):
+    """Whether a page has the file name this title got before 4.0.0.
+
+    Its shell characters were kept then. Only the fact is reported, never the name.
+    """
+    older = _markdown_filename(_portable_name(name))
+    folder, _, routed = relative.rpartition("/")
+    return routed == _markdown_filename(safe_name(name)) != older and _existing_page(f"{folder}/{older}")
 
 
 def mint_zettel_id():
@@ -422,6 +442,12 @@ def main(argv=None):
                 file=sys.stderr,
             )
             return 2
+        if _older_name_exists(path, name):
+            print(
+                "NOTE: this title already has a page under its older file name, with "
+                "characters that new names leave out. Update that page instead of adding one.",
+                file=sys.stderr,
+            )
         print(path)
         return 0
 

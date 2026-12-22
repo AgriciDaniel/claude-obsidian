@@ -67,6 +67,10 @@ relying on optional commands. Set `OBSIDIAN` to the detector's
 (cd "$VAULT" && "$OBSIDIAN" search query="$QUERY")
 ```
 
+Set `NOTE` and `QUERY` from a file, as `NOTE="$(cat "$PATH_FILE")"`: a note name
+typed into the command could run as shell code. See
+[Names in commands](../wiki/references/operation-transactions.md#names-in-commands).
+
 Always pass values as `path="$NOTE"` and `query="$QUERY"`, never as a bare
 argument. In that form a leading `-` belongs to the value, so exclusion
 searches such as `-tag:#draft` work.

@@ -113,6 +113,10 @@ outside the vault, because a title inside the command could run as shell code.
 python3 "$PRODUCT_ROOT/scripts/wiki-mode.py" --vault "$VAULT" route research --name-file "$NAME_FILE"
 ```
 
+Never type a routed path or the name of a vault or inbox file into a command.
+[Names in commands](../wiki/references/operation-transactions.md#names-in-commands) shows how to
+hash and pass one.
+
 Record SHA-256 preconditions for every target. Inspect and show the cited claims,
 contradictions, coverage gaps, raw captures, create/replace paths, and consumed
 budget before applying:

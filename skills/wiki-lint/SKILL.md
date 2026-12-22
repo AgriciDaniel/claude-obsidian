@@ -88,7 +88,8 @@ Do not write the Markdown rendering into the vault. Return it in chat or stdout.
 Never auto-fix a lint result. After the user chooses specific findings to
 repair:
 
-1. Re-read each target and record its expected SHA-256.
+1. Re-read each target and record its expected SHA-256. Keep file names out of
+   commands: [Names in commands](../wiki/references/operation-transactions.md#names-in-commands).
 2. Draft only the selected changes; do not delete or merge pages without
    explicit consent.
 3. Build one repair bundle with a new operation ID and

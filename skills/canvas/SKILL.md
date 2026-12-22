@@ -74,7 +74,8 @@ preview; do not create it during a status request.
 ## Draft a mutation
 
 1. Read the entire canvas and any catalog target. Record each expected SHA-256,
-   or `null` for a file that must be absent.
+   or `null` for a file that must be absent. Keep file names out of commands:
+   [Names in commands](../wiki/references/operation-transactions.md#names-in-commands).
 2. Preserve unknown JSON fields and existing array order. The node array is
    bottom-to-top z-order.
 3. Draft the requested nodes or edges:

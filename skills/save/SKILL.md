@@ -56,6 +56,10 @@ a title inside the command could run as shell code.
 python3 "$PRODUCT_ROOT/scripts/wiki-mode.py" --vault "$VAULT" route concept --name-file "$NAME_FILE"
 ```
 
+Never type a routed path or the name of a vault or inbox file into a command.
+[Names in commands](../wiki/references/operation-transactions.md#names-in-commands) shows how to
+hash and pass one.
+
 If the material has no durable value or is already represented, report that and
 offer a no-op. Honor the user's choice if they still want it saved.
 
