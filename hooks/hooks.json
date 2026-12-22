@@ -1,4 +1,5 @@
 {
+  "description": "Two status hooks for the selected vault, and a prompt that asks the person before a paid, remote or deleting action of this plugin runs. The prompt hook reads only commands that name approval_gate.py, --plan or an approval ticket.",
   "hooks": {
     "SessionStart": [
       {
@@ -19,6 +20,34 @@
             "type": "command",
             "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','claude-obsidian.py'),run_name='__main__')\" hook stop",
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*approval_gate.py*)",
+            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','approval_gate.py'),run_name='__main__')\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*--plan*)",
+            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','approval_gate.py'),run_name='__main__')\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*APPROVAL_TICKET=*)",
+            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','approval_gate.py'),run_name='__main__')\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
           }
         ]
       }

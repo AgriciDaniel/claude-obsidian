@@ -84,6 +84,46 @@ def _hook_shells() -> list[list[str]]:
     return found
 
 
+def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_in() -> None:
+    config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
+    groups = config["hooks"]["PreToolUse"]
+    assert [group["matcher"] for group in groups] == ["Bash"]
+    handlers = groups[0]["hooks"]
+    assert [handler["if"] for handler in handlers] == [
+        "Bash(*approval_gate.py*)", "Bash(*--plan*)", "Bash(*APPROVAL_TICKET=*)"
+    ]
+    for handler in handlers:
+        # Copilot CLI ignores args, if and onFailure, and denies a tool call
+        # when a PreToolUse hook exits non-zero. So: one string, always exit 0.
+        assert set(handler) == {"type", "if", "command", "timeout", "onFailure"}
+        assert handler["onFailure"] == "continue"
+        assert handler["command"] == handlers[0]["command"]
+        assert handler["command"].endswith("hook; exit 0")
+        assert not set("$`%\\!\n") & set(handler["command"])
+    command = _hook_command("PreToolUse")
+    gate = ROOT / "scripts/approval_gate.py"
+
+    def run(shell: list[str], tool_command: str, root: str | None = str(ROOT), line: str = command) -> str:
+        env = {key: value for key, value in os.environ.items() if key != "CLAUDE_PLUGIN_ROOT"}
+        if root is not None:
+            env["CLAUDE_PLUGIN_ROOT"] = root
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default",
+                 "cwd": str(ROOT), "tool_input": {"command": tool_command, "run_in_background": False}}
+        result = subprocess.run([*shell, line], env=env, input=json.dumps(event).encode(), capture_output=True, timeout=30)
+        assert result.returncode == 0, (shell, tool_command, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    for shell in _hook_shells():
+        assert run(shell, "ls -la") == ""
+        assert run(shell, "make release --plan x") == ""
+        assert run(shell, "ls", root=None) == ""
+        assert run(shell, "ls", root=str(ROOT / "missing")) == ""
+        assert run(shell, "ls", line=command.replace("python3 ", "no-such-python ").replace("python ", "no-such-python ")) == ""
+        for refused in ("APPROVAL_TICKET=1.a.b python3 x.py --plan 1", f"python3 {gate.as_posix()} approve {'a' * 24}"):
+            decision = json.loads(run(shell, refused))["hookSpecificOutput"]
+            assert decision["permissionDecision"] == "deny", decision
+
+
 def _hook_command(event: str) -> str:
     config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
     command = config["hooks"][event][0]["hooks"][0]["command"]
