@@ -211,11 +211,13 @@ def _index_snapshot(vault: Path, product_root: Path) -> bytes:
 def _execute_query(vault: Path, query: str, product_root: Path, depth: int) -> tuple[dict[str, Any], float]:
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # Both ends of the pipe use UTF-8, whatever the console code page is.
+    env["PYTHONIOENCODING"] = "utf-8"
     command = [sys.executable, str(product_root / "scripts/retrieve.py"), "--vault", str(vault),
                "--top", str(depth), "--bm25-top", str(depth), "--no-rerank", "--explain", "--", query]
     started = time.perf_counter()
     try:
-        completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, text=True, timeout=30)
+        completed = subprocess.run(command, cwd=product_root, env=env, capture_output=True, encoding="utf-8", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise EvaluationError(f"offline retrieval could not finish within its process budget: {exc}") from exc
     elapsed = (time.perf_counter() - started) * 1000
@@ -345,13 +347,14 @@ def provision_fixture(destination: Path | str, product_root: Path | str) -> Path
         target.write_bytes(_read_regular(source, limit=1024 * 1024))
     environment = dict(os.environ)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
     for script, arguments in (
         ("contextual-prefix.py", ["--all", "--no-llm"]),
         ("bm25-index.py", ["build"]),
     ):
         completed = subprocess.run(
             [sys.executable, str(product / "scripts" / script), "--vault", str(root), *arguments],
-            cwd=product, env=environment, capture_output=True, text=True, timeout=30,
+            cwd=product, env=environment, capture_output=True, encoding="utf-8", timeout=30,
         )
         if completed.returncode:
             raise EvaluationError(f"fixture provisioning failed in {script}: {completed.stderr[-2000:]}")

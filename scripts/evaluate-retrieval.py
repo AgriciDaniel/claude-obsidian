@@ -12,10 +12,12 @@ sys.dont_write_bytecode = True
 PRODUCT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PRODUCT_ROOT))
 
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.retrieval_eval import EvaluationError, IndexNotReadyError, run_fixture, run_quality
 
 
 def main(argv=None) -> int:
+    force_utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vault", help="Prebuilt selected vault; evaluation is read-only")
     parser.add_argument("--queries", help="Explicit local retrieval-queries.v1 JSON labels")

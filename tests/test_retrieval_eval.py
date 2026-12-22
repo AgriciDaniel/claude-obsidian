@@ -176,6 +176,17 @@ class FixtureAcceptanceTests(unittest.TestCase):
         for chunk in (self.vault / ".vault-meta/chunks").rglob("chunk-*.json"):
             self.assertEqual(json.loads(chunk.read_text())["prefix_source"], "synthetic")
 
+    def test_fixture_runs_on_a_legacy_console_code_page(self) -> None:
+        environment = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        completed = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/evaluate-retrieval.py"), "--fixture"],
+            cwd=ROOT, env=environment, capture_output=True, timeout=60,
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr.decode("utf-8", "replace"))
+        report = completed.stdout.decode("utf-8")
+        self.assertIn("\u5168\u6587\u691c\u7d22", report)
+        json.loads(report)
+
     def test_empty_query_set_and_missing_gold_report_no_data(self) -> None:
         path = labels(self.root / "empty.json", [])
         with mock.patch.object(evaluation, "_execute_query", side_effect=AssertionError("empty sets do not run retrieval")):
