@@ -488,6 +488,10 @@ def test_remote_rerank_needs_one_approved_plan():
                     for item in listed["candidates"]]
         (vault / "candidates.json").write_text(json.dumps(passages), encoding="utf-8")
         common = ("--vault", str(vault), "--model", "m1", "--allow-remote-ollama", "widget")
+        direct.env["OLLAMA_URL"] = remote
+        peek = direct.run(*common, "--peek")
+        assert_eq("preview of a remote server: refused", 2, peek.returncode)
+        assert_eq("preview of a remote server: zero requests", [], server.requests)
         for label, script, arguments in (
             ("retrieve", search, common),
             ("rerank", direct, (*common, "--candidates", str(vault / "candidates.json"))),

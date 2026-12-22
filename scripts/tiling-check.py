@@ -1010,6 +1010,10 @@ def main(argv: list[str]) -> int:
 
     if args.peek:
         refuse_unneeded_plan(args.plan)
+        if not is_local_ollama_url(ollama_url, allow_base_path=True):
+            log("ERR: --peek checks a server on this machine only. It does not contact "
+                f"{ollama_url}, because nobody approves a preview.")
+            return EXIT_USAGE
         return cmd_peek(ollama_url, args.model)
     return run_check(
         rebuild=args.rebuild_cache,

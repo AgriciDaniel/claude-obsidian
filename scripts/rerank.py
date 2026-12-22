@@ -826,6 +826,10 @@ def main(argv=None):
         except ValueError as exc:
             parser.error(str(exc))
         url = ollama_url(args.allow_remote_ollama)
+        if not is_local_ollama_url(url, allow_base_path=True):
+            log("ERR: --peek checks a server on this machine only. It does not contact "
+                f"{url}, because nobody approves a preview.")
+            return EXIT_USAGE
         alive, models = ollama_alive(url)
         strategy = "noop-no-ollama"
         present = model_is_available(args.model, models) if alive else False

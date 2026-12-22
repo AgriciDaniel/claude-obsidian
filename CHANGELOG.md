@@ -30,7 +30,8 @@ problems. We wrote the fixes ourselves.
 - **Paid prefixes and remote Ollama servers need an approval.**
   `contextual-prefix.py --allow-egress`, and `contextual-prefix.py --local-ollama`,
   `tiling-check.py`, `retrieve.py` and `rerank.py` with `--allow-remote-ollama`,
-  print a plan with the highest cost and exit 3. The flags alone send nothing. Without a
+  print a plan with the highest cost and exit 3. The flags alone send nothing, and
+  `--peek` does not contact a server on another machine. Without a
   usable `ANTHROPIC_API_KEY`, `--allow-egress` now stops with exit 2; 3.1.1 went on
   with synthetic prefixes. `contextual-prefix.py` refuses `--allow-remote-ollama`
   without `--local-ollama`. A server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one

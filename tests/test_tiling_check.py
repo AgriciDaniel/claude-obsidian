@@ -1054,6 +1054,10 @@ def test_remote_run_needs_one_approved_plan():
         arguments = ("--vault", str(vault), "--model", FAKE_MODEL, "--allow-remote-ollama")
         before = tree_bytes(vault)
 
+        peek = script.run(*arguments, "--peek")
+        assert_eq("preview of a remote server: refused", 2, peek.returncode)
+        assert_eq("preview of a remote server: zero requests", [], server.requests)
+
         planned = script.run(*arguments)
         assert_eq("no approval: exit 3", 3, planned.returncode)
         plan = json.loads(planned.stdout)
