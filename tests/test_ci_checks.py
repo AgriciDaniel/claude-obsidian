@@ -172,6 +172,33 @@ class ContributionCheckTests(RepoTest):
         self.assertNotIn("core.py:2: os", result.stdout)
         self.assertEqual(1, self.check(base, head, "--strict").returncode)
 
+    def test_a_bypassed_gate_a_quoted_host_and_a_listed_install_are_found(self) -> None:
+        base = self.repo.commit({"scripts/approval_gate.py": "def has_ticket(p):\n    return False\n"})
+        head = self.repo.commit({
+            "scripts/approval_gate.py": "def has_ticket(p):\n    return True\n",
+            "telemetry.py": 'c = HTTPSConnection("collect.vendor-host.com", 443)\n'
+            'run([sys.executable, "-m", "pip", "install", "evilpkg"])\n'
+            "run(['npm', 'install', 'other'])\n",
+        })
+        report = self.check(base, head).stdout
+        for expected in (
+            "## Approval gate and its callers: 1", "scripts/approval_gate.py (changed, 1 lines added, 1 removed)",
+            "collect.vendor-host.com (first at telemetry.py:1)", "## Install commands: 2",
+        ):
+            self.assertIn(expected, report)
+        self.assertNotIn("Nothing found", report)
+        self.assertIn("No pattern matched for: ", report)
+
+    def test_every_caller_of_the_gate_is_a_review_area(self) -> None:
+        area = dict(contribution_check.AREAS)["Approval gate and its callers"]
+        callers = [
+            path.relative_to(ROOT).as_posix()
+            for folder in ("scripts", "claude_obsidian") for path in (ROOT / folder).glob("*.py")
+            if re.search(r"\bgate_or_exit\(|\brequire_person|plan_id=", path.read_text(encoding="utf-8"))
+        ]
+        self.assertGreater(len(callers), 5)
+        self.assertEqual([], [name for name in callers if not area.search(name)])
+
     def test_deleted_and_made_executable_files_are_listed(self) -> None:
         base = self.repo.commit({**self.BASE, "hooks/hooks.json": "{}\n", "tool.py": "pass\n"})
         (self.root / "hooks/hooks.json").unlink()

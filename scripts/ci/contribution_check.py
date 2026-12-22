@@ -34,11 +34,11 @@ from hidden_unicode import codes  # noqa: E402
 
 URL = re.compile(r"(?i)[a-z][a-z0-9+.-]{0,30}://[^\s\"'<>`)\]}\\]+")
 # An address without a scheme: a www name, user@host:path, an IPv4 address, or
-# a name under a common top level domain that is followed by a path or port.
+# a name under a common top level domain that is followed by a path, port or quote.
 BARE_HOST = re.compile(
     r"(?i)(?<![\w.@-])(?<![^/]/)(?:www\.[\w.-]+\w|[\w.-]+@[\w-]+(?:\.[\w-]+)+(?=:)|\d{1,3}(?:\.\d{1,3}){3}|"
     r"(?:[\w-]+\.)+(?:ai|app|cloud|cn|co|com|dev|gg|info|io|link|ly|me|net|online|org|ru|site|store|top|xyz)"
-    r"(?=[/:]))(?![\w-])"
+    r"(?=[/:\"'`]))(?![\w-])"
 )
 IMPORT = re.compile(r"(?:^|[;:])\s*(?:from\s+([\w.]+)\s+import\b|import\s+([\w.][^;#]*))")
 DYNAMIC_IMPORT = re.compile(r"__import__\s*\(|\bimport_module\s*\(")
@@ -46,7 +46,11 @@ INSTALL = re.compile(
     r"(?i)\b(?:pipx?3?|uv|npm|pnpm|yarn|bun|brew|cargo|gem|go|apt|apt-get|dnf)\s+(?:-\S+\s+)*"
     r"(?:install|add|i|tool|get)\b|\b(?:npx|uvx|bunx|pnpx)\s|\b(?:curl|wget)\b.*\|\s*(?:sudo\s+)?\w*sh\b"
 )
+# Between the words of a command that is written as a list, as in ["pip", "install"].
+LIST_MARKS = re.compile(r"""[\"'\s,\[\]()]+""")
 AREAS = (
+    ("Approval gate and its callers", re.compile(
+        r"(?:^|/)(?:approval[^/]*|cli|capture|transaction|contextual-prefix|tiling-check|rerank|retrieve)\.py$")),
     ("Hooks", re.compile(r"(?:^|/)hooks?/|(?:^|/)[^/]*hook[^/]*\.(?:json|py|sh|js|ps1)$")),
     ("Workflows and GitHub settings", re.compile(r"^\.github/|(?:^|/)action\.ya?ml$|(?:^|/)codeowners$")),
     ("Installers and CI scripts", re.compile(r"^scripts/(?:setup-|ci/)|(?:^|/)(?:install|setup)[^/]*\.(?:sh|ps1|py|js|cmd|bat)$|(?:^|/)makefile$")),
@@ -211,7 +215,7 @@ def collect(root: Path, base: str, head: str) -> dict[str, list[str]]:
             if len(line) > MAX_LINE:
                 found["Very long lines"].append(f"{where}: {len(line)} characters, read it whole")
                 line = line[:MAX_LINE]
-            if INSTALL.search(line):
+            if INSTALL.search(line) or INSTALL.search(LIST_MARKS.sub(" ", line)):
                 found["Install commands"].append(f"{where}: {show(line.strip())}")
             if path.endswith(".py") or new_mode == "100755":
                 for name in sorted(imports(line) - sys.stdlib_module_names - known.modules):
@@ -238,7 +242,7 @@ def render(found: dict[str, list[str]], base: str, head: str, limit: int) -> str
         lines += ["```", ""]
     clear = [title for title, items in found.items() if not items]
     if clear:
-        lines += ["Nothing found for: " + ", ".join(clear) + ".", ""]
+        lines += ["No pattern matched for: " + ", ".join(clear) + ".", ""]
     return "\n".join(lines)
 
 
