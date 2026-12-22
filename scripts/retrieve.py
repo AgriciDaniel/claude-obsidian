@@ -104,7 +104,6 @@ META_DIR = VAULT_ROOT / ".vault-meta"
 CHUNKS_DIR = META_DIR / "chunks"
 BM25_INDEX = META_DIR / "bm25" / "index.json"
 WIKI_DIR = VAULT_ROOT / "wiki"
-SAVE_CACHE = True  # see rerank.py
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -112,7 +111,7 @@ EXIT_NOT_PROVISIONED = 10
 
 
 def configure_vault(explicit=None):
-    global VAULT_ROOT, META_DIR, CHUNKS_DIR, BM25_INDEX, WIKI_DIR, SAVE_CACHE
+    global VAULT_ROOT, META_DIR, CHUNKS_DIR, BM25_INDEX, WIKI_DIR
     try:
         selected = resolve_vault_root(
             explicit,
@@ -123,7 +122,6 @@ def configure_vault(explicit=None):
         log(f"ERR {exc.code}: {exc}")
         return False
     VAULT_ROOT = selected.root
-    SAVE_CACHE = not selected.outside_workspace
     META_DIR = VAULT_ROOT / ".vault-meta"
     CHUNKS_DIR = META_DIR / "chunks"
     BM25_INDEX = META_DIR / "bm25" / "index.json"
@@ -344,7 +342,6 @@ def main(argv=None):
         return EXIT_NOT_PROVISIONED
     if not reranker.configure_vault(str(VAULT_ROOT)):
         return EXIT_NOT_PROVISIONED
-    reranker.SAVE_CACHE = SAVE_CACHE
     reranker.SERVER_URL = args.ollama_url
 
     try:

@@ -23,6 +23,8 @@ The portable workflow is implemented in `skills/` and the standard-library
 Resolve a vault in this order: explicit `--vault`,
 `CLAUDE_OBSIDIAN_VAULT`, nearest `.claude-obsidian.json`, then an unambiguous
 vault at or above the current directory. Fail closed when no vault is selected.
+A config may only choose a vault inside its own folder; ask the user before you use
+another one.
 
 ## Bootstrap
 

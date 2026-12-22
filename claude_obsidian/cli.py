@@ -99,10 +99,7 @@ def _emit(value: Any, *, pretty: bool = True) -> None:
 def _emit_plan(value: dict[str, Any], selection: VaultSelection) -> None:
     """Emit a reviewable result that names the vault it is about."""
 
-    payload = {**value, **selection_fields(selection)}
-    if selection.outside_workspace and "approval_hint" in payload:
-        payload["approval_hint"] += f" --vault {shlex.quote(str(selection.root))}"
-    _emit(payload)
+    _emit({**value, **selection_fields(selection)})
 
 
 def _approval_fields(

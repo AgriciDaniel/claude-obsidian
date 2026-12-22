@@ -466,7 +466,7 @@ class VaultRootSeparationTests(unittest.TestCase):
 
 
 class WorkspaceConfigWriteTests(unittest.TestCase):
-    """A project config must not send writes to a vault outside that project."""
+    """A project config must not choose a vault outside that project."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -575,23 +575,22 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
             ("capture", "apply"),
             ("capture", "queue", "prune"),
         ]
-        self._configure(str(self.vault))
+        inside = self.project / "notes"
+        self._make(inside)
+        self._configure("notes")
         config = str(self.project / ".claude-obsidian.json")
         for command in plans:
             with self.subTest(command=command[:3]):
                 run = self._core(*command)
                 self.assertIn(run.returncode, {0, 1}, run.stderr)
                 plan = json.loads(run.stdout)
-                self.assertEqual(str(self.vault), plan["vault_root"])
+                self.assertEqual(str(inside), plan["vault_root"])
                 self.assertEqual("workspace-config", plan["selection_source"])
                 self.assertEqual(config, plan["workspace_config"])
-                self.assertIn("--vault", plan["vault_warning"])
-                if "approval_hint" in plan:
-                    self.assertIn(f"--vault '{self.vault}'", plan["approval_hint"])
                 named = self._core(*command, "--vault", str(self.vault))
                 plan = json.loads(named.stdout)
+                self.assertEqual(str(self.vault), plan["vault_root"])
                 self.assertEqual("explicit", plan["selection_source"])
-                self.assertNotIn("vault_warning", plan)
         run = self._core(
             "transaction", "inspect", bundle, CLAUDE_OBSIDIAN_VAULT=str(self.vault)
         )
@@ -606,7 +605,10 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
     def test_approval_does_not_depend_on_how_the_vault_was_selected(self) -> None:
         self._configure(str(self.vault))
         bundle = self._bundle()
-        inspected = json.loads(self._core("transaction", "inspect", bundle).stdout)
+        environment = {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}
+        inspected = json.loads(
+            self._core("transaction", "inspect", bundle, **environment).stdout
+        )
         applied = self._core(
             "transaction",
             "apply",
@@ -650,6 +652,7 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
         )
         self.assertEqual(2, run.returncode, run.stdout + run.stderr)
         self.assertIn("ERR VAULT_OUTSIDE_WORKSPACE:", run.stderr)
+        self.assertEqual("", run.stdout)
         self.assertEqual(before, _snapshot(self.vault))
 
     def test_contextual_prefix_is_refused(self) -> None:
@@ -680,66 +683,61 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
             )
             self.assertEqual([], server.requests)
 
-    def test_rerank_answers_but_writes_no_cache(self) -> None:
+    def test_script_reads_are_refused_and_contact_no_server(self) -> None:
         self._build_index()
-        self._configure(str(self.vault))
-        before = _snapshot(self.vault)
+        candidates = self.project / "candidates.json"
+        candidates.write_text("[]", encoding="utf-8")
+        python = sys.executable
         with FakeOllamaServer("good", "m1:latest") as server:
-            environment = _environment(OLLAMA_URL=server.url)
-            search = _run_python(
-                "retrieve.py", "alpha", "--model", "m1", cwd=self.project, env=environment
-            )
-            self.assertEqual(0, search.returncode, search.stderr)
-            found = json.loads(search.stdout)
-            self.assertIn("rerank:cosine", found["strategy"])
-            passages = [
-                {"chunk_id": item["chunk_id"], "path": item["path"], "score": 1.0}
-                for item in found["candidates"]
-            ]
-            direct = subprocess.run(
-                [sys.executable, str(SCRIPTS / "rerank.py"), "alpha",
-                 "--candidates", "-", "--model", "m1"],
-                cwd=self.project, env=environment, input=json.dumps(passages),
-                capture_output=True, text=True, timeout=60, check=False,
-            )
-            self.assertEqual(0, direct.returncode, direct.stderr)
-            self.assertIn("cosine", direct.stdout)
-            self.assertEqual(before, _snapshot(self.vault))
-            named = _run_python(
-                "retrieve.py", "--vault", str(self.vault), "alpha", "--model", "m1",
-                cwd=self.project, env=environment,
-            )
-        self.assertEqual(0, named.returncode, named.stderr)
-        self.assertTrue((self.vault / ".vault-meta/embed-cache.json").is_file())
+            for command in (
+                [python, "contextual-prefix.py", "--all", "--peek"],
+                [python, "bm25-index.py", "query", "alpha"],
+                [python, "bm25-index.py", "stats"],
+                [python, "retrieve.py", "alpha", "--no-rerank"],
+                [python, "retrieve.py", "alpha", "--model", "m1"],
+                [python, "rerank.py", "alpha", "--candidates", str(candidates), "--model", "m1"],
+                [python, "rerank.py", "alpha", "--peek", "--model", "m1"],
+                [python, "tiling-check.py", "--peek", "--model", "m1"],
+                [python, "boundary-score.py"],
+                [python, "wiki-mode.py", "get"],
+                ["bash", "allocate-address.sh"],
+                ["bash", "setup-retrieve.sh", "--check"],
+                ["bash", "detect-transport.sh", "--peek"],
+            ):
+                with self.subTest(command=command[1:]):
+                    command = [command[0], str(SCRIPTS / command[1]), *command[2:]]
+                    self._refused(command, OLLAMA_URL=server.url)
+            self.assertEqual([], server.requests)
 
-    def test_script_previews_keep_working(self) -> None:
+    def test_a_named_vault_can_be_searched_from_the_project(self) -> None:
         self._build_index()
         self._configure(str(self.vault))
-        before = _snapshot(self.vault)
-        for script, arguments in (
-            ("contextual-prefix.py", ("--all", "--peek")),
-            ("bm25-index.py", ("query", "alpha")),
-            ("bm25-index.py", ("stats",)),
-            ("retrieve.py", ("alpha", "--no-rerank")),
+        for arguments, environment in (
+            (("--vault", str(self.vault)), {}),
+            ((), {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}),
         ):
-            with self.subTest(script=script, arguments=arguments):
-                run = _run_python(script, *arguments, cwd=self.project)
-                self.assertEqual(0, run.returncode, run.stderr)
-        self.assertEqual(before, _snapshot(self.vault))
+            run = _run_python(
+                "retrieve.py", *arguments, "alpha", "--no-rerank",
+                cwd=self.project, env=_environment(**environment),
+            )
+            self.assertEqual(0, run.returncode, run.stderr)
+            self.assertIn("wiki/Alpha.md", run.stdout)
 
-    def test_reads_keep_working(self) -> None:
-        self._configure(str(self.vault))
+    def test_core_reads_are_refused(self) -> None:
+        bundle = self._bundle()
         for command in (
             ("doctor",),
             ("lint",),
             ("capacity",),
             ("mode", "get"),
+            ("mode", "set", "para"),
+            ("capture", "plan"),
             ("capture", "queue", "list"),
+            ("transaction", "inspect", bundle),
+            ("transaction", "prune"),
         ):
             with self.subTest(command=command):
-                run = self._core(*command)
-                self.assertNotIn("VAULT_OUTSIDE_WORKSPACE", run.stderr)
-                self.assertIn(run.returncode, {0, 1}, run.stderr)
+                self._refused([sys.executable, str(CORE_CLI), *command])
 
 
 if __name__ == "__main__":

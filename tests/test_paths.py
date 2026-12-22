@@ -42,12 +42,12 @@ def test_precedence_and_config() -> None:
         base = Path(td)
         explicit = make_vault(base / "explicit")
         env = make_vault(base / "env")
-        configured = make_vault(base / "configured")
         workspace = base / "workspace"
         workspace.mkdir()
+        configured = make_vault(workspace / "configured")
         (workspace / ".claude-obsidian.json").write_text(
             json.dumps(
-                {"schema": "claude-obsidian.workspace.v1", "vault": "../configured"}
+                {"schema": "claude-obsidian.workspace.v1", "vault": "configured"}
             ),
             encoding="utf-8",
         )
@@ -347,7 +347,7 @@ def test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors(
                 raise AssertionError(f"fsync_directory_fd must propagate {name}")
 
 
-def test_only_a_named_vault_accepts_writes_outside_the_config_folder() -> None:
+def test_only_a_named_vault_may_lie_outside_the_config_folder() -> None:
     with tempfile.TemporaryDirectory() as td:
         base = Path(td).resolve()
         outside = make_vault(base / "out side")
@@ -371,13 +371,20 @@ def test_only_a_named_vault_accepts_writes_outside_the_config_folder() -> None:
             linked = ["linked"]
         for value in [str(outside), "../out side", "../project-two", *linked]:
             configure(value)
-            selected = resolve_vault_root(start=project / "notes", environ={})
+            try:
+                resolve_vault_root(start=project / "notes", environ={})
+            except VaultSelectionError as exc:
+                assert exc.code == "VAULT_OUTSIDE_WORKSPACE", value
+            else:
+                raise AssertionError(f"a vault outside the project was accepted: {value}")
+            selected = resolve_vault_root(
+                start=project / "notes", environ={}, allow_outside_workspace=True
+            )
             assert selected.outside_workspace, value
             fields = selection_fields(selected)
             assert fields["vault_root"] == str(selected.root)
             assert fields["selection_source"] == "workspace-config"
             assert fields["workspace_config"] == str(config)
-            assert "--vault" in fields["vault_warning"]
             try:
                 assert_write_selection(selected)
             except VaultSelectionError as exc:
@@ -395,7 +402,6 @@ def test_only_a_named_vault_accepts_writes_outside_the_config_folder() -> None:
             ),
         ):
             assert assert_write_selection(named) is named
-            assert "vault_warning" not in selection_fields(named)
         for value in (".", "notes"):
             configure(value)
             inside = resolve_vault_root(start=project, environ={})
@@ -447,7 +453,7 @@ def main() -> None:
     test_read_confined_regular_bytes_handles_symlinked_root_with_absolute_path()
     test_locks_process_alive_returns_indeterminate_on_windows()
     test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors()
-    test_only_a_named_vault_accepts_writes_outside_the_config_folder()
+    test_only_a_named_vault_may_lie_outside_the_config_folder()
     test_core_command_names_a_script_that_exists()
     test_bad_selections_are_errors_and_not_another_folder()
     print("All path tests passed.")

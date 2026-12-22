@@ -236,6 +236,7 @@ def session_start_context(
             environ=env,
             plugin_root=plugin_root,
             allow_plugin_root=False,
+            allow_outside_workspace=True,  # _context_selection_is_consented decides
         )
     except VaultSelectionError:
         return ""
@@ -407,6 +408,7 @@ def stop_status(
             environ=env,
             plugin_root=plugin_root,
             allow_plugin_root=False,
+            allow_outside_workspace=True,  # _context_selection_is_consented decides
         )
     except VaultSelectionError:
         return ""

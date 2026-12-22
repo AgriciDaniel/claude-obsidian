@@ -22,6 +22,8 @@ test -f "$CORE"
 Resolve a vault in this order: explicit `--vault`, `CLAUDE_OBSIDIAN_VAULT`, the
 nearest `.claude-obsidian.json`, then an unambiguous initialized vault at or
 above the current directory. Stop and ask when selection is missing or ambiguous.
+On `VAULT_OUTSIDE_WORKSPACE` a project file points at a vault elsewhere: read
+nothing there, and pass `--vault` only after the user confirms that path.
 
 Baseline setup requires no network egress. Do not fetch templates, plugins, or
 remote content unless the user separately approves the destinations and budget.

@@ -44,9 +44,10 @@ problems. We wrote the fixes ourselves.
 - **Pruning and forced locks need an approval.** `transaction prune --apply`,
   `capture queue prune --apply` and `--force-stale-lock` do the same. A scheduled
   job that prunes stops working; run it by hand.
-- **A project config can no longer send writes outside its own project.** When
-  `.claude-obsidian.json` points to a vault elsewhere, reading still works. To
-  write, name the vault with `--vault` or `CLAUDE_OBSIDIAN_VAULT`.
+- **A project config can no longer choose a vault outside its own project.** When
+  `.claude-obsidian.json` points to a vault elsewhere, every command stops, also
+  searches and previews. Name the vault with `--vault`, or set
+  `CLAUDE_OBSIDIAN_VAULT` once for all your projects.
 - **Checkpoints of saves that share files go together.** `checkpoint A B` makes
   one commit. When you leave out a save that shares files, it refuses and prints the
   exact command, unless you edited one of those files afterwards.
@@ -76,8 +77,9 @@ problems. We wrote the fixes ourselves.
   title already has a page under the older name.
 - Scripts and skill commands no longer load Python modules from the folder you work
   in. A cloned project with a file such as `json.py` could run its own code.
-- Every script that writes derived data now refuses a vault that a project config
-  selects outside that project, and so does the main command.
+- Every command, for reading and for writing, refuses a vault that a project config
+  selects outside that project. A downloaded project could point at your private
+  notes and bring their text into its session.
 - A checkpoint refuses a vault whose Git config sets a filter command, and never
   downloads missing objects. Git could run programs named in that config. If the
   filter is yours, as with git-crypt, commit by hand.

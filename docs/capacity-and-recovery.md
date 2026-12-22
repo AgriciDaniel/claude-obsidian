@@ -136,11 +136,12 @@ synced folder brings its config along. If the filter is yours, commit by hand.
 Hooks, file monitors, diff and merge drivers, and signing programs from that config
 do not run in a checkpoint, and a missing object is an error, not a download.
 
-## Writes and the project config
+## The vault in a project config
 
 Every plan names the vault it is about in `vault_root` and how it was chosen in
 `selection_source`. A `.claude-obsidian.json` may choose its own folder or a
-folder inside it. If it points anywhere else, also through a link, reads and
-plans work, and writes stop with `VAULT_OUTSIDE_WORKSPACE` (exit 2). A downloaded
-project could otherwise send writes to another vault. Name the vault with
-`--vault` or `CLAUDE_OBSIDIAN_VAULT` to write to it.
+folder inside it. If it points anywhere else, also through a link, every command
+stops with `VAULT_OUTSIDE_WORKSPACE` (exit 2), reads and previews too. A downloaded
+project could otherwise bring your private notes into its session, or send writes
+to them. To use such a vault, name it with `--vault`, or set
+`CLAUDE_OBSIDIAN_VAULT` once for all projects.

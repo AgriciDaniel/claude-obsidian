@@ -199,8 +199,7 @@ Mutable commands use this precedence:
 
 1. `--vault <path>`
 2. `CLAUDE_OBSIDIAN_VAULT`
-3. nearest `.claude-obsidian.json` (for writes, only a vault inside that file's
-   own folder)
+3. nearest `.claude-obsidian.json` (only a vault inside that file's own folder)
 4. nearest unambiguous initialized vault from the current directory
 
 If selection fails, the command exits without mutation. The product/plugin root
@@ -370,7 +369,7 @@ plugins by the same author; it is safe to delete when none of them is in use.
 |---|---|
 | Skill is not discovered | Confirm `<host-skill-root>/<name>/SKILL.md` resolves to the matching product skill; rerun installer `--check`. |
 | Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. |
-| `VAULT_OUTSIDE_WORKSPACE` | A project config points to a vault outside its own folder. If you mean that vault, repeat the command with `--vault <path>`. |
+| `VAULT_OUTSIDE_WORKSPACE` | A project config points to a vault outside its own folder. If you mean that vault, repeat the command with `--vault <path>`, or set `CLAUDE_OBSIDIAN_VAULT` to use it from every project. |
 | Plugin-root refusal | Select a separate user vault; plugin cache writes are unsupported. |
 | Transaction conflict / exit 75 | Another operation is active or a target changed; reread, rebuild, and inspect a new bundle. |
 | Obsidian CLI is unavailable | Use filesystem reads; start Obsidian, or update it to 1.15.1 or newer, before retrying CLI transport. |

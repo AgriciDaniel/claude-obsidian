@@ -66,25 +66,26 @@ def selection_fields(selection: VaultSelection) -> dict[str, str]:
     }
     if selection.config is not None:
         fields["workspace_config"] = str(selection.config)
-    if selection.outside_workspace:
-        fields["vault_warning"] = _outside_workspace_message(selection)
     return fields
 
 
 def _outside_workspace_message(selection: VaultSelection) -> str:
     return (
         f"{selection.config} selects a vault outside its own project folder: "
-        f"{selection.root}. A project config may not redirect writes there. If this "
-        "is the vault you mean, name it yourself: repeat the command with "
+        f"{selection.root}. A project config may not choose it, not even for reading, "
+        "because a downloaded project could name your private notes. Only the user can "
+        "decide this: set CLAUDE_OBSIDIAN_VAULT for good, or repeat the command with "
         f"--vault {shlex.quote(str(selection.root))}"
     )
 
 
 def assert_write_selection(selection: VaultSelection) -> VaultSelection:
-    """Refuse a write whose target was chosen by a config pointing elsewhere.
+    """Refuse a vault that was chosen by a config pointing elsewhere.
 
     A downloaded project can carry a config, so only ``--vault`` or
-    ``CLAUDE_OBSIDIAN_VAULT`` may send writes outside that project.
+    ``CLAUDE_OBSIDIAN_VAULT`` may choose a vault outside that project.
+    ``resolve_vault_root`` calls this for every command, reads included; writing
+    commands call it again, so that a later exception for reads cannot reach them.
     """
 
     if selection.outside_workspace:
@@ -469,12 +470,14 @@ def resolve_vault_root(
     plugin_root: str | os.PathLike[str] | Path | None = None,
     allow_uninitialized: bool = False,
     allow_plugin_root: bool = False,
+    allow_outside_workspace: bool = False,
 ) -> VaultSelection:
     """Resolve one vault using documented precedence and fail closed.
 
     Precedence: explicit argument, ``CLAUDE_OBSIDIAN_VAULT``, nearest workspace
     config, then nearest initialized vault from the current working directory.
     The plugin installation root is never accepted by implicit discovery.
+    ``allow_outside_workspace`` is for the hooks, which ask for their own consent.
     """
 
     env = os.environ if environ is None else environ
@@ -513,6 +516,9 @@ def resolve_vault_root(
             candidate = nearest
             source = "cwd-discovery"
 
+    if not allow_outside_workspace:
+        # First, so that a config cannot be used to ask which folders exist.
+        assert_write_selection(VaultSelection(root=candidate, source=source, config=config))
     candidate = validate_vault_root(candidate, allow_uninitialized=allow_uninitialized)
     if plugin is not None and not allow_plugin_root:
         assert_not_plugin_tree(candidate, plugin, source=source)

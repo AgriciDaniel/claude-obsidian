@@ -28,9 +28,9 @@ commit from a generic lifecycle hook.
 
 1. Resolve a user vault. Prefer `--vault`, then `CLAUDE_OBSIDIAN_VAULT`, then
    `.claude-obsidian.json`, then unambiguous current-directory discovery. A
-   config that points outside its own folder serves reads and plans only; a
-   write stops with `VAULT_OUTSIDE_WORKSPACE`. Ask the user whether that is the
-   vault they mean, then pass `--vault`.
+   config that points outside its own folder stops every command with
+   `VAULT_OUTSIDE_WORKSPACE`. Read nothing there. Ask the user whether that is
+   the vault they mean, then pass `--vault`.
 2. Read every expected target and record its SHA-256, or `null` when it must be
    absent. [Names in commands](#names-in-commands) has the command.
 3. Use workers only for large independent reading, as in [Delegation](#delegation).
