@@ -45,7 +45,7 @@ if [ "$*" = "help read" ]; then
   printf '%s\\n' "${FAKE_OBSIDIAN_READ_HELP:-read path=<vault-relative-file>}"
   exit 0
 fi
-printf '%s\\n' "${FAKE_OBSIDIAN_OUTPUT:-Obsidian 1.12.7}"
+printf '%s\\n' "${FAKE_OBSIDIAN_OUTPUT:-Obsidian 1.15.1}"
 exit "${FAKE_OBSIDIAN_RC:-0}"
 """,
         encoding="utf-8",
@@ -58,7 +58,7 @@ def _run(
     vault: Path,
     *arguments: str,
     path: str,
-    output: str = "Obsidian 1.12.7",
+    output: str = "Obsidian 1.15.1",
     returncode: int = 0,
     log: Path | None = None,
     extra_env: dict[str, str] | None = None,
@@ -148,7 +148,7 @@ class DetectTransportTests(unittest.TestCase):
                 "--vault",
                 str(vault),
                 path=path,
-                output="Obsidian 1.12.7 β",
+                output="Obsidian 1.15.1 β",
                 log=log,
             )
             self.assertEqual(0, result.returncode, result.stderr)
@@ -159,7 +159,7 @@ class DetectTransportTests(unittest.TestCase):
             self.assertTrue(cli["usable"])
             self.assertEqual(str(binary), cli["binary"])
             self.assertEqual("obsidian version", cli["probe"])
-            self.assertEqual("Obsidian 1.12.7 β", cli["version_string"])
+            self.assertEqual("Obsidian 1.15.1 β", cli["version_string"])
             self.assertEqual("cli", report["preferred"])
             self.assertEqual(
                 f"{vault.resolve()}|version\n{vault.resolve()}|vault info=path\n{vault.resolve()}|help read\n", log.read_text(encoding="utf-8")
@@ -268,6 +268,7 @@ class DetectTransportTests(unittest.TestCase):
             report = json.loads(result.stdout)
             cli = report["available"]["cli"]
             self.assertEqual("missing", cli["status"])
+            self.assertIn("Settings > General > Advanced", cli["diagnostic"])
             self.assertFalse(cli["present"])
             self.assertFalse(cli["usable"])
             self.assertEqual("filesystem", report["preferred"])
@@ -281,6 +282,23 @@ class DetectTransportTests(unittest.TestCase):
                 0,
                 "app_not_running",
                 False,
+            ),
+            # The next two are the shipped CLI's own words (Obsidian 1.15.1).
+            (
+                "shipped_app_not_found",
+                "The CLI is unable to find Obsidian. Please make sure Obsidian "
+                "is running and try again.",
+                0,
+                "app_not_running",
+                False,
+            ),
+            (
+                "shipped_cli_not_enabled",
+                "Command line interface is not enabled. Please turn it on in "
+                "Settings > General > Advanced.",
+                0,
+                "unsupported",
+                None,
             ),
             (
                 "unsupported",
@@ -330,6 +348,67 @@ class DetectTransportTests(unittest.TestCase):
                 self.assertEqual(running, cli["obsidian_app_running"])
                 self.assertEqual("filesystem", report["preferred"])
                 self.assertIn(output, cli["diagnostic"])
+
+    def test_version_below_the_scripted_floor_is_unsupported(self) -> None:
+        cases = (
+            ("1.15.0 (installer 1.15.1)", "unsupported"),
+            ("1.12.7 (installer 1.12.7)", "unsupported"),
+            ("1.15.1 (installer 1.12.7)", "ready"),
+            ("1.16.0 (installer 1.12.7)", "ready"),
+        )
+        for output, expected in cases:
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                vault = base / "vault"
+                vault.mkdir()
+                fake_bin = base / "bin"
+                fake_bin.mkdir()
+                path = _tool_path(fake_bin)
+                _fake_obsidian(fake_bin)
+                result = _run(vault, "--peek", path=path, output=output)
+                self.assertEqual(0, result.returncode, result.stderr)
+                report = json.loads(result.stdout)
+                cli = report["available"]["cli"]
+                self.assertEqual(expected, cli["status"])
+                self.assertEqual(expected == "ready", cli["usable"])
+                self.assertEqual(output, cli["version_string"])
+                if expected == "unsupported":
+                    self.assertIn("1.15.1", cli["diagnostic"])
+                    self.assertEqual("filesystem", report["preferred"])
+
+    def test_wsl_uses_the_windows_console_wrapper_and_translates_its_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            vault = base / "vault"
+            vault.mkdir()
+            fake_bin = base / "bin"
+            fake_bin.mkdir()
+            path = _tool_path(fake_bin)
+            binary = _fake_obsidian(fake_bin).rename(fake_bin / "Obsidian.com")
+            wslpath = fake_bin / "wslpath"
+            wslpath.write_text(
+                "#!/bin/bash\n"
+                '[ "$1" = "-u" ] && [ "$2" = "$FAKE_OBSIDIAN_VAULT_PATH" ] || exit 1\n'
+                "printf '%s\\n' \"$FAKE_LINUX_PATH\"\n",
+                encoding="utf-8",
+            )
+            wslpath.chmod(0o755)
+            env = {
+                "WSL_DISTRO_NAME": "Ubuntu",
+                "FAKE_OBSIDIAN_VAULT_PATH": "C:\\Users\\me\\vault",
+                "FAKE_LINUX_PATH": str(vault),
+            }
+            result = _run(vault, "--peek", path=path, extra_env=env)
+            self.assertEqual(0, result.returncode, result.stderr)
+            cli = json.loads(result.stdout)["available"]["cli"]
+            self.assertEqual("ready", cli["status"], cli["diagnostic"])
+            self.assertEqual(str(binary), cli["binary"])
+
+            # Another vault behind the translated path is still refused.
+            env["FAKE_LINUX_PATH"] = str(base)
+            other = _run(vault, "--peek", path=path, extra_env=env)
+            cli = json.loads(other.stdout)["available"]["cli"]
+            self.assertEqual("vault_unverified", cli["status"])
 
     def test_hanging_official_binary_is_killed_by_bounded_probe(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -392,7 +471,7 @@ class DetectTransportTests(unittest.TestCase):
                 "--vault",
                 str(vault),
                 path=path,
-                output="Obsidian 1.12.7",
+                output="Obsidian 1.15.1",
                 log=log,
             )
             self.assertEqual(0, first.returncode, first.stderr)
@@ -558,7 +637,7 @@ class DetectTransportTests(unittest.TestCase):
                 """#!/bin/bash
 /bin/mv "$ATTACK_META" "$ATTACK_HELD"
 /bin/ln -s "$ATTACK_OUTSIDE" "$ATTACK_META"
-printf 'Obsidian 1.12.7\\n'
+printf 'Obsidian 1.15.1\\n'
 """,
                 encoding="utf-8",
             )
@@ -596,7 +675,7 @@ printf 'Obsidian 1.12.7\\n'
                 """#!/bin/bash
 /bin/mv "$ATTACK_VAULT" "$ATTACK_HELD"
 /bin/mkdir "$ATTACK_VAULT"
-printf 'Obsidian 1.12.7\\n'
+printf 'Obsidian 1.15.1\\n'
 """,
                 encoding="utf-8",
             )
