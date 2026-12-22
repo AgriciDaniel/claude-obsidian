@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -42,7 +43,13 @@ spec.loader.exec_module(cp)
 
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
-from test_ollama import SlowDripServer  # noqa: E402
+from test_ollama import (  # noqa: E402
+    FakeAnthropicServer,
+    FakeOllamaServer,
+    GatedScript,
+    SlowDripServer,
+    tree_bytes,
+)
 
 
 class Fail(SystemExit):
@@ -961,7 +968,7 @@ class ProviderResponse:
         return False
 
 
-def test_current_anthropic_profile_and_legacy_payloads():
+def test_current_anthropic_profile_payload():
     captured = []
     def fake_open(request, timeout):
         captured.append(json.loads(request.data))
@@ -971,17 +978,23 @@ def test_current_anthropic_profile_and_legacy_payloads():
     with mock.patch.object(cp, "_open_provider_request", fake_open):
         assert_eq("current profile outputs text after thinking", "Context sentence.",
                   cp.anthropic_api_prefix("KEY", "T", "x" * 2048, "chunk"))
-        cp.anthropic_api_prefix("KEY", "T", "x" * 2048, "chunk",
-                                model="claude-haiku-4-5-20251001")
-    current, legacy = captured
+    [current] = captured
     assert_eq("current model is Haiku 5.5", "claude-haiku-5-5", current["model"])
     assert_eq("current effort is low", {"effort": "low"}, current["output_config"])
     assert_eq("current adaptive output budget", 2048, current["max_tokens"])
     assert_eq("current system is instruction-only", 1, len(current["system"]))
-    assert_eq("legacy system is instruction-only", 1, len(legacy["system"]))
     assert_true("current cache marker uses approximate 512-token threshold", "cache_control" in current["messages"][0]["content"][0])
-    assert_true("legacy profile omits unsupported effort", "output_config" not in legacy)
-    assert_true("legacy keeps larger cache minimum", "cache_control" not in legacy["messages"][0]["content"][0])
+
+
+def test_removed_model_names_the_current_one():
+    for old in ("claude-haiku-4-5-20251001", "claude-haiku-4-5"):
+        result = subprocess.run(
+            [sys.executable, str(HELPER), "--anthropic-model", old, "--peek"],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        assert_eq(f"{old} is refused", cp.EXIT_USAGE, result.returncode)
+        assert_true(f"{old} message names the current model",
+                    "was removed" in result.stderr and "use claude-haiku-5-5" in result.stderr)
 
 
 def test_anthropic_rejects_partial_refusal_and_wrong_content_type():
@@ -1167,7 +1180,7 @@ def test_local_response_schema_and_context_budget_fall_back_safely():
         with mock.patch.object(cp, "_open_provider_request", return_value=ProviderResponse(document)):
             assert_eq("bad local schema rejected", None, cp.ollama_prefix(config,"T","B","C"))
     with mock.patch.object(cp,"_open_provider_request",side_effect=AssertionError("oversized request must not leave")):
-        assert_eq("oversized local page context fails before egress",None,cp.ollama_prefix(config,"T","x"*cp.OLLAMA_REQUEST_MAX_BYTES,"C"))
+        assert_eq("oversized local request fails before egress",None,cp.ollama_prefix(config,"T","B","x"*cp.OLLAMA_REQUEST_MAX_BYTES))
 
 
 def test_model_profile_changes_invalidate_derived_chunks():
@@ -1219,17 +1232,19 @@ def test_cloud_profile_and_legacy_records_invalidate_without_rebuild():
         page.write_text("---\ntitle: Page\n---\nBody.\n", encoding="utf-8")
         with (mock.patch.multiple(cp, VAULT_ROOT=vault, WIKI_DIR=vault/"wiki", META_DIR=vault/".vault-meta", CHUNKS_DIR=vault/".vault-meta/chunks", BM25_INDEX_PATH=vault/".vault-meta/bm25/index.json"),
               mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "unused"}, clear=True),
+              mock.patch.dict(cp.ANTHROPIC_MODEL_PROFILES,
+                              {"fixture-model": {"cache_min_tokens": 512, "max_tokens": 256}}),
               mock.patch.object(cp, "anthropic_api_prefix", return_value="Mock context.")):
             first = cp.process_page(page, allow_egress=True)
             same = cp.process_page(page, allow_egress=True)
             assert_eq("same cloud profile reuses chunks", 1, same["skipped"])
-            changed = cp.process_page(page, allow_egress=True, anthropic_model="claude-haiku-4-5-20251001")
+            changed = cp.process_page(page, allow_egress=True, anthropic_model="fixture-model")
             assert_eq("cloud model change rebuilds derived prefix", 1, len(changed["written"]))
             path = next((vault / ".vault-meta/chunks").glob("*/chunk-000.json"))
             record = json.loads(path.read_text(encoding="utf-8"))
             record.pop("prefix_profile")
             path.write_text(json.dumps(record), encoding="utf-8")
-            legacy = cp.process_page(page, allow_egress=True, anthropic_model="claude-haiku-4-5-20251001")
+            legacy = cp.process_page(page, allow_egress=True, anthropic_model="fixture-model")
             assert_eq("legacy unbound provider record is refreshed", 1, len(legacy["written"]))
 
 
@@ -1638,7 +1653,8 @@ def test_local_provider_failure_stops_remaining_chunk_requests():
                 result = cp.process_page(page, local_ollama=True, ollama_config=config,
                                          provider_budget=budget)
             assert_eq("one invalid local response stops remaining chunk calls", 1, len(calls))
-            assert_true("invalid local response opens operation circuit", budget.failed)
+            assert_true("invalid local response stops its page, not the run",
+                        budget.page_failed and not budget.failed)
             assert_eq("local circuit fallback preserves ready chunks", [], result["written"])
             assert_eq("local ready chunks remain byte identical", before,
                       {path: path.read_bytes() for path in before})
@@ -1846,6 +1862,319 @@ def test_local_outage_preserves_valid_local_records_and_ready_index():
         assert_eq("changed-page preflight failure is reported once", 1,
                   errors.count("preflight unavailable"))
         assert_true("changed-page outage has no byte-budget diagnostic", "byte budget" not in errors)
+
+
+def _pages_vault(folder, pages):
+    """A vault with one wiki page per (name, title, body)."""
+    vault = Path(folder).resolve() / "vault"
+    (vault / "wiki").mkdir(parents=True)
+    (vault / ".obsidian").mkdir()
+    (vault / ".raw").mkdir()
+    for name, title, body in pages:
+        (vault / f"wiki/{name}.md").write_text(f"---\ntitle: {title}\n---\n{body}\n", encoding="utf-8")
+    return vault
+
+
+def _sources(vault):
+    """{page name: set of prefix sources}"""
+    found = {}
+    for raw in _chunk_bytes(vault).values():
+        record = json.loads(raw)
+        found.setdefault(Path(record["page_path"]).stem, set()).add(record["prefix_source"])
+    return found
+
+
+def _run_local(vault, server):
+    return subprocess.run(
+        [sys.executable, str(HELPER), "--vault", str(vault), "--all", "--local-ollama",
+         "--ollama-model", server.model, "--ollama-url", server.url],
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+    )
+
+
+def _generate_requests(server):
+    return [json.loads(body) for _method, path, body in server.requests if path == "/api/generate"]
+
+
+def test_local_long_page_fits_a_stated_context():
+    latin = "A long paragraph about journals and recovery. " * 5000
+    cyrillic = "Длинный абзац о журналах и восстановлении. " * 300
+    with (tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", "tiny:fixture") as server):
+        vault = _pages_vault(folder, [("Latin", "Latin", latin), ("Cyrillic", "Cyrillic", cyrillic)])
+        result = _run_local(vault, server)
+        requests = _generate_requests(server)
+        assert_eq("long pages succeed", 0, result.returncode)
+        assert_eq("every chunk has a model prefix",
+                  {"Latin": {"ollama-local"}, "Cyrillic": {"ollama-local"}}, _sources(vault))
+        for request in requests:
+            needed = cp._local_token_estimate(request["system"] + request["prompt"])
+            if needed + request["options"]["num_predict"] > request["options"]["num_ctx"]:
+                raise Fail("FAIL a request is larger than its own num_ctx")
+        assert_eq("a Latin page always uses the smallest size", {cp.OLLAMA_CONTEXT_SIZES[0]},
+                  {r["options"]["num_ctx"] for r in requests if "u0436" not in r["prompt"]})
+        assert_true("the summary counts model prefixes",
+                    f"Prefixes: {len(requests)} from a model, 0 synthetic" in result.stderr)
+    page = "x" * 100
+    assert_eq("a short page is sent whole", page, cp._local_page_excerpt(page))
+    assert_true("a long page is cut to its opening",
+                latin.startswith(cp._local_page_excerpt(latin)) and len(cp._local_page_excerpt(latin)) > 9000)
+
+
+def test_local_thinking_model_answers_without_reasoning():
+    with (tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("thinker", "tiny:fixture") as server):
+        vault = _pages_vault(folder, [("A", "A", "Alpha."), ("B", "B", "Beta.")])
+        _run_local(vault, server)
+        assert_eq("a thinking model gives prefixes", {"A": {"ollama-local"}, "B": {"ollama-local"}},
+                  _sources(vault))
+        assert_eq("thinking is off in each request", [False, False],
+                  [request["think"] for request in _generate_requests(server)])
+
+
+def test_local_rejected_think_option_is_dropped_once():
+    with (tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("nothink", "tiny:fixture") as server):
+        vault = _pages_vault(folder, [(name, name, f"Body {name}.") for name in "ABC"])
+        result = _run_local(vault, server)
+        assert_eq("the run succeeds without the option", {name: {"ollama-local"} for name in "ABC"},
+                  _sources(vault))
+        assert_eq("only the first request is repeated", [True, False, False, False],
+                  ["think" in request for request in _generate_requests(server)])
+        assert_true("the reason is shown", "rejects the think option" in result.stderr)
+
+
+def test_local_failed_page_does_not_stop_the_others():
+    with (tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", "tiny:fixture") as server):
+        vault = _pages_vault(folder, [("A", "A", "Alpha."), ("B", "TOOLONG", "word " * 2000),
+                                      ("C", "C", "Gamma."), ("D", "TOOLONG", "Delta."), ("E", "E", "Epsilon.")])
+        result = _run_local(vault, server)
+        sources = _sources(vault)
+        assert_eq("only the failed pages are synthetic",
+                  {"A": {"ollama-local"}, "B": {"synthetic"}, "C": {"ollama-local"},
+                   "D": {"synthetic"}, "E": {"ollama-local"}}, sources)
+        assert_eq("a failed page sends one request", 5, len(_generate_requests(server)))
+        assert_eq("fallbacks keep exit 0", 0, result.returncode)
+        assert_true("the cause is named", "over the model's context" in result.stderr)
+        assert_true("the end does not say Done", "Finished with fallbacks." in result.stderr
+                    and "Done." not in result.stderr)
+        assert_true("the summary counts and explains",
+                    re.search(r"Prefixes: 3 from a model, \d+ synthetic \(\d+ the model call failed", result.stderr))
+        again = _run_local(vault, server)
+        assert_eq("the next run tries only the failed pages", 7, len(_generate_requests(server)))
+        assert_eq("the next run succeeds", 0, again.returncode)
+
+
+def test_local_dead_server_stops_after_three_pages():
+    with tempfile.TemporaryDirectory() as folder:
+        vault = _pages_vault(folder, [(name, name, f"Body {name}.") for name in "ABCDEF"])
+        calls = []
+        healthy = _healthy_local_transport([])
+
+        def dies_after_the_check(request, timeout):
+            calls.append(cp.urllib.parse.urlsplit(request.full_url).path)
+            if calls[-1] == "/api/generate":
+                raise cp.urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+            return healthy(request, timeout)
+
+        code, errors = _run_local_cli(vault, dies_after_the_check)
+        assert_eq("a dead server keeps exit 0", 0, code)
+        assert_eq("a dead server is tried for three pages", 3, calls.count("/api/generate"))
+        assert_eq("every page falls back", {name: {"synthetic"} for name in "ABCDEF"}, _sources(vault))
+        assert_true("both reasons are counted",
+                    "0 from a model, 6 synthetic" in errors and "3 not tried after earlier failures" in errors)
+
+
+def test_answer_from_another_model_stops_the_run():
+    config = {"url": "http://127.0.0.1:11434", "model": "tiny:fixture", "digest": LOCAL_DIGEST}
+    for extra in ({"model": "other:fixture"}, {"remote_host": "https://ollama.com"}):
+        budget = cp.ProviderOperationBudget()
+        reply = {"model": "tiny:fixture", "response": "Text.", "done": True, "done_reason": "stop", **extra}
+        with mock.patch.object(cp, "_open_provider_request", return_value=ProviderResponse(reply)):
+            cp.ollama_prefix(config, "T", "B", "C", provider_budget=budget)
+        assert_true(f"identity conflict stops the whole run: {list(extra)}", budget.failed)
+
+
+def test_summary_of_a_synthetic_run_and_help():
+    with tempfile.TemporaryDirectory() as folder:
+        vault = _pages_vault(folder, [("Имя", "Имя страницы Ω", "Текст страницы.")])
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+        result = subprocess.run([sys.executable, str(HELPER), "--vault", str(vault), "--all"],
+                                env=env, capture_output=True, timeout=30, check=False)
+        errors = result.stderr.decode("utf-8")
+        assert_eq("cp1252 console run succeeds", 0, result.returncode)
+        assert_true("non-Latin page name is readable", "wiki/Имя.md" in errors)
+        assert_true("a plain run ends with Done", "\nDone. pages=1" in errors)
+        assert_true("a plain run says that no model was used",
+                    "Prefixes: 0 from a model, 1 synthetic (1 no model selected)" in errors)
+    result = subprocess.run([sys.executable, str(HELPER), "--help"], capture_output=True, text=True,
+                            timeout=20, check=False)
+    assert_true("help lists exit codes", "exit codes:" in result.stdout and "  143  " in result.stdout)
+
+
+def test_request_cost_limit_uses_the_right_prices():
+    output = Decimal("0.50") * 2048
+    assert_eq("short prompt, plain input", (Decimal("0.10") * 1000 + output) / 10**6 * Decimal("1.1"),
+              cp.request_cost_limit("claude-haiku-5-5", 1000, cached=False))
+    assert_eq("short prompt, cache write", (Decimal("0.125") * 100000 + output) / 10**6 * Decimal("1.1"),
+              cp.request_cost_limit("claude-haiku-5-5", 100000, cached=True))
+    assert_eq("long prompt pays the long prices",
+              (Decimal("0.625") * 100001 + Decimal("2.50") * 2048) / 10**6 * Decimal("1.1"),
+              cp.request_cost_limit("claude-haiku-5-5", 100001, cached=True))
+    assert_eq("every model has a price", set(cp.ANTHROPIC_MODEL_PROFILES), set(cp.ANTHROPIC_PRICES))
+
+
+def _paid_script(folder, server):
+    script = GatedScript(folder, "contextual-prefix.py", ANTHROPIC_API_URL=server.url + "/v1/messages")
+    script.env["ANTHROPIC_API_KEY"] = "fixture-not-a-key"
+    return script
+
+
+def test_paid_run_needs_one_approved_plan():
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeAnthropicServer() as server):
+        vault = _pages_vault(directory, [("A", "A", "Private alpha. " * 400), ("B", "B", "Private beta.")])
+        script = _paid_script(folder, server)
+        arguments = ("--vault", str(vault), "--all", "--allow-egress")
+        before = tree_bytes(vault)
+
+        planned = script.run(*arguments)
+        assert_eq("no approval: exit 3", 3, planned.returncode)
+        plan = json.loads(planned.stdout)
+        assert_eq("no approval: zero requests", [], server.requests)
+        assert_eq("no approval: vault unchanged", before, tree_bytes(vault))
+        assert_true("the key is in no output or plan file", all(
+            "fixture-not-a-key" not in text for text in
+            [planned.stdout, planned.stderr, *(path.read_text("utf-8") for path in script.home.rglob("*.json"))]))
+        assert_true("the plan file holds no page text", all(
+            "Private" not in path.read_text("utf-8") for path in script.home.rglob("*.json")))
+
+        refused = script.run_plan(plan["plan_id"])
+        assert_eq("plan without a ticket: exit 3", 3, refused.returncode)
+        script.approve(plan["plan_id"])
+        original = (vault / "wiki/B.md").read_bytes()
+        (vault / "wiki/B.md").write_text("---\ntitle: B\n---\nPrivate gamma.\n", encoding="utf-8")
+        changed = script.run_plan(plan["plan_id"])
+        assert_eq("changed page: exit 4", 4, changed.returncode)
+        assert_true("changed page: reason", "differs from the approved plan" in changed.stdout)
+        other = script.run(*arguments, "--rebuild", "--provider-max-requests", "9", "--plan", plan["plan_id"])
+        assert_eq("changed options: exit 4", 4, other.returncode)
+        assert_eq("refusals send nothing", [], server.requests)
+        (vault / "wiki/B.md").write_bytes(original)
+        assert_eq("refusals change nothing", before, tree_bytes(vault))
+
+        done = script.run_plan(plan["plan_id"])
+        assert_eq("approved run succeeds", 0, done.returncode)
+        assert_eq("approved run sends exactly the planned requests", plan["plan"]["items"], len(server.requests))
+        assert_eq("every prefix is paid", {"A": {"anthropic-api"}, "B": {"anthropic-api"}}, _sources(vault))
+        bill = sum((Decimal("0.125") * len(body) + Decimal("0.50") * 2048) for _m, _p, body in server.requests)
+        limit = Decimal(plan["plan"]["max_cost_usd"])
+        assert_true("the plan's cost is above any possible bill, and close to it",
+                    bill / 10**6 <= limit <= bill / 10**6 * 2 + Decimal("0.01"))
+        total = len(server.requests)
+        assert_eq("used plan: exit 4", 4, script.run_plan(plan["plan_id"]).returncode)
+        again = script.run(*arguments)
+        assert_eq("nothing left to send: no approval needed", 0, again.returncode)
+        assert_eq("used plan and empty run send nothing", total, len(server.requests))
+
+
+def test_paid_run_refuses_early_and_respects_budgets():
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeAnthropicServer() as server):
+        vault = _pages_vault(directory, [(name, name, f"Body {name}.") for name in "ABC"])
+        script = _paid_script(folder, server)
+        arguments = ("--vault", str(vault), "--all", "--allow-egress")
+        for key in (None, "", "two words", "line\nbreak"):
+            script.env.pop("ANTHROPIC_API_KEY", None)
+            if key is not None:
+                script.env["ANTHROPIC_API_KEY"] = key
+            result = script.run(*arguments)
+            assert_eq(f"unusable key {key!r}: exit 2", 2, result.returncode)
+            assert_true("unusable key: clear message", "needs ANTHROPIC_API_KEY" in result.stderr)
+        assert_eq("unusable key: no plan is made", [], list(script.home.iterdir()))
+        assert_true("unusable key: vault unchanged", not (vault / ".vault-meta").exists())
+
+        script.env["ANTHROPIC_API_KEY"] = "fixture-not-a-key"
+        for free in (("--peek",), ("--no-llm",)):
+            assert_eq(f"{free[0]} needs no approval", 0, script.run(*arguments, *free).returncode)
+        assert_eq("free runs make no plan", [], list(script.home.iterdir()))
+
+        plan = json.loads(script.run(*arguments, "--provider-max-requests", "2").stdout)
+        assert_eq("the plan counts only what the budget allows", 2, plan["plan"]["items"])
+        script.approve(plan["plan_id"])
+        done = script.run_plan(plan["plan_id"])
+        assert_eq("budget run sends two requests", 2, len(server.requests))
+        assert_true("the page over the budget is explained",
+                    "1 synthetic (1 over the request or byte budget)" in done.stderr)
+
+
+def test_remote_ollama_run_needs_an_approved_plan():
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", "tiny:fixture") as server):
+        vault = _pages_vault(directory, [("A", "A", "Alpha."), ("B", "B", "Beta.")])
+        script = GatedScript(folder, "contextual-prefix.py")
+        # 0.0.0.0 reaches a server on 127.0.0.1, but is not one of the local names.
+        url = server.url.replace("127.0.0.1", "0.0.0.0")
+        arguments = ("--vault", str(vault), "--all", "--local-ollama", "--ollama-model", "tiny:fixture",
+                     "--ollama-url", url, "--allow-remote-ollama")
+        before = tree_bytes(vault)
+        planned = script.run(*arguments)
+        plan = json.loads(planned.stdout)
+        assert_eq("remote server: exit 3", 3, planned.returncode)
+        assert_eq("remote server: not contacted", [], server.requests)
+        assert_eq("remote server: vault unchanged", before, tree_bytes(vault))
+        assert_eq("remote server: free, two requests, named",
+                  ("0", 2, url[7:]), (plan["plan"]["max_cost_usd"], plan["plan"]["items"], plan["plan"]["target"]))
+        script.approve(plan["plan_id"])
+        assert_eq("approved remote run succeeds", 0, script.run_plan(plan["plan_id"]).returncode)
+        assert_eq("approved remote run sends two requests", 2, len(_generate_requests(server)))
+        total = len(server.requests)
+        assert_eq("used plan: exit 4", 4, script.run_plan(plan["plan_id"]).returncode)
+        assert_eq("nothing left to send: exit 0", 0, script.run(*arguments).returncode)
+        assert_eq("neither contacts the server", total, len(server.requests))
+
+        local = script.run(*arguments[:-3], "--ollama-url", server.url, "--allow-remote-ollama", "--rebuild")
+        assert_eq("a local server needs no approval", 0, local.returncode)
+
+
+def test_page_changed_after_the_approval_is_not_sent():
+    with (tempfile.TemporaryDirectory() as directory, FakeAnthropicServer() as server):
+        vault = _pages_vault(directory, [("A", "A", "Alpha."), ("B", "B", "Beta.")])
+        saved = {name: getattr(cp, name) for name in
+                 ("VAULT_ROOT", "WIKI_DIR", "META_DIR", "CHUNKS_DIR", "BM25_INDEX_PATH")}
+        real = cp.authorize_provider_run
+
+        def approve_then_edit(args, pages):
+            with mock.patch.object(cp.approval_gate, "gate_or_exit"):
+                approval = real(args, pages)
+            (vault / "wiki/B.md").write_text("---\ntitle: B\n---\nUnapproved text.\n", encoding="utf-8")
+            return approval
+
+        errors = io.StringIO()
+        try:
+            with (mock.patch.object(cp, "authorize_provider_run", approve_then_edit),
+                  mock.patch.object(cp, "ANTHROPIC_API_URL", server.url + "/v1/messages"),
+                  mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}),
+                  mock.patch.object(sys, "argv", [str(HELPER), "--vault", str(vault), "--all", "--allow-egress"]),
+                  contextlib.redirect_stderr(errors)):
+                assert_eq("the run finishes", 0, cp.main())
+        finally:
+            for name, value in saved.items():
+                setattr(cp, name, value)
+        assert_eq("only the approved page is sent", 1, len(server.requests))
+        assert_true("the new text is not sent", b"Unapproved" not in server.requests[0][2])
+        assert_eq("the changed page is synthetic", {"A": {"anthropic-api"}, "B": {"synthetic"}}, _sources(vault))
+        assert_true("the reason is shown", "1 page changed after the approval" in errors.getvalue())
+
+    args = SimpleNamespace(peek=False, no_llm=False, allow_egress=True, local_ollama=False)
+    with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}):
+        try:
+            cp.process_selection(args, [])
+        except RuntimeError:
+            print("OK   a paid selection without an approval is refused")
+        else:
+            raise Fail("FAIL a paid selection ran without an approval")
 
 
 def test_provider_request_deadline_bounds_slow_drip():
@@ -2114,7 +2443,8 @@ def main():
     test_removed_cli_and_old_synthetic_profiles_regenerate()
     test_cli_peek_and_no_llm_override_never_call_any_provider()
     test_cloud_profile_and_legacy_records_invalidate_without_rebuild()
-    test_current_anthropic_profile_and_legacy_payloads()
+    test_current_anthropic_profile_payload()
+    test_removed_model_names_the_current_one()
     test_anthropic_rejects_partial_refusal_and_wrong_content_type()
     test_local_preflight_and_generation_are_explicit_and_bounded()
     test_local_endpoint_and_model_policy_reject_before_any_request()
@@ -2146,6 +2476,18 @@ def main():
     test_parse_frontmatter_accepts_crlf()
     test_local_outage_preserves_valid_local_records_and_ready_index()
     test_provider_request_deadline_bounds_slow_drip()
+    test_local_long_page_fits_a_stated_context()
+    test_local_thinking_model_answers_without_reasoning()
+    test_local_rejected_think_option_is_dropped_once()
+    test_local_failed_page_does_not_stop_the_others()
+    test_local_dead_server_stops_after_three_pages()
+    test_answer_from_another_model_stops_the_run()
+    test_summary_of_a_synthetic_run_and_help()
+    test_request_cost_limit_uses_the_right_prices()
+    test_paid_run_needs_one_approved_plan()
+    test_paid_run_refuses_early_and_respects_budgets()
+    test_remote_ollama_run_needs_an_approved_plan()
+    test_page_changed_after_the_approval_is_not_sent()
     print("\nAll contextual-prefix tests passed.")
 
 

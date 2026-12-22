@@ -56,16 +56,26 @@ other writer; a busy vault fails closed instead of publishing a partial index.
 ## Contextual-prefix privacy
 
 Synthetic prefixes use only local frontmatter and page text. The explicit
-Anthropic API profile can send page bodies off-machine and requires the user's
-consent plus `--allow-egress` and a configured API key. There is no Claude CLI
-generation tier or ambient subprocess fallback. Never infer consent from an
-API key or installed binary. Preview the scope first and state which provider
-will receive what data. Paid or remote prefix generation is a separate step
-that the user approves on its own; a request to build, query, or rerank does
-not approve it.
+Anthropic API profile costs money and sends page bodies off-machine. It needs
+`--allow-egress`, a configured API key, and a person's approval of one plan.
+Prefixes from a remote Ollama server need `--allow-remote-ollama` and the same
+approval. A request to build, query, or rerank does not approve either one, and
+neither does an API key or an answer in chat. There is no Claude CLI generation
+tier or ambient subprocess fallback.
 
-Remote Ollama endpoints also require explicit approval and
-`--allow-remote-ollama`; the default reranker accepts localhost only.
+1. Run the script with the flag. It sends nothing, prints a plan as JSON, and
+   exits 3. When no page needs a request it finishes with exit 0 instead.
+2. Show the user the plan: provider, pages, requests, and highest cost.
+3. Run the `approval_gate.py run PLAN_ID` command it prints, alone and
+   unchanged. The host asks the user.
+4. If that is refused, stop. Pass on the printed `approve` command for the
+   user's own terminal window; a `!` command does not work.
+5. After the approved run, rebuild the index with `bm25-index.py build`.
+
+The reranker accepts localhost only unless `--allow-remote-ollama` is given. It
+sends the query and its candidate passages to that server for one search, at no
+cost and without this approval step, so use the flag only when the user asked
+for that server.
 
 Local model prefixes are a separate explicit option. Use an already installed
 exact `name:tag`; no server is started and no model is installed or pulled:

@@ -17,14 +17,10 @@ High score = the page points at many things, is pointed at by few, and
 has been touched recently. That is a vault frontier page. Low or
 negative score = hub / integrated page.
 
-Feature-gated opt-in: autoresearch only invokes this when DragonScale
-setup is detected. Safe to run standalone even without DragonScale set
-up (reads wiki/ only; never writes).
+Optional: no skill calls this script. It is safe to run without DragonScale
+setup, because it reads wiki/ and never writes.
 
-This script is intentionally stdout-only. There is no `--report PATH`
-equivalent to `tiling-check.py --report` because the helper is small
-enough to pipe directly (`./scripts/boundary-score.py --json | jq ...`)
-and keeping it read-only removes a write-path attack surface.
+The report goes to stdout only.
 
 Usage:
   boundary-score.py --vault PATH            # select a vault explicitly

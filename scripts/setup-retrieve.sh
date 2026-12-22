@@ -22,8 +22,16 @@ Usage: scripts/setup-retrieve.sh [--vault PATH] [--check] [--apply]
        [--no-llm|--allow-egress] [--rebuild] [--allow-remote-ollama]
 
 Default is a read-only synthetic-prefix preview. --apply builds vault-scoped
-chunks and BM25 state. Sending page text to a model requires the explicit
---allow-egress flag. Remote Ollama use requires --allow-remote-ollama.
+chunks and BM25 state with synthetic prefixes.
+
+Paid prefixes (--allow-egress) and a remote Ollama server
+(--allow-remote-ollama) need a person's approval in the middle, so this script
+does not run them. With --apply it changes nothing, prints the commands to run
+in order, and exits 2.
+
+Exit codes: 0 done, 2 usage error or an approval is needed, 3 a product helper
+is missing. Other codes come from contextual-prefix.py, bm25-index.py or
+retrieve.py; see their --help.
 EOF
 }
 
@@ -94,6 +102,34 @@ if $CHECK; then
   exit 0
 fi
 
+# The approved plan restarts only contextual-prefix.py. If this script went on by
+# itself, it would build an index from chunks without the approved prefixes.
+print_approval_steps() {
+  local scripts extra=""
+  scripts="$(printf '%q' "$PLUGIN_ROOT/scripts")"
+  $REBUILD && extra=" --rebuild"
+  echo "Run these commands in order:"
+  if $ALLOW_EGRESS; then
+    printf '  1. python3 %s/contextual-prefix.py --vault %q --all --allow-egress%s\n' \
+      "$scripts" "$VAULT" "$extra"
+  else
+    printf '  1. python3 %s/contextual-prefix.py --vault %q --all --local-ollama --ollama-model NAME:TAG --ollama-url URL --allow-remote-ollama%s\n' \
+      "$scripts" "$VAULT" "$extra"
+  fi
+  echo "     It prints a plan and exits 3 with nothing sent. If no page needs a"
+  echo "     request, it finishes with exit 0: go to step 3."
+  echo "  2. The approval_gate.py run command from that plan, after a person approves."
+  printf '  3. python3 %s/bm25-index.py --vault %q build\n' "$scripts" "$VAULT"
+}
+
+if $APPLY && { $ALLOW_EGRESS || $ALLOW_REMOTE_OLLAMA; }; then
+  {
+    echo "Nothing was changed or sent: this run needs a person's approval."
+    print_approval_steps
+  } >&2
+  exit 2
+fi
+
 prefix_args=(--vault "$VAULT" --all)
 $NO_LLM && prefix_args+=(--no-llm)
 $ALLOW_EGRESS && prefix_args+=(--allow-egress)
@@ -101,6 +137,11 @@ $REBUILD && prefix_args+=(--rebuild)
 
 if ! $APPLY; then
   python3 "$PLUGIN_ROOT/scripts/contextual-prefix.py" "${prefix_args[@]}" --peek
+  if $ALLOW_EGRESS || $ALLOW_REMOTE_OLLAMA; then
+    echo "Dry run only."
+    print_approval_steps
+    exit 0
+  fi
   echo "Dry run only. Repeat with --apply to write derived retrieval state."
   exit 0
 fi
@@ -118,7 +159,5 @@ if [ "$doc_count" -eq 0 ]; then
   exit 0
 fi
 
-retrieve_args=(--vault "$VAULT" "wiki" --top 1 --no-rerank)
-$ALLOW_REMOTE_OLLAMA && retrieve_args+=(--allow-remote-ollama)
-python3 "$PLUGIN_ROOT/scripts/retrieve.py" "${retrieve_args[@]}" >/dev/null
+python3 "$PLUGIN_ROOT/scripts/retrieve.py" --vault "$VAULT" "wiki" --top 1 --no-rerank >/dev/null
 echo "Retrieval state built successfully."

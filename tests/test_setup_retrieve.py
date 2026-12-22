@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -86,6 +87,43 @@ class SetupRetrieveTests(unittest.TestCase):
             stdout = result.stdout.decode("utf-8")
             self.assertIn(f"Vault: {vault.resolve()}", stdout)
             self.assertIn("not built yet", stdout)
+
+    def test_apply_with_paid_or_remote_prefixes_only_prints_the_steps(self) -> None:
+        for flag, needed in (
+            ("--allow-egress", "--all --allow-egress --rebuild"),
+            ("--allow-remote-ollama", "--ollama-url URL --allow-remote-ollama --rebuild"),
+        ):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as directory:
+                vault = self.make_vault(Path(directory))
+                result = self.invoke("--vault", str(vault), "--apply", "--rebuild", flag)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertFalse((vault / ".vault-meta").exists())
+                self.assertIn("needs a person's approval", result.stderr)
+                steps = [line for line in result.stderr.splitlines() if "python3 " in line]
+                self.assertEqual(2, len(steps))
+                self.assertIn(needed, steps[0])
+                # The printed commands must work for a path with spaces.
+                first, last = (shlex.split(step)[1:] for step in steps)
+                self.assertEqual(
+                    ["python3", str(ROOT / "scripts/contextual-prefix.py"), "--vault",
+                     str(vault.resolve()), "--all"], first[:5])
+                self.assertEqual(
+                    ["python3", str(ROOT / "scripts/bm25-index.py"), "--vault",
+                     str(vault.resolve()), "build"], last)
+                self.assertLess(result.stderr.index("contextual-prefix.py"),
+                                result.stderr.index("approval_gate.py run"))
+                self.assertLess(result.stderr.index("approval_gate.py run"),
+                                result.stderr.index("bm25-index.py"))
+
+    def test_preview_with_paid_prefixes_does_not_suggest_apply(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.make_vault(Path(directory))
+            result = self.invoke("--vault", str(vault), "--allow-egress")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("Dry run only.", result.stdout)
+            self.assertIn("approval_gate.py run", result.stdout)
+            self.assertNotIn("Repeat with --apply", result.stdout)
+            self.assertFalse((vault / ".vault-meta").exists())
 
     def test_egress_flags_are_mutually_exclusive(self) -> None:
         result = self.invoke("--no-llm", "--allow-egress")

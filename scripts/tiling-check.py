@@ -5,15 +5,14 @@ Computes per-page embeddings via a local ollama instance and reports
 candidate duplicate page pairs. Read-only; never modifies wiki pages.
 
 Security model:
-- Defaults to http://127.0.0.1:11434. Remote ollama endpoints require
-  --allow-remote-ollama explicitly (vault bodies are POSTed as embedding
-  input; a hostile env var would otherwise exfiltrate content).
+- Defaults to http://127.0.0.1:11434. A remote ollama endpoint requires
+  --allow-remote-ollama and a person's approval of one exact plan
+  (scripts/approval_gate.py), because page text leaves the machine. The first
+  run prints the plan and exits 3 with nothing sent.
 - Rejects symlinked page files to prevent escape outside the vault root.
 
-Feature-gated: exits 10 if ollama is unreachable or 11 if the embedding
-model is not pulled, so the calling skill can no-op gracefully. Exits 0
-on success. Exit 3 on cache corruption, 12 on unproved or incomplete local
-embedding work, and 2 on usage error.
+A page over the model's context window is not embedded. The report lists it as
+not checked, and the run goes on. Exit codes: see --help.
 
 Concurrency:
 - Embedding work runs without holding the vault-wide mutation lock.
@@ -26,7 +25,7 @@ Usage:
   tiling-check.py                      # report is stdout-only
   tiling-check.py --rebuild-cache      # ignore cached embeddings
   tiling-check.py --peek               # structured diagnostics; no compute
-  tiling-check.py --allow-remote-ollama # accept non-localhost OLLAMA_URL
+  tiling-check.py --allow-remote-ollama # plan a run on a non-localhost OLLAMA_URL
 """
 
 from __future__ import annotations
@@ -61,7 +60,10 @@ MAX_EMBEDDING_DIMENSIONS = 65_536
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
+if str(PLUGIN_ROOT / "scripts") not in sys.path:
+    sys.path.append(str(PLUGIN_ROOT / "scripts"))
 
+import approval_gate
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
@@ -71,6 +73,7 @@ from claude_obsidian.ollama import (
     OllamaLocalProofError,
     OllamaModelUnavailable,
     format_safe_error,
+    http_error_text,
     is_local_ollama_url,
     normalize_model_digest,
     normalize_ollama_url,
@@ -112,8 +115,21 @@ EXIT_SCALE_EXCEEDED = 4
 EXIT_NO_OLLAMA = 10
 EXIT_NO_MODEL = 11
 EXIT_INCOMPLETE = 12
+EXIT_CODES_HELP = """\
+exit codes:
+  0   report complete; pages over the model's context are listed as not checked
+  2   usage error
+  3   tiling cache is corrupt or cannot be written; or, when stdout holds JSON
+      with "status": "approval_required", a person has to approve the plan first
+  4   too many pages; or, when stdout holds JSON with "status": "refused", the
+      plan is unknown, expired, used, or does not match the pages any more
+  10  Ollama is not reachable
+  11  the embedding model is not pulled
+  12  the server did not prove a local model, or embedding stopped early; the
+      report is provisional and the earlier cache is kept
+"""
 
-FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
+FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 TYPE_RE = re.compile(r"^type:\s*(\S+)", re.MULTILINE)
 
 
@@ -357,15 +373,14 @@ def validate_cache_document(data: Any) -> dict:
     return data
 
 
-def load_cache(current_model: str, current_digest: str) -> dict:
-    empty = {
-        "version": 2,
-        "model": current_model,
-        "digest": current_digest,
-        "embeddings": {},
-    }
+def empty_cache(model: str, digest: str) -> dict:
+    return {"version": 2, "model": model, "digest": digest, "embeddings": {}}
+
+
+def read_cache_document() -> dict | None:
+    """Return the validated cache document, None without one, or exit 3."""
     if not CACHE_PATH.exists() and not CACHE_PATH.is_symlink():
-        return empty
+        return None
     confinement_root = _confinement_root_for(CACHE_PATH)
     if confinement_root is None:
         log("ERR: cache read failed: cache path is outside the selected vault")
@@ -385,6 +400,14 @@ def load_cache(current_model: str, current_digest: str) -> dict:
     except ValueError as exc:
         log(f"ERR: cache schema invalid: {exc}")
         sys.exit(EXIT_CACHE_CORRUPT)
+    return data
+
+
+def load_cache(current_model: str, current_digest: str) -> dict:
+    empty = empty_cache(current_model, current_digest)
+    data = read_cache_document()
+    if data is None:
+        return empty
     if data["version"] == 1:
         log("INFO: valid legacy tiling cache has no model digest; treating it as a miss")
         return empty
@@ -490,18 +513,153 @@ def included(path: Path, fm: dict) -> tuple[bool, str]:
     return True, "included"
 
 
+class PageOverContext(Exception):
+    """The page has more text than the embedding model can read."""
+
+
 def embed(text: str, model: str, url: str, *, proof: dict | None = None) -> list[float]:
-    data = _http_post_json(
-        f"{url}/api/embeddings",
-        {"model": model, "prompt": text},
-        EMBED_TIMEOUT_SEC,
-    )
+    """Embed one whole page. ``truncate`` is off: a vector of only the start of a
+    page would look like a complete check.
+    https://docs.ollama.com/api/embed.md (checked 2026-12-22)
+    """
+    try:
+        data = _http_post_json(
+            f"{url}/api/embed",
+            {"model": model, "input": text, "truncate": False},
+            EMBED_TIMEOUT_SEC,
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 413 or "context length" in http_error_text(exc).lower():
+            raise PageOverContext from exc
+        raise
     if proof is not None:
         validate_model_response(data, proof)
-    emb = data.get("embedding")
-    if not valid_embedding_vector(emb):
+    embeddings = data.get("embeddings")
+    if (
+        not isinstance(embeddings, list)
+        or len(embeddings) != 1
+        or not valid_embedding_vector(embeddings[0])
+    ):
         raise RuntimeError("ollama returned an invalid embedding vector")
-    return emb
+    return embeddings[0]
+
+
+def eligible_pages(candidates: list[Path], skipped_counts: dict[str, int]):
+    """Yield (vault path, body) for each page to compare, and count the others."""
+    def skip(reason: str) -> None:
+        skipped_counts[reason] = skipped_counts.get(reason, 0) + 1
+
+    for md in candidates:
+        # Symlink and vault-root guards must run BEFORE reading bytes so a
+        # hostile symlink or FIFO cannot cause off-vault content to be read or
+        # POSTed to the embedding endpoint.
+        if md.is_symlink():
+            skip("symlink")
+            continue
+        if not md.is_relative_to(VAULT_ROOT):
+            skip("escapes vault")
+            continue
+        try:
+            raw_md = read_confined_regular_bytes(
+                VAULT_ROOT, md, limit=MAX_BODY_BYTES
+            )
+        except ValueError:
+            skip("too_large")
+            continue
+        if raw_md is None:
+            skip("escapes vault")
+            continue
+        try:
+            text = raw_md.decode("utf-8")
+        except UnicodeDecodeError:
+            skip("read_error")
+            continue
+        fm, body = parse_frontmatter(text)
+        ok, reason = included(md, fm)
+        if not ok:
+            skip(reason)
+            continue
+        yield md.relative_to(VAULT_ROOT).as_posix(), body
+
+
+def authorize_remote_run(
+    candidates: list[Path], rebuild: bool, ollama_url: str, model: str, plan_id: str | None
+) -> tuple[dict[str, str], dict | None]:
+    """The one place that decides whether page text may go to a remote server.
+
+    Returns the approved pages as {path: body hash} and the model identity of
+    the cache they were compared with. Without a valid approval it prints the
+    plan and exits before any request or write. No page to send, no approval.
+    """
+    cache = None if rebuild else read_cache_document()
+    aliases = (model,) if ":" in model else (model, f"{model}:latest")
+    identity = None
+    if cache is not None and cache["version"] == 2 and cache["model"] in aliases:
+        identity = {
+            "model": cache["model"],
+            "digest": normalize_model_digest(cache["digest"]),
+        }
+    to_send: dict[str, str] = {}
+    size = 0
+    for rel, body in eligible_pages(candidates, {}):
+        entry = cache["embeddings"].get(rel) if identity else None
+        if entry and entry["hash"] == body_hash(body, identity["model"], identity["digest"]):
+            continue
+        to_send[rel] = body_hash(body, "")
+        size += len(body.encode("utf-8"))
+    if not to_send:
+        return to_send, identity
+    for rel in to_send:
+        log(f"  in the plan: {rel}")
+    details = [
+        f"model: {model}",
+        f"pages: {len(to_send)} from vault folder {VAULT_ROOT.name}",
+        f"sent: the full text of each page without its properties, {size} bytes in all",
+    ]
+    if ollama_url.startswith("http://"):
+        details.append("connection: http, not encrypted")
+    approval_gate.gate_or_exit(
+        plan_id,
+        app="claude-obsidian",
+        action="embed pages on a remote Ollama server",
+        target=urllib.parse.urlsplit(ollama_url).netloc,
+        items=len(to_send),
+        max_cost_usd="0",
+        details=details,
+        params={
+            "vault": str(VAULT_ROOT),
+            "url": ollama_url,
+            "model": model,
+            "rebuild_cache": rebuild,
+        },
+        inputs={"pages": "\n".join(f"{rel}\t{item}" for rel, item in to_send.items())},
+    )
+    return to_send, identity
+
+
+def prove_server(ollama_url: str, model: str) -> tuple[int, dict | None]:
+    """Return (exit code, proved model identity). No page text is sent."""
+    if not detect_ollama(ollama_url):
+        log(f"ollama not reachable at {ollama_url}; skipping tiling check")
+        return EXIT_NO_OLLAMA, None
+    if not detect_model(ollama_url, model):
+        log(f"model '{model}' not pulled; run: ollama pull {model}")
+        return EXIT_NO_MODEL, None
+    try:
+        return EXIT_OK, local_model_proof(ollama_url, model)
+    except OllamaModelUnavailable:
+        log(f"model '{model}' not pulled; run: ollama pull {model}")
+        return EXIT_NO_MODEL, None
+    except (
+        OllamaLocalProofError,
+        http.client.HTTPException,
+        OSError,
+        RecursionError,
+        UnicodeError,
+        ValueError,
+    ) as exc:
+        log(f"ERR: local model proof failed: {type(exc).__name__}: {exc}")
+        return EXIT_INCOMPLETE, None
 
 
 def run_check(
@@ -509,6 +667,7 @@ def run_check(
     report_path: Path | None,
     ollama_url: str,
     model: str,
+    plan_id: str | None = None,
 ) -> int:
     if report_path is not None:
         log(
@@ -521,40 +680,42 @@ def run_check(
     except ThresholdValidationError as exc:
         log(f"ERR: invalid tiling thresholds: {exc}")
         return EXIT_USAGE
-    if not detect_ollama(ollama_url):
-        log(f"ollama not reachable at {ollama_url}; skipping tiling check")
-        return EXIT_NO_OLLAMA
-    if not detect_model(ollama_url, model):
-        log(f"model '{model}' not pulled; run: ollama pull {model}")
-        return EXIT_NO_MODEL
+    candidates = sorted(WIKI_DIR.rglob("*.md"))
+    scale_n = len(candidates)
+    if scale_n > SCALE_HARD_FAIL_PAGES:
+        log(f"ERR: {scale_n} pages exceed hard-fail limit {SCALE_HARD_FAIL_PAGES}")
+        return EXIT_SCALE_EXCEEDED
+    if scale_n > SCALE_WARN_PAGES:
+        log(f"WARN: {scale_n} pages; cold-cache embed will issue ~{scale_n} POSTs to ollama")
 
-    try:
-        proof = local_model_proof(ollama_url, model)
-    except OllamaModelUnavailable:
-        log(f"model '{model}' not pulled; run: ollama pull {model}")
-        return EXIT_NO_MODEL
-    except (
-        OllamaLocalProofError,
-        http.client.HTTPException,
-        OSError,
-        RecursionError,
-        UnicodeError,
-        ValueError,
-    ) as exc:
-        log(f"ERR: local model proof failed: {type(exc).__name__}: {exc}")
-        return EXIT_INCOMPLETE
-    resolved_model = proof["model"]
-    digest = proof["digest"]
+    approved: dict[str, str] | None = None
+    cached_identity = None
+    if not _is_local_url(ollama_url):
+        approved, cached_identity = authorize_remote_run(
+            candidates, rebuild, ollama_url, model, plan_id
+        )
+    if approved is not None and not approved:
+        # Nothing to send: compare the cached vectors without a request.
+        log("no page needs a new embedding; the remote server was not contacted")
+        proof = cached_identity
+    else:
+        code, proof = prove_server(ollama_url, model)
+        if code != EXIT_OK:
+            return code
+        if cached_identity is not None and proof != cached_identity:
+            log(
+                "ERR: the server now has another build of this model, so every page "
+                "would have to be sent, more than the approved plan. No page text was "
+                "sent. Run again with --rebuild-cache"
+            )
+            return EXIT_INCOMPLETE
+    resolved_model = proof["model"] if proof else model
+    digest = proof["digest"] if proof else ""
 
     cache: dict[str, Any] = (
         load_cache(resolved_model, digest)
-        if not rebuild
-        else {
-            "version": 2,
-            "model": resolved_model,
-            "digest": digest,
-            "embeddings": {},
-        }
+        if proof and not rebuild
+        else empty_cache(resolved_model, digest)
     )
     expected_dimensions = next(
         (
@@ -565,7 +726,6 @@ def run_check(
     )
 
     pages: list[tuple[str, list[float]]] = []
-    scanned = 0
     computed = 0
     cached_hits = 0
     skipped_counts: dict[str, int] = {}
@@ -573,47 +733,9 @@ def run_check(
     # One provider failure opens a circuit for the whole run: no further page
     # body is sent, cached vectors still count, and the run is incomplete.
     provider_failed = False
+    not_checked: list[tuple[str, str]] = []
 
-    candidates = sorted(WIKI_DIR.rglob("*.md"))
-    scale_n = len(candidates)
-    if scale_n > SCALE_HARD_FAIL_PAGES:
-        log(f"ERR: {scale_n} pages exceed hard-fail limit {SCALE_HARD_FAIL_PAGES}")
-        return EXIT_SCALE_EXCEEDED
-    if scale_n > SCALE_WARN_PAGES:
-        log(f"WARN: {scale_n} pages; cold-cache embed will issue ~{scale_n} POSTs to ollama")
-
-    for md in candidates:
-        scanned += 1
-        # Symlink and vault-root guards must run BEFORE reading bytes so a
-        # hostile symlink or FIFO cannot cause off-vault content to be read or
-        # POSTed to the embedding endpoint.
-        if md.is_symlink():
-            skipped_counts["symlink"] = skipped_counts.get("symlink", 0) + 1
-            continue
-        if not md.is_relative_to(VAULT_ROOT):
-            skipped_counts["escapes vault"] = skipped_counts.get("escapes vault", 0) + 1
-            continue
-        try:
-            raw_md = read_confined_regular_bytes(
-                VAULT_ROOT, md, limit=MAX_BODY_BYTES
-            )
-        except ValueError:
-            skipped_counts["too_large"] = skipped_counts.get("too_large", 0) + 1
-            continue
-        if raw_md is None:
-            skipped_counts["escapes vault"] = skipped_counts.get("escapes vault", 0) + 1
-            continue
-        try:
-            text = raw_md.decode("utf-8")
-        except UnicodeDecodeError:
-            skipped_counts["read_error"] = skipped_counts.get("read_error", 0) + 1
-            continue
-        fm, body = parse_frontmatter(text)
-        ok, reason = included(md, fm)
-        if not ok:
-            skipped_counts[reason] = skipped_counts.get(reason, 0) + 1
-            continue
-        rel = md.relative_to(VAULT_ROOT).as_posix()
+    for rel, body in eligible_pages(candidates, skipped_counts):
         live_paths.add(rel)
         h = body_hash(body, resolved_model, digest)
         entry = cache["embeddings"].get(rel)
@@ -626,9 +748,16 @@ def run_check(
                 skipped_counts.get("provider_circuit_open", 0) + 1
             )
             continue
+        if approved is not None and approved.get(rel) != body_hash(body, ""):
+            not_checked.append((rel, "changed after the approval"))
+            continue
         failure = None
         try:
             emb = embed(body, resolved_model, ollama_url, proof=proof)
+        except PageOverContext:
+            log(f"WARN: {rel} is over the model's context window; not checked")
+            not_checked.append((rel, "over the model's context window"))
+            continue
         except (OllamaLocalProofError, *OLLAMA_TRANSPORT_ERRORS, ValueError) as exc:
             failure = format_safe_error(exc)
         else:
@@ -660,11 +789,12 @@ def run_check(
         orphans = [k for k in cache["embeddings"] if k not in live_paths]
         for k in orphans:
             del cache["embeddings"][k]
-        try:
-            save_cache(cache)
-        except (OSError, TransactionError) as exc:
-            log(f"ERR: cache write failed: {exc}")
-            return EXIT_CACHE_CORRUPT
+        if proof:
+            try:
+                save_cache(cache)
+            except (OSError, TransactionError) as exc:
+                log(f"ERR: cache write failed: {exc}")
+                return EXIT_CACHE_CORRUPT
 
     review = thresholds["bands"]["review"]
     error_ = thresholds["bands"]["error"]
@@ -695,13 +825,15 @@ def run_check(
     out_lines.append(
         f"- status: {status}"
         + (" (provisional; prior cache preserved)" if incomplete else "")
+        + (f"; pages not checked: {len(not_checked)}" if not_checked else "")
     )
     out_lines.append(f"- model: {resolved_model}")
     out_lines.append(f"- ollama_url: {ollama_url}")
     out_lines.append(f"- thresholds: error>={error_}, review={review}-{error_}")
     out_lines.append(f"- calibrated: {thresholds.get('calibrated', False)}"
                      + (" (using uncalibrated defaults)" if not thresholds.get("calibrated") else ""))
-    out_lines.append(f"- pages scanned: {scanned}; embedded: {len(pages)}; skipped: {sum(skipped_counts.values())}")
+    out_lines.append(f"- pages scanned: {scale_n}; embedded: {len(pages)}; "
+                     f"skipped: {sum(skipped_counts.values())}; not checked: {len(not_checked)}")
     if skipped_counts:
         out_lines.append("- skipped reasons: " + ", ".join(f"{k}={v}" for k, v in sorted(skipped_counts.items())))
     out_lines.append(f"- cache hits: {cached_hits}; recomputed: {computed}; orphans pruned: {len(orphans)}")
@@ -721,6 +853,11 @@ def run_check(
     else:
         for sim, a, b in reviews:
             out_lines.append(f"- `{sim:.4f}` {a} -- {b}")
+    if not_checked:
+        out_lines.append("")
+        out_lines.append("## Not checked")
+        out_lines.append("")
+        out_lines.extend(f"- {rel}: {reason}" for rel, reason in not_checked)
     report = "\n".join(out_lines) + "\n"
 
     print(report)
@@ -806,7 +943,11 @@ def cmd_peek(ollama_url: str, model: str) -> int:
 
 def main(argv: list[str]) -> int:
     force_utf8_stdio()
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(
+        description="Report pages that may be duplicates, by embedding similarity.",
+        epilog=EXIT_CODES_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("--vault", help="Explicit vault root")
     p.add_argument(
         "--report",
@@ -817,7 +958,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--rebuild-cache", action="store_true")
     p.add_argument("--peek", action="store_true")
     p.add_argument("--allow-remote-ollama", action="store_true",
-                   help="allow OLLAMA_URL env override pointing outside localhost")
+                   help="allow OLLAMA_URL to point outside localhost; a person has to "
+                   "approve the plan that the first run prints")
+    approval_gate.add_plan_argument(p)
     p.add_argument("--model", default=DEFAULT_MODEL)
     args = p.parse_args(argv)
     if not configure_vault(args.vault):
@@ -848,7 +991,7 @@ def main(argv: list[str]) -> int:
         log(
             f"ERR: OLLAMA_URL={raw_url!r} is not localhost. "
             "Vault content would be POSTed to a non-local host. "
-            "Pass --allow-remote-ollama to override."
+            "Pass --allow-remote-ollama to plan such a run for approval."
         )
         return EXIT_USAGE
 
@@ -859,6 +1002,7 @@ def main(argv: list[str]) -> int:
         report_path=args.report,
         ollama_url=ollama_url,
         model=args.model,
+        plan_id=args.plan,
     )
 
 

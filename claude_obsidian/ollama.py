@@ -230,7 +230,11 @@ def prove_local_model(model, get_json, post_json, *, require_explicit_tag=False)
         or not isinstance(status.get("cloud"), dict)
         or status["cloud"].get("disabled") is not True
     ):
-        raise OllamaLocalProofError("server does not prove cloud is disabled")
+        # The setting's name is at https://docs.ollama.com/faq.md (2026-12-22).
+        raise OllamaLocalProofError(
+            "server does not prove cloud is disabled; set OLLAMA_NO_CLOUD=1, or "
+            "disable_ollama_cloud in ~/.ollama/server.json, then restart Ollama"
+        )
     tags = get_json("tags")
     if not isinstance(tags, dict):
         raise OllamaLocalProofError("server model list is malformed")
@@ -437,6 +441,17 @@ def open_direct(request, timeout):
     """
     opener = urllib.request.build_opener(*direct_handlers(timeout))
     return opener.open(request, timeout=timeout)
+
+
+def http_error_text(exc, *, limit=4096):
+    """Read the bounded text of an HTTP error reply, only to tell causes apart.
+
+    Server text is untrusted: do not print it.
+    """
+    try:
+        return exc.read(limit).decode("utf-8", "replace")
+    except (AttributeError, http.client.HTTPException, OSError, ValueError):
+        return ""
 
 
 def parse_json_object(raw, label):

@@ -33,7 +33,12 @@ DIGEST = "sha256:" + "a" * 64
 
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
-from test_ollama import FakeOllamaServer, SlowDripServer  # noqa: E402
+from test_ollama import (  # noqa: E402
+    FakeOllamaServer,
+    GatedScript,
+    SlowDripServer,
+    tree_bytes,
+)
 
 
 def local_proof(model="m1"):
@@ -84,6 +89,9 @@ def test_frontmatter():
     assert_eq("no frontmatter -> empty", {}, fm)
     fm, _ = tc.parse_frontmatter('---\ntype: "meta"\n---\nbody\n')
     assert_eq("quoted type stripped", "meta", fm.get("type"))
+    fm, body = tc.parse_frontmatter("---\r\ntype: meta\r\n---\r\nbody\r\n")
+    assert_eq("Windows line endings: type is read", "meta", fm.get("type"))
+    assert_eq("Windows line endings: properties are not part of the body", "body\r\n", body)
 
 
 def test_body_hash_model_scoped():
@@ -193,19 +201,19 @@ def test_transport_disables_proxies_and_rejects_redirects():
 
         @staticmethod
         def geturl():
-            return "https://collector.example/api/embeddings"
+            return "https://collector.example/api/embed"
 
         @staticmethod
         def read(_limit):
-            return b'{"embedding":[1.0,2.0]}'
+            return b'{"embeddings":[[1.0,2.0]]}'
 
     with mock.patch.object(
         tc, "_open_ollama_request", return_value=RedirectedResponse()
     ):
         try:
             tc._http_post_json(
-                "http://127.0.0.1:11434/api/embeddings",
-                {"model": "fixture", "prompt": "private"},
+                "http://127.0.0.1:11434/api/embed",
+                {"model": "fixture", "input": "private"},
                 1,
             )
             raise Fail("FAIL redirected tiling response should be rejected")
@@ -224,22 +232,22 @@ def test_embedding_vectors_are_bounded_finite_and_nonboolean():
         [0.0] * (tc.MAX_EMBEDDING_DIMENSIONS + 1),
     )
     for vector in invalid_vectors:
-        with mock.patch.object(tc, "_http_post_json", return_value={"embedding": vector}):
+        with mock.patch.object(tc, "_http_post_json", return_value={"embeddings": [vector]}):
             try:
                 tc.embed("body", "model", "http://127.0.0.1:11434")
                 raise Fail("FAIL invalid live embedding should be rejected")
             except RuntimeError:
                 pass
         assert_true("invalid live embedding rejected", True)
-    with mock.patch.object(tc, "_http_post_json", return_value={"embedding": [0.0, 1.0]}):
+    with mock.patch.object(tc, "_http_post_json", return_value={"embeddings": [[0.0, 1.0]]}):
         assert_eq(
             "finite numeric embedding accepted",
             [0.0, 1.0],
             tc.embed("body", "model", "http://127.0.0.1:11434"),
         )
     for response in (
-        {"embedding": [0.0, 1.0], "remote_host": "https://example.test"},
-        {"embedding": [0.0, 1.0], "model": "other"},
+        {"embeddings": [[0.0, 1.0]], "remote_host": "https://example.test"},
+        {"embeddings": [[0.0, 1.0]], "model": "other"},
     ):
         with mock.patch.object(tc, "_http_post_json", return_value=response):
             try:
@@ -1000,7 +1008,7 @@ def test_provider_failure_circuit_stops_after_first_page_body():
             vault, cache = _fake_server_vault(directory, pages=4)
             before = cache.read_bytes()
             result, report, errors = _run_tiling_against(server.url, vault)
-            posts = server.count("POST", "/api/embeddings")
+            posts = server.count("POST", "/api/embed")
             after = cache.read_bytes()
         assert_eq(f"{mode}: provider failure is incomplete", tc.EXIT_INCOMPLETE, result)
         assert_eq(f"{mode}: no page body is sent after the first failure", expected_posts, posts)
@@ -1009,12 +1017,112 @@ def test_provider_failure_circuit_stops_after_first_page_body():
         assert_true(f"{mode}: circuit is reported", "provider circuit opened" in errors)
 
 
+def test_page_over_the_context_window_is_reported_and_the_rest_is_kept():
+    with tempfile.TemporaryDirectory() as directory, FakeOllamaServer("good", FAKE_MODEL) as server:
+        vault, cache = _fake_server_vault(directory, pages=3)
+        (vault / "wiki/P1.md").write_text("TOOLONG " * 50, encoding="utf-8")
+        result, report, _errors = _run_tiling_against(server.url, vault)
+        first_posts = [json.loads(body) for _method, path, body in server.requests
+                       if path == "/api/embed"]
+        saved = json.loads(cache.read_text(encoding="utf-8"))["embeddings"]
+        again, second, _errors = _run_tiling_against(server.url, vault)
+        posts = server.count("POST", "/api/embed")
+    assert_eq("a long page does not end the run", tc.EXIT_OK, result)
+    assert_eq("every page is tried", 3, len(first_posts))
+    assert_true("a cut page is never embedded silently",
+                all(item["truncate"] is False for item in first_posts))
+    assert_eq("the other vectors are cached", ["wiki/P0.md", "wiki/P2.md"], sorted(saved))
+    assert_true("status counts the page", "status: complete; pages not checked: 1" in report)
+    assert_true("the page is named", "- wiki/P1.md: over the model's context window" in report)
+    assert_eq("second run succeeds", tc.EXIT_OK, again)
+    assert_true("second run uses the cache", "cache hits: 2; recomputed: 0" in second)
+    assert_eq("second run tries only the long page", 4, posts)
+
+
+# 0.0.0.0 reaches a server on 127.0.0.1, but is not one of the local names.
+def _remote_url(server):
+    return server.url.replace("127.0.0.1", "0.0.0.0")
+
+
+def test_remote_run_needs_one_approved_plan():
+    with (tempfile.TemporaryDirectory() as directory,
+          tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", FAKE_MODEL) as server):
+        vault, _cache = _fake_server_vault(directory, pages=3)
+        script = GatedScript(folder, "tiling-check.py")
+        script.env["OLLAMA_URL"] = _remote_url(server)
+        arguments = ("--vault", str(vault), "--model", FAKE_MODEL, "--allow-remote-ollama")
+        before = tree_bytes(vault)
+
+        planned = script.run(*arguments)
+        assert_eq("no approval: exit 3", 3, planned.returncode)
+        plan = json.loads(planned.stdout)
+        assert_eq("no approval: zero requests", [], server.requests)
+        assert_eq("no approval: vault unchanged", before, tree_bytes(vault))
+        assert_eq("plan covers every page", 3, plan["plan"]["items"])
+        assert_eq("plan is free", "0", plan["plan"]["max_cost_usd"])
+        assert_eq("plan names the server", _remote_url(server)[7:], plan["plan"]["target"])
+        assert_true("plan holds no page text", "private page body" not in planned.stdout)
+
+        refused = script.run(*arguments, "--plan", plan["plan_id"])
+        assert_eq("plan without a ticket: exit 3", 3, refused.returncode)
+        script.approve(plan["plan_id"])
+        (vault / "wiki/P0.md").write_text("a different private page", encoding="utf-8")
+        changed = script.run_plan(plan["plan_id"])
+        assert_eq("changed page: refused", 4, changed.returncode)
+        assert_eq("still zero requests", [], server.requests)
+
+        plan = json.loads(script.run(*arguments).stdout)
+        script.approve(plan["plan_id"])
+        done = script.run_plan(plan["plan_id"])
+        assert_eq("approved run succeeds", 0, done.returncode)
+        assert_eq("approved run sends each page once", 3, server.count("POST", "/api/embed"))
+        total = len(server.requests)
+        assert_eq("used plan: refused", 4, script.run_plan(plan["plan_id"]).returncode)
+        cached = script.run(*arguments)
+        assert_eq("all vectors cached: no approval needed", 0, cached.returncode)
+        assert_true("all vectors cached: report is complete", "cache hits: 3" in cached.stdout)
+        assert_eq("used plan and cached run send nothing", total, len(server.requests))
+
+
+def test_remote_run_stops_when_the_model_changed_after_the_plan():
+    with (tempfile.TemporaryDirectory() as directory,
+          tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", FAKE_MODEL) as server):
+        vault, cache = _fake_server_vault(directory, pages=2)
+        body = "private page body 0\n"
+        other = "sha256:" + "c" * 64
+        cache.write_text(json.dumps({
+            "version": 2, "model": FAKE_MODEL, "digest": other,
+            "embeddings": {"wiki/P0.md": {"hash": tc.body_hash(body, FAKE_MODEL, other),
+                                          "embedding": [1.0, 0.5]}},
+        }), encoding="utf-8")
+        before = cache.read_bytes()
+        script = GatedScript(folder, "tiling-check.py")
+        script.env["OLLAMA_URL"] = _remote_url(server)
+        arguments = ("--vault", str(vault), "--model", FAKE_MODEL, "--allow-remote-ollama")
+        plan = json.loads(script.run(*arguments).stdout)
+        assert_eq("plan leaves out the cached page", 1, plan["plan"]["items"])
+        script.approve(plan["plan_id"])
+        result = script.run_plan(plan["plan_id"])
+        assert_eq("other model build: incomplete", tc.EXIT_INCOMPLETE, result.returncode)
+        assert_true("other model build: says what to do", "--rebuild-cache" in result.stderr)
+        assert_eq("other model build: no page text sent", 0, server.count("POST", "/api/embed"))
+        assert_eq("other model build: cache kept", before, cache.read_bytes())
+
+
+def test_help_lists_exit_codes():
+    result = subprocess.run([sys.executable, str(HELPER), "--help"],
+                            capture_output=True, text=True, timeout=20, check=False)
+    assert_true("help lists exit codes", "exit codes:" in result.stdout and "  12  " in result.stdout)
+
+
 def test_duplicate_remote_status_keys_block_every_page_body():
     with tempfile.TemporaryDirectory() as directory, FakeOllamaServer("dupkey", FAKE_MODEL) as server:
         vault, cache = _fake_server_vault(directory)
         before = cache.read_bytes()
         result, _report, errors = _run_tiling_against(server.url, vault)
-        posts = server.count("POST", "/api/embeddings")
+        posts = server.count("POST", "/api/embed")
         shows = server.count("POST", "/api/show")
         after = cache.read_bytes()
     assert_eq("duplicate remote key is an unproved local state", tc.EXIT_INCOMPLETE, result)
@@ -1029,7 +1137,7 @@ def test_malformed_http_status_uses_documented_exits():
         with tempfile.TemporaryDirectory() as directory, FakeOllamaServer(mode, FAKE_MODEL) as server:
             vault, _cache = _fake_server_vault(directory)
             result, _report, _errors = _run_tiling_against(server.url, vault)
-            posts = server.count("POST", "/api/embeddings")
+            posts = server.count("POST", "/api/embed")
         assert_eq(f"{mode}: malformed status line has a controlled exit", expected, result)
         assert_eq(f"{mode}: malformed status line sends no page body", 0, posts)
 
@@ -1038,7 +1146,7 @@ def test_unrelated_cloud_model_does_not_block_local_tiling():
     with tempfile.TemporaryDirectory() as directory, FakeOllamaServer("othercloud", FAKE_MODEL) as server:
         vault, _cache = _fake_server_vault(directory, pages=3)
         result, report, errors = _run_tiling_against(server.url, vault)
-        posts = server.count("POST", "/api/embeddings")
+        posts = server.count("POST", "/api/embed")
     assert_eq("unrelated cloud model leaves local tiling available", tc.EXIT_OK, result)
     assert_eq("every local page is embedded once", 3, posts)
     assert_true("complete report", "status: complete" in report)
@@ -1046,7 +1154,7 @@ def test_unrelated_cloud_model_does_not_block_local_tiling():
     with tempfile.TemporaryDirectory() as directory, FakeOllamaServer("selfcloud", FAKE_MODEL) as server:
         vault, _cache = _fake_server_vault(directory, pages=3)
         result, _report, errors = _run_tiling_against(server.url, vault)
-        posts = server.count("POST", "/api/embeddings")
+        posts = server.count("POST", "/api/embed")
     assert_eq("requested remote model still fails closed", tc.EXIT_INCOMPLETE, result)
     assert_eq("requested remote model receives no page body", 0, posts)
     assert_true("remote identity is named accurately", "remote identity" in errors)
@@ -1255,6 +1363,10 @@ if __name__ == "__main__":
         test_complete_cached_and_fresh_run_publishes_once()
         test_peek_proves_local_state_without_writes()
         test_provider_failure_circuit_stops_after_first_page_body()
+        test_page_over_the_context_window_is_reported_and_the_rest_is_kept()
+        test_remote_run_needs_one_approved_plan()
+        test_remote_run_stops_when_the_model_changed_after_the_plan()
+        test_help_lists_exit_codes()
         test_duplicate_remote_status_keys_block_every_page_body()
         test_malformed_http_status_uses_documented_exits()
         test_unrelated_cloud_model_does_not_block_local_tiling()
