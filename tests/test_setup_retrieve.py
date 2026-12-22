@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +62,30 @@ class SetupRetrieveTests(unittest.TestCase):
             r"(PLUGIN_ROOT_IS_NOT_VAULT|VAULT_SENTINEL_MISSING)",
         )
         self.assertEqual(metadata_existed, (ROOT / ".vault-meta").exists())
+
+    def test_check_reports_non_cp1252_vault_path_on_a_legacy_console(self) -> None:
+        # The vault path printed by the launcher's Python step crashed on
+        # cp1252 before the launcher forced UTF-8 for its Python children.
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory) / "Ω"
+            parent.mkdir()
+            vault = self.make_vault(parent)
+            env = os.environ.copy()
+            env["PYTHONIOENCODING"] = "cp1252"
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--vault", str(vault), "--check"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                check=False,
+                timeout=20,
+            )
+            self.assertEqual(
+                0, result.returncode, result.stderr.decode("utf-8", "replace")
+            )
+            stdout = result.stdout.decode("utf-8")
+            self.assertIn(f"Vault: {vault.resolve()}", stdout)
+            self.assertIn("not built yet", stdout)
 
     def test_egress_flags_are_mutually_exclusive(self) -> None:
         result = self.invoke("--no-llm", "--allow-egress")

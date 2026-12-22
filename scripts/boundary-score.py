@@ -56,6 +56,7 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.paths import VaultSelectionError, assert_within, resolve_vault_root
 
 VAULT_ROOT = Path.cwd().resolve()
@@ -334,6 +335,7 @@ def run(top: int, want_json: bool, include_zero: bool, page_filter: str | None) 
 
 
 def main(argv: list[str]) -> int:
+    force_utf8_stdio()
     p = argparse.ArgumentParser()
     p.add_argument("--vault", help="Explicit vault root")
     p.add_argument("--top", type=int, default=DEFAULT_TOP)

@@ -461,6 +461,24 @@
       "checked_on": "2026-11-27",
       "evidence_class": "source-review",
       "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/links",
+      "checked_on": "2026-12-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/aliases",
+      "checked_on": "2026-12-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://obsidian.md/help/settings",
+      "checked_on": "2026-12-13",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
     }
   ],
   "local_fallbacks": [
@@ -470,23 +488,23 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "f1ef74108c03f4eeeec1e59722d8c81b88954c18404edc9bcd3ba20f0858ec4a"
+      "sha256": "ada23c9cd476ae675b8f09973900d6cf779b074e4023a8bd767e1c15bfff68d2"
     },
     {
       "path": "skills/defuddle/SKILL.md",
-      "sha256": "35958e30b3521ee04155e06253713871c11d82ee840271d9bb091f5c54efaeca"
+      "sha256": "7cffd51feb4a84f3ff53e68a9ceae7debebcd17b5dd4feaa67442628e62ec819"
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "311538c08d0fa1bc2db11644943840f27f5badaa87b577fd481cd22425f9cd74"
+      "sha256": "da5a3fa97788b17d1aceff86b3a2db4b5b370aa14172964aa052922ae1bd7839"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
-      "sha256": "c7c04184ba81b1f8482e647a56899bfc9796daa20acbd68e78c57b406d4351bf"
+      "sha256": "af5d9fc8f332b0be5aafaae5c50434fa0b9a14c712b79041e68cdf975690a008"
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "79491a7a3bac05296796b25b9d28b4499fd3d8f365e5b284f31c3a9bf300a4b2"
+      "sha256": "aee347c252ebdaa47a85227a46b3b39b00fc95156c0ee2425c3a7cf4bb4ff444"
     },
     {
       "path": "skills/wiki/references/coordination.md",

@@ -63,6 +63,7 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.ollama import (
@@ -804,6 +805,7 @@ def cmd_peek(ollama_url: str, model: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    force_utf8_stdio()
     p = argparse.ArgumentParser()
     p.add_argument("--vault", help="Explicit vault root")
     p.add_argument(

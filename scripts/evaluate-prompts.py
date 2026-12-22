@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 PRODUCT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PRODUCT_ROOT))
 
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.prompt_eval import (
     PromptEvaluationError,
     evaluate_response,
@@ -20,6 +21,7 @@ from claude_obsidian.prompt_eval import (
 
 
 def main(argv=None) -> int:
+    force_utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 

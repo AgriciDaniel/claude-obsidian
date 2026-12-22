@@ -99,6 +99,17 @@ case "$LIST_OUT" in
   *) assert_eq "list shows held lock" "yes" "no" ;;
 esac
 
+# ── list emits UTF-8 on a legacy console encoding ───────────────────────────
+# Omega is outside cp1252; list crashed there before the launcher forced UTF-8.
+wl acquire "wiki/concepts/Ωmega.md" >/dev/null
+LIST_CP1252_RC=$( (PYTHONIOENCODING=cp1252 wl list >"$SANDBOX/list-cp1252.out" 2>&1); echo $? )
+assert_eq "list under cp1252 rc" "0" "$LIST_CP1252_RC"
+case "$(cat "$SANDBOX/list-cp1252.out")" in
+  *"path=wiki/concepts/Ωmega.md"*) assert_eq "list under cp1252 prints UTF-8 path" "yes" "yes" ;;
+  *) assert_eq "list under cp1252 prints UTF-8 path" "yes" "no" ;;
+esac
+wl release "wiki/concepts/Ωmega.md"
+
 # ── release frees the lock (cross-process release is allowed by design) ─────
 wl release wiki/concepts/Foo.md
 LIST_AFTER_RELEASE=$(wl list)

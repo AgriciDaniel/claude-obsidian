@@ -289,6 +289,36 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertIn("No native app observation", upstream)
         self.assertIn("not a compatibility guarantee", upstream)
 
+    def test_lint_link_resolution_order_is_documented_against_obsidian_help(self) -> None:
+        skill = (ROOT / "skills/wiki-lint/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("(references/link-resolution.md)", skill)
+        reference = (
+            ROOT / "skills/wiki-lint/references/link-resolution.md"
+        ).read_text(encoding="utf-8")
+        manifest = json.loads(
+            (ROOT / "config/upstream-references.json").read_text(encoding="utf-8")
+        )
+        pinned = {source["url"] for source in manifest["primary_web_sources"]}
+        for url in (
+            "https://obsidian.md/help/links",
+            "https://obsidian.md/help/aliases",
+            "https://obsidian.md/help/settings",
+        ):
+            self.assertIn(url, reference)
+            self.assertIn(url, pinned)
+        self.assertIn("Stated in Obsidian Help", reference)
+        self.assertIn("Not stated in those pages", reference)
+        self.assertIn("Known divergence from the documented rule", reference)
+        flat = " ".join(reference.split())
+        for option in (
+            "Shortest path when possible",
+            "Relative path to file",
+            "Absolute path in vault",
+        ):
+            self.assertIn(f'"{option}"', flat)
+        self.assertIn("Possible divergence, not yet observed", reference)
+        self.assertIn("No native app observation", reference)
+
     def test_template_graph_json_syncs_with_css_tokens_and_page_schema(self) -> None:
         graph = json.loads(
             (ROOT / "templates/vault/.obsidian/graph.json").read_text(encoding="utf-8")
