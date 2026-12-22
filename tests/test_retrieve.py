@@ -19,6 +19,8 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1029,6 +1031,16 @@ def test_retrieve_exits_10_without_index():
             "no BM25 index" in result.stderr,
             hint=result.stderr[:200],
         )
+        assert_true(
+            "missing index names the command that builds, not the preview",
+            f"setup-retrieve.sh --vault {shlex.quote(str(sandbox.resolve()))} --no-llm --apply"
+            in result.stderr,
+            hint=result.stderr,
+        )
+        assert_true(
+            "missing index keeps the fallback guidance",
+            "fall back to the standard vault query/text-search path" in result.stderr,
+        )
 
 
 def test_retrieve_validates_and_forwards_explicit_model():
@@ -1184,8 +1196,8 @@ def test_retrieve_translates_corrupt_index_to_documented_fallback_exit():
         )
         assert_true(
             "retrieve provides exact rebuild guidance",
-            "python3 scripts/bm25-index.py" in result.stderr
-            and " build" in result.stderr,
+            f"python3 {shlex.quote(str(BM25))} "
+            f"--vault {shlex.quote(str(sandbox.resolve()))} build" in result.stderr,
             hint=result.stderr,
         )
         assert_true(
@@ -1198,6 +1210,101 @@ def test_retrieve_translates_corrupt_index_to_documented_fallback_exit():
             "Traceback" not in result.stderr and "KeyError" not in result.stderr,
             hint=result.stderr,
         )
+
+
+def test_printed_commands_recover_missing_and_schema_3_indexes():
+    """Run the printed commands: a preview or a wrong path would leave exit 10."""
+    if _skip_without_write_confinement(
+        "test_printed_commands_recover_missing_and_schema_3_indexes"
+    ):
+        return
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vault = Path(tmpdir) / "my vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki").mkdir()
+        (vault / "wiki" / "Depo.md").write_text(
+            "---\ntype: concept\ntitle: Depo\naddress: c-000301\n---\n\nİkinci depo.\n",
+            encoding="utf-8",
+        )
+        command = [sys.executable, str(RETRIEVE), "--vault", str(vault), "ikinci", "--no-rerank"]
+
+        def ask():
+            return subprocess.run(
+                command, cwd=tmpdir, capture_output=True, encoding="utf-8", timeout=20
+            )
+
+        def run_printed(stderr, marker):
+            line = next(line for line in stderr.splitlines() if marker in line)
+            done = subprocess.run(
+                shlex.split(line.split(marker, 1)[1]),
+                cwd=tmpdir, capture_output=True, encoding="utf-8", timeout=40,
+            )
+            assert_eq(f"printed command after {marker!r} succeeds", 0, done.returncode)
+
+        missing = ask()
+        assert_eq("missing index exits 10", 10, missing.returncode)
+        run_printed(missing.stderr, "Build chunks and index with: ")
+        found = ask()
+        assert_eq("query works after the build command", 0, found.returncode)
+        assert_eq("ikinci finds İkinci", 1, len(json.loads(found.stdout)["candidates"]))
+
+        index_path = vault / ".vault-meta" / "bm25" / "index.json"
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        assert_eq("built index schema", 4, index["schema_version"])
+        index["schema_version"] = 3
+        index_path.write_text(json.dumps(index), encoding="utf-8")
+        outdated = ask()
+        assert_eq("schema 3 index exits 10", 10, outdated.returncode)
+        assert_true("schema 3 is named", "schema_version 3" in outdated.stderr)
+        run_printed(outdated.stderr, "Rebuild with: ")
+        assert_eq("query works after the rebuild command", 0, ask().returncode)
+
+
+def test_rerank_console_streams_are_utf8_under_a_legacy_code_page():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vault = Path(tmpdir) / "İkinci"
+        (vault / "wiki").mkdir(parents=True)
+        (vault / ".vault-meta").mkdir()
+        env = {
+            **os.environ,
+            "PYTHONIOENCODING": "cp1252",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "OLLAMA_URL": "http://127.0.0.1:9",
+        }
+        base = [sys.executable, str(RERANK), "--vault", str(vault), "東京", "--candidates"]
+        candidates = [{"chunk_id": "c-000001:0", "path": ".vault-meta/chunks/x.json",
+                       "score": 1.0, "title": "İkinci 東京"}]
+        piped = subprocess.run(
+            [*base, "-"], env=env, capture_output=True, timeout=20,
+            input=json.dumps(candidates, ensure_ascii=False).encode("utf-8"),
+        )
+        assert_eq("cp1252 rerank rc=0", 0, piped.returncode)
+        assert_eq("cp1252 rerank keeps piped text", "İkinci 東京",
+                  json.loads(piped.stdout)[0]["title"])
+        outside = subprocess.run(
+            [*base, str(Path(tmpdir) / "東京.json")], env=env, capture_output=True, timeout=20
+        )
+        assert_eq("outside candidates refused", 3, outside.returncode)
+        assert_true("cp1252 rerank error is UTF-8, not escapes",
+                    "東京.json" in outside.stderr.decode("utf-8"),
+                    hint=repr(outside.stderr))
+
+
+def test_help_documents_exit_codes():
+    for script, codes in (
+        ("retrieve.py", (0, 2, 10)),
+        ("rerank.py", (0, 2, 3)),
+        ("evaluate-retrieval.py", (0, 2, 10)),
+        ("evaluate-prompts.py", (0, 1, 2)),
+    ):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq(f"{script} --help exits 0", 0, result.returncode)
+        section = result.stdout.partition("Exit codes:")[2]
+        listed = tuple(int(code) for code in re.findall(r"^  (\d+)[: ]", section, re.M))
+        assert_eq(f"{script} --help lists its exit codes", codes, listed)
 
 
 # ─── Integration smoke test: end-to-end with synthetic data ──────────────────
@@ -2211,6 +2318,9 @@ def main():
     test_rerank_localhost_transport_uses_numeric_loopback()
     test_rerank_rejects_chunk_path_escape()
     test_retrieve_exits_10_without_index()
+    test_printed_commands_recover_missing_and_schema_3_indexes()
+    test_rerank_console_streams_are_utf8_under_a_legacy_code_page()
+    test_help_documents_exit_codes()
     test_retrieve_validates_and_forwards_explicit_model()
     test_retrieve_translates_corrupt_index_to_documented_fallback_exit()
     test_end_to_end_with_synthetic_chunks()

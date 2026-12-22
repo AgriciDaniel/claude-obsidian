@@ -35,11 +35,9 @@ Candidates JSON shape:
 Output: ranked candidates with `rerank_score` added.
 
 Exit codes:
-  0: success
+  0: success, including the no-op rerank when Ollama or the model is missing
   2: usage error
-  3: candidate input malformed
-  10: ollama unreachable (no-op rerank performed, exit 0 with note)
-  11: model not pulled (no-op rerank performed, exit 0 with note)
+  3: query or candidate input malformed
 """
 
 import argparse
@@ -72,6 +70,7 @@ from claude_obsidian.paths import (
     resolve_vault_root,
 )
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.ollama import (
     NoRedirectHandler,
@@ -148,8 +147,6 @@ def configure_vault(explicit=None):
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_CANDIDATES = 3
-EXIT_NO_OLLAMA = 10
-EXIT_NO_MODEL = 11
 
 
 def log(msg):
@@ -684,7 +681,12 @@ def _read_regular_file_bounded(path, *, limit):
 
 def _read_candidates_text(source):
     if source == "-":
-        text = sys.stdin.read(MAX_CANDIDATES_BYTES + 1)
+        # Read bytes: a Windows console code page would garble UTF-8 JSON.
+        stream = getattr(sys.stdin, "buffer", None)
+        if stream is not None:
+            text = stream.read(MAX_CANDIDATES_BYTES + 1).decode("utf-8")
+        else:
+            text = sys.stdin.read(MAX_CANDIDATES_BYTES + 1)
         if len(text.encode("utf-8")) > MAX_CANDIDATES_BYTES:
             raise ValueError(
                 f"candidates stdin exceeds the {MAX_CANDIDATES_BYTES}-byte read limit"
@@ -718,7 +720,12 @@ def _read_candidates_text(source):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Rerank chunk candidates by semantic similarity.")
+    force_utf8_stdio()
+    parser = argparse.ArgumentParser(
+        description="Rerank chunk candidates by semantic similarity.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root")
     parser.add_argument("query", nargs="?", help="Query text")
     parser.add_argument("--candidates", help="Path to candidates JSON or `-` for stdin",

@@ -98,6 +98,15 @@ healthy candidates remain available. Page freshness requires strict UTF-8, so
 corrupt page bytes cannot match a cached literal replacement character through
 lossy decoding. Rejected chunks and pages are not repaired during a query.
 
+## Known lexical limits
+
+BM25 matches whole normalized words. Turkish dotted and dotless I are folded to
+plain i in the index and in the query, so `ikinci` finds a page titled
+"İkinci Depo" and `ILIK` finds a page that says `ılık`. There is no stemming or
+prefix matching: `fiyatlar` does not find "Fiyat Listesi", because the suffix
+makes it a different word. Count that as a known miss, and add the base word
+(`fiyat`) to the query when it matters.
+
 ## Run the original fixture
 
 The source checkout includes 14 original labeled queries over 10 invented

@@ -13,6 +13,8 @@ gracefully when index or rerank stage is missing:
 - If .vault-meta/bm25/index.json is absent     → exit 10 with friendly message;
                                                   caller falls back to v1.6 legacy
                                                   hot→index→drill read order.
+- If the index has an older schema or is corrupt → exit 10 with the rebuild
+                                                  command.
 - If .vault-meta/chunks/ is empty              → exit 10 (same).
 - If rerank stage cannot embed (no ollama)     → no-op rerank, returns BM25 order.
 
@@ -48,7 +50,7 @@ Usage:
 Exit codes:
   0: success
   2: usage error
-  10: feature unavailable (missing/corrupt index or no chunks); caller falls
+  10: feature unavailable (missing/outdated/corrupt index or no chunks); caller falls
        back to the standard vault query path and may rebuild derived caches
 """
 
@@ -135,6 +137,16 @@ def configure_vault(explicit=None):
 
 def log(msg):
     print(msg, file=sys.stderr)
+
+
+def log_build_command():
+    """Name the command that writes chunks and index; without --apply it only previews."""
+    log(
+        "  Build chunks and index with: bash "
+        f"{shlex.quote(str(SCRIPTS_DIR / 'setup-retrieve.sh'))} "
+        f"--vault {shlex.quote(str(VAULT_ROOT))} --no-llm --apply"
+    )
+    log("  Until built, fall back to the standard vault query/text-search path.")
 
 
 def import_sibling(name, filename):
@@ -270,7 +282,11 @@ def chunk_is_current(hit, chunk, page_path, page_hash_cache):
 
 def main(argv=None):
     force_utf8_stdio()
-    parser = argparse.ArgumentParser(description="Hybrid retrieval over the vault.")
+    parser = argparse.ArgumentParser(
+        description="Hybrid retrieval over the vault.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root")
     parser.add_argument("query", help="Natural-language query")
     parser.add_argument("--top", type=parse_top_k, default=5, help="Final result count (post-rerank)")
@@ -303,12 +319,12 @@ def main(argv=None):
         return EXIT_USAGE
 
     if not BM25_INDEX.is_file():
-        log(f"ERR: no BM25 index at {BM25_INDEX}. Run `bash scripts/setup-retrieve.sh` "
-            "to provision, or fall back to legacy hot→index→drill.")
+        log(f"ERR: no BM25 index at {BM25_INDEX}.")
+        log_build_command()
         return EXIT_NOT_PROVISIONED
     if not CHUNKS_DIR.is_dir() or not any(CHUNKS_DIR.iterdir()):
-        log(f"ERR: no chunks at {CHUNKS_DIR}. Run "
-            "`python3 scripts/contextual-prefix.py --all` first.")
+        log(f"ERR: no chunks at {CHUNKS_DIR}.")
+        log_build_command()
         return EXIT_NOT_PROVISIONED
 
     bm25 = import_sibling("bm25_index", "bm25-index.py")
@@ -325,9 +341,9 @@ def main(argv=None):
     except SystemExit as exc:
         if exc.code != getattr(bm25, "EXIT_INDEX_MISSING", 3):
             raise
-        log("ERR RETRIEVAL_INDEX_UNAVAILABLE: the BM25 index is missing or corrupt.")
+        log("ERR RETRIEVAL_INDEX_UNAVAILABLE: the BM25 index is missing, outdated or corrupt.")
         log(
-            "  Rebuild with: python3 scripts/bm25-index.py "
+            f"  Rebuild with: python3 {shlex.quote(str(SCRIPTS_DIR / 'bm25-index.py'))} "
             f"--vault {shlex.quote(str(VAULT_ROOT))} build"
         )
         log("  Until rebuilt, fall back to the standard vault query/text-search path.")

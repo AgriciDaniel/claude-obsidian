@@ -15,6 +15,7 @@ import io
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1055,7 +1056,7 @@ def test_load_index_rejects_adversarial_shapes_without_traceback():
                 )
                 assert_true(
                     f"{label} emits rebuild guidance",
-                    "python3 scripts/bm25-index.py" in diagnostic
+                    f"python3 {bm25.shlex.quote(str(HELPER))} --vault " in diagnostic
                     and " build" in diagnostic,
                     hint=diagnostic,
                 )
@@ -1225,8 +1226,129 @@ def test_cli_double_dash_preserves_vault_token_and_posix_paths():
         assert_eq("double-dash query matches vault term", 1, len(hits))
 
 
+def test_tokenize_folds_turkish_dotted_and_dotless_i():
+    for left, right in (
+        ("İKİNCİ", "ikinci"),
+        ("ILIK", "ılık"),
+        ("IŞIK", "ışık"),
+        ("i\u0307kinci", "ikinci"),
+        (unicodedata.normalize("NFD", "İkinci"), "ikinci"),
+    ):
+        assert_eq(f"{left!a} matches {right!a}", bm25.tokenize(right), bm25.tokenize(left))
+    assert_eq("folded term", ["ikinci"], bm25.tokenize("İKİNCİ"))
+    assert_eq("no stemming", False, bm25.tokenize("fiyatlar") == bm25.tokenize("fiyat"))
+
+
+def test_turkish_fold_leaves_other_text_unchanged():
+    """Terms recorded with the schema 3 tokenizer; the fold must not move them."""
+    for text, expected in (
+        ("Café MÉMOIRE naïve ÎLE", ["café", "mémoire", "naïve", "île"]),
+        ("Straße Ünï", ["straße", "ünï"]),
+        ("ДОКУМЕНТ Індекс їжа", ["документ", "індекс", "їжа"]),
+        ("Ελληνικά ΙΔΕΑ", ["ελληνικά", "ιδεα"]),
+        ("Info_ID user's Wi-Fi", ["info_id", "user's", "wi-fi"]),
+        ("ż Żółw ėjimas", ["żółw", "ėjimas"]),
+        ("东京 test", ["东", "京", "东京", "test"]),
+        ("أحمد Īss", ["احمد", "īss"]),
+    ):
+        assert_eq(f"unchanged terms for {text!a}", expected, bm25.tokenize(text))
+
+
+def _turkish_vault(root):
+    """Create a vault with three invented Turkish pages and their chunks."""
+    vault = root / "vault İkinci"
+    (vault / ".obsidian").mkdir(parents=True)
+    pages = {
+        "c-000201": "İkinci Depo. Yedek parçalar burada.",
+        "c-000202": "Fiyat Listesi. Tablo her ay yenilenir.",
+        "c-000203": "Sera Notları. Domates için ılık su kullan.",
+    }
+    for address, text in pages.items():
+        page = vault / "wiki" / f"{address}.md"
+        page.parent.mkdir(exist_ok=True)
+        page.write_bytes(text.encode("utf-8"))
+        chunk_dir = vault / ".vault-meta" / "chunks" / address
+        chunk_dir.mkdir(parents=True)
+        (chunk_dir / "chunk-000.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "page_path": f"wiki/{address}.md",
+                "page_address": address,
+                "chunk_index": 0,
+                "raw_text": text,
+                "contextualized_text": text,
+                "body_hash": bm25.sha256(text),
+                "page_body_hash": bm25.sha256(text),
+            }),
+            encoding="utf-8",
+        )
+    return vault
+
+
+def _run_cp1252(*arguments):
+    return subprocess.run(
+        [sys.executable, str(HELPER), *arguments],
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        capture_output=True,
+        timeout=20,
+    )
+
+
+def test_turkish_queries_find_pages_and_console_output_is_utf8():
+    if _skip_without_write_confinement(
+        "test_turkish_queries_find_pages_and_console_output_is_utf8"
+    ):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = _turkish_vault(Path(tmp))
+        build = _run_cp1252("--vault", str(vault), "build")
+        assert_eq("Turkish build succeeds", 0, build.returncode)
+        assert_true(
+            "cp1252 build log keeps the vault path",
+            "vault İkinci" in unicodedata.normalize("NFC", build.stderr.decode("utf-8")),
+        )
+        for text, expected in (
+            ("ikinci", ["c-000201:0"]),
+            ("ILIK", ["c-000203:0"]),
+            # Known miss: matching a suffixed form needs stemming (issue 229).
+            ("fiyatlar", []),
+        ):
+            result = _run_cp1252("--vault", str(vault), "query", text)
+            hits = [hit["chunk_id"] for hit in json.loads(result.stdout)]
+            assert_eq(f"query {text}", expected, hits)
+
+
+def test_missing_index_names_the_command_that_builds():
+    with tempfile.TemporaryDirectory() as tmp:
+        vault = Path(tmp) / "vault İkinci"
+        (vault / "wiki").mkdir(parents=True)
+        (vault / ".obsidian").mkdir()
+        result = _run_cp1252("--vault", str(vault), "stats")
+        stderr = unicodedata.normalize("NFC", result.stderr.decode("utf-8"))
+        assert_eq("missing index exits 3", bm25.EXIT_INDEX_MISSING, result.returncode)
+        assert_true("command applies the build", "setup-retrieve.sh" in stderr and "--apply" in stderr)
+        assert_true("command keeps the vault path", "vault İkinci' --no-llm" in stderr)
+
+
+def test_help_documents_exit_codes():
+    for script, codes in (("bm25-index.py", (0, 1, 2, 3, 4)),):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq(f"{script} --help exits 0", 0, result.returncode)
+        section = result.stdout.partition("Exit codes:")[2]
+        listed = tuple(int(code) for code in re.findall(r"^  (\d+)[: ]", section, re.M))
+        assert_eq(f"{script} --help lists its exit codes", codes, listed)
+
+
 def main():
     print("=== test_bm25_index.py ===")
+    test_tokenize_folds_turkish_dotted_and_dotless_i()
+    test_turkish_fold_leaves_other_text_unchanged()
+    test_turkish_queries_find_pages_and_console_output_is_utf8()
+    test_missing_index_names_the_command_that_builds()
+    test_help_documents_exit_codes()
     test_cli_double_dash_preserves_vault_token_and_posix_paths()
     test_tokenize_basic()
     test_tokenize_stopwords()

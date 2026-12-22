@@ -11,7 +11,7 @@ Concurrency:
 
 Index schema (.vault-meta/bm25/index.json):
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "params": {"k1": 1.5, "b": 0.75},
   "doc_count": 1234,
   "avg_dl": 487.5,
@@ -32,7 +32,8 @@ Hiragana, Katakana, Bopomofo, and Hangul runs emit deterministic 1-, 2-, and
 3-character n-grams, so unsegmented and one-character CJK queries overlap
 longer documents. Each document/query is capped at MAX_TOKEN_INPUT_CHARS and
 MAX_TOKEN_TERMS before materializing an oversized term list. ASCII-only
-stopwords are filtered (small list; favors recall over precision).
+stopwords are filtered (small list; favors recall over precision). Turkish
+dotted and dotless I both become plain i, so either spelling finds the other.
 
 Query interface (used by retrieve.py at query time):
   bm25-index.py query "your text here" [--top 20]
@@ -43,9 +44,9 @@ Build interface:
 
 Exit codes:
   0: success
-  1: lock acquisition failed
+  1: the vault is busy, or the index write was refused
   2: usage error
-  3: index file missing or corrupt (query mode)
+  3: index file missing, outdated or corrupt (query and stats)
   4: chunks directory missing
 """
 
@@ -72,6 +73,7 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from claude_obsidian.fs_confined import fsync_directory_fd, read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import (
@@ -167,10 +169,11 @@ EXIT_USAGE = 2
 EXIT_INDEX_MISSING = 3
 EXIT_NO_CHUNKS = 4
 
-# Schema 3 adds Arabic diacritic/tatweel stripping and Alef variant folding
-# on top of Schema 2's NFKC + CJK n-gram tokenizer. Older schema indexes must
-# be rebuilt so query normalization matches indexed vocabulary keys.
-INDEX_SCHEMA_VERSION = 3
+# Schema 4 adds Turkish dotted and dotless I folding on top of Schema 3's
+# Arabic diacritic/tatweel stripping and Alef variant folding and Schema 2's
+# NFKC + CJK n-gram tokenizer. Older schema indexes must be rebuilt so query
+# normalization matches indexed vocabulary keys.
+INDEX_SCHEMA_VERSION = 4
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_INDEX_COUNT = 2_147_483_647
 MAX_K1 = 100.0
@@ -348,6 +351,17 @@ def _normalize_arabic_for_bm25(text: str) -> str:
     return _ARABIC_DIACRITICS_RE.sub("", text).translate(_ARABIC_ALEF_TABLE)
 
 
+def _fold_turkish_i(text: str) -> str:
+    """Fold dotted capital I, dotless i, and i plus combining dot to plain i.
+
+    ``str.lower()`` turns U+0130 into i plus U+0307 and leaves U+0131 alone, so
+    upper and lower case spellings of one Turkish word would never match.
+    """
+    return (
+        text.replace("\u0130", "i").replace("\u0131", "i").replace("i\u0307", "i")
+    )
+
+
 def tokenize(text):
     """NFKC-normalize and segment text within input and term growth ceilings."""
     if not isinstance(text, str):
@@ -363,7 +377,7 @@ def tokenize(text):
             "NFKC-normalized tokenizer input exceeds the "
             f"{MAX_TOKEN_INPUT_CHARS}-character limit"
         )
-    normalized = _normalize_arabic_for_bm25(normalized)
+    normalized = _fold_turkish_i(_normalize_arabic_for_bm25(normalized))
     for match in TOKEN_RE.finditer(normalized):
         token = match.group(0).lower()
         for run, is_cjk in _script_runs(token):
@@ -752,7 +766,7 @@ def corrupt_index(reason):
     """Emit the stable corrupt-cache diagnostic and terminate with exit 3."""
     log(f"ERR BM25_INDEX_CORRUPT: {reason}")
     log(
-        "  Rebuild with: python3 scripts/bm25-index.py "
+        f"  Rebuild with: python3 {shlex.quote(str(Path(__file__).resolve()))} "
         f"--vault {shlex.quote(str(VAULT_ROOT))} build"
     )
     sys.exit(EXIT_INDEX_MISSING)
@@ -760,7 +774,12 @@ def corrupt_index(reason):
 
 def load_index():
     if not INDEX_PATH.exists() and not INDEX_PATH.is_symlink():
-        log(f"ERR: no index at {INDEX_PATH}. Run `bm25-index.py build` first.")
+        log(f"ERR: no index at {INDEX_PATH}.")
+        log(
+            "  Build chunks and index with: bash "
+            f"{shlex.quote(str(PLUGIN_ROOT / 'scripts' / 'setup-retrieve.sh'))} "
+            f"--vault {shlex.quote(str(VAULT_ROOT))} --no-llm --apply"
+        )
         sys.exit(EXIT_INDEX_MISSING)
     try:
         # Use lexical ancestry (never resolve() on INDEX_PATH.parent) so a
@@ -851,11 +870,16 @@ def stats():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="BM25 inverted index over wiki chunks.")
+    force_utf8_stdio()
+    parser = argparse.ArgumentParser(
+        description="BM25 inverted index over wiki chunks.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("build", help="Build the index (full rebuild every time in v1.7).")
+    sub.add_parser("build", help="Build the index (always a full rebuild).")
 
     sp_query = sub.add_parser("query", help="Query the index.")
     sp_query.add_argument("text", help="Query text")

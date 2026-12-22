@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Measure offline retrieval without writing to the selected user vault."""
+"""Measure offline retrieval without writing to the selected user vault.
+
+Exit codes:
+  0: report printed
+  2: usage error, or invalid labels, unsafe paths or a changing snapshot
+  10: retrieval index missing, outdated or corrupt
+"""
 
 from __future__ import annotations
 
@@ -18,7 +24,9 @@ from claude_obsidian.retrieval_eval import EvaluationError, IndexNotReadyError, 
 
 def main(argv=None) -> int:
     force_utf8_stdio()
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--vault", help="Prebuilt selected vault; evaluation is read-only")
     parser.add_argument("--queries", help="Explicit local retrieval-queries.v1 JSON labels")
     parser.add_argument("--top", type=int, default=10, help="Ranking depth, with a minimum measured depth of 10")
