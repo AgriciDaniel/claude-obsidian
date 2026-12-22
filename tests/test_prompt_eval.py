@@ -522,13 +522,12 @@ class PromptEvaluationTests(unittest.TestCase):
             with self.assertRaisesRegex(PromptEvaluationError, "frozen public fixture"):
                 evaluate_response(packet, response, product_root=ROOT)
 
-            # Module CLI accepts --cases FILE for both packet and evaluate.
+            # The packet script accepts --cases FILE for both packet and evaluate.
             packet_path = temporary / "custom-packet.json"
             packet_proc = subprocess.run(
                 [
                     sys.executable,
-                    "-m",
-                    "claude_obsidian.prompt_eval",
+                    str(ROOT / "scripts/evaluate-prompts.py"),
                     "packet",
                     "--cases",
                     str(cases_path),
@@ -547,8 +546,7 @@ class PromptEvaluationTests(unittest.TestCase):
             eval_proc = subprocess.run(
                 [
                     sys.executable,
-                    "-m",
-                    "claude_obsidian.prompt_eval",
+                    str(ROOT / "scripts/evaluate-prompts.py"),
                     "evaluate",
                     str(response_path),
                     "--packet",
