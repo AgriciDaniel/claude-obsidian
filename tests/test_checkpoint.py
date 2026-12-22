@@ -1026,6 +1026,114 @@ def test_history_committed_by_hand_needs_no_group() -> None:
         assert "history_note" not in result
 
 
+def edit(path: Path, line: str) -> None:
+    path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+
+
+def test_history_committed_by_hand_and_edited_since_needs_no_group() -> None:
+    # Edited before the commit, after it, or both; one commit or one per file.
+    for early in (False, True):
+        for late in (False, True):
+            for commits in (["wiki"], ["wiki/A.md", "wiki/index.md"]):
+                with tempfile.TemporaryDirectory() as td:
+                    root = make_repo(Path(td) / "vault")
+                    save(root, "a", "A")
+                    if early:
+                        edit(root / "wiki/A.md", "edit one")
+                        edit(root / "wiki/index.md", "index edit one")
+                    for path in commits:
+                        git(root, "add", path)
+                        git(root, "commit", "-qm", "by hand")
+                    if late:
+                        edit(root / "wiki/A.md", "edit two")
+                        edit(root / "wiki/index.md", "index edit two")
+                    committed = git(root, "rev-parse", "HEAD:wiki/A.md")
+                    live = (root / "wiki/A.md").read_bytes()
+                    save(root, "b", "B")
+                    checkpoint_operation(root, "b", run_lint=False)
+                    assert sorted(committed_paths(root)) == [
+                        "wiki/B.md",
+                        "wiki/index.md",
+                    ]
+                    # The edit of the older note stays where it was: uncommitted.
+                    assert git(root, "rev-parse", "HEAD:wiki/A.md") == committed
+                    assert (root / "wiki/A.md").read_bytes() == live
+
+
+def test_note_that_no_commit_holds_still_blocks_a_later_save() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        git(root, "add", "wiki/index.md")
+        git(root, "commit", "-qm", "only the index")
+        save(root, "b", "B")
+        stopped = refusal(lambda: checkpoint_operation(root, "b", run_lint=False))
+        assert stopped.code == "EARLIER_OPERATIONS_NOT_CHECKPOINTED"
+        assert "result in wiki/A.md. " in str(stopped), str(stopped)
+        assert offered_command(str(stopped))[-2:] == ["a", "b"]
+        edit(root / "wiki/A.md", "edited, and in no commit")
+        stopped = refusal(lambda: checkpoint_operation(root, "b", run_lint=False))
+        assert "wiki/A.md changed afterwards" in str(stopped), str(stopped)
+        assert git(root, "rev-list", "--count", "HEAD") == "2"
+
+
+def test_older_version_in_git_does_not_count_as_the_result() -> None:
+    for redated in (False, True):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_repo(Path(td) / "vault")
+            note = root / "wiki/A.md"
+            note.write_text(PAGE.format(title="A"), encoding="utf-8")
+            git(root, "add", "wiki/A.md")
+            git(root, "commit", "-qm", "old", "--date=2026-01-01T00:00:00Z")
+            edit(note, "not in Git, and replaced by the operation")
+            index = root / "wiki/index.md"
+            before = {path: path.read_bytes() for path in (note, index)}
+            apply_bundle(
+                root,
+                {
+                    "schema": BUNDLE_SCHEMA,
+                    "operation_id": "a",
+                    "operation_type": "save",
+                    "expected_hashes": {
+                        str(path.relative_to(root)): hashlib.sha256(raw).hexdigest()
+                        for path, raw in before.items()
+                    },
+                    "writes": [
+                        {
+                            "path": str(path.relative_to(root)),
+                            "mode": "replace",
+                            "content": raw.decode() + "- from a\n",
+                        }
+                        for path, raw in before.items()
+                    ],
+                },
+            )
+            if redated:
+                # A new committer date on old content proves nothing.
+                git(root, "commit", "-q", "--amend", "-m", "reworded")
+            else:
+                # Neither does a commit of what was staged before the operation.
+                blob = subprocess.run(
+                    ["git", "hash-object", "-w", "--stdin"],
+                    cwd=root,
+                    input=before[note],
+                    capture_output=True,
+                    check=True,
+                ).stdout.decode()
+                git(
+                    root,
+                    "update-index",
+                    "--cacheinfo",
+                    f"100644,{blob.strip()},wiki/A.md",
+                )
+                git(root, "commit", "-qm", "staged earlier")
+            edit(note, "edited since")
+            save(root, "b", "B")
+            stopped = refusal(lambda: checkpoint_operation(root, "b", run_lint=False))
+            assert stopped.code == "EARLIER_OPERATIONS_NOT_CHECKPOINTED"
+            assert "result in wiki/A.md" in str(stopped), str(stopped)
+
+
 def test_pruned_history_is_reported_and_does_not_block() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = make_repo(Path(td) / "vault")
@@ -1144,6 +1252,9 @@ def main() -> None:
     test_group_checkpoint_keeps_the_exact_state_guarantees()
     test_group_checkpoint_resumes_after_an_interruption_at_every_write()
     test_history_committed_by_hand_needs_no_group()
+    test_history_committed_by_hand_and_edited_since_needs_no_group()
+    test_note_that_no_commit_holds_still_blocks_a_later_save()
+    test_older_version_in_git_does_not_count_as_the_result()
     test_pruned_history_is_reported_and_does_not_block()
     test_missing_journal_is_reported_for_one_operation_and_refused_for_more()
     test_operation_skipped_by_an_older_checkpoint_can_still_be_committed()

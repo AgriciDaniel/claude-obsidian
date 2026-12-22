@@ -1064,6 +1064,7 @@ class _VaultState:
         self.root_fd = root_fd
         self._entries: dict[str, str | None] = {}
         self._committed: dict[str, str | None] = {}
+        self._authored: dict[str, int] = {}
 
     def load(self, paths: Collection[str]) -> None:
         missing = [path for path in paths if path not in self._entries]
@@ -1110,6 +1111,21 @@ class _VaultState:
         digest.update(live)
         return digest.hexdigest() == blob
 
+    def committed_since(self, path: str, epoch: float) -> bool:
+        """True when the version HEAD holds was first committed at or after ``epoch``.
+
+        The author date counts: a rebase or an amend renews only the committer
+        date of older content. Git stores whole seconds.
+        """
+
+        if path not in self._authored:
+            fields = _git(
+                self.root, ["rev-list", "-1", "--format=%at", "HEAD", "--", path]
+            ).stdout.split()
+            known = len(fields) == 3 and fields[2].isdecimal()
+            self._authored[path] = int(fields[2]) if known else 0
+        return self._authored[path] >= int(epoch)
+
     def matches(self, path: str, expected: str) -> bool:
         try:
             return _safe_hash(self.root, path, root_fd=self.root_fd) == expected
@@ -1131,6 +1147,44 @@ def _writers(records: Sequence[_Record]) -> dict[str, list[_Record]]:
     return writers
 
 
+def _unseen_in_git(
+    record: _Record, writers: Mapping[str, list[_Record]], state: _VaultState
+) -> list[str]:
+    """List the files of an earlier operation whose result HEAD does not show.
+
+    An operation can be in Git without a checkpoint record, because its files
+    were committed by hand, also after further edits. What the live files hold
+    now says nothing about that.
+    """
+
+    unseen: list[str] = []
+    state.load(record.paths)
+    for path in record.paths:
+        if state.is_committed(path):
+            continue
+        accepted: set[str | None] = {record.hashes[path]}
+        first = writers[path][0] if path in writers else None
+        if (
+            first is not None
+            and first.originals is not None
+            and (record.completed or 0.0) < (first.completed or 0.0)
+        ):
+            accepted.add(first.originals[path])
+        held = state.committed(path)
+        if held in accepted:
+            continue
+        # Other bytes are a later edit if they were committed after the
+        # operation. The bytes it replaced never count: they were staged before.
+        if (
+            held is not None
+            and held != (record.originals or {}).get(path)
+            and state.committed_since(path, record.completed or 0.0)
+        ):
+            continue
+        unseen.append(path)
+    return unseen
+
+
 def _must_join(
     record: _Record, writers: Mapping[str, list[_Record]], state: _VaultState
 ) -> bool:
@@ -1150,23 +1204,7 @@ def _must_join(
         for path in shared
     ):
         return False
-    # An earlier operation can be in Git without a checkpoint record, because
-    # its files were committed by hand. Then it needs nothing from this commit.
-    state.load(record.paths)
-    for path in record.paths:
-        if state.is_committed(path):
-            continue
-        accepted: set[str | None] = {record.hashes[path]}
-        first = writers[path][0] if path in writers else None
-        if (
-            first is not None
-            and first.originals is not None
-            and (record.completed or 0.0) < (first.completed or 0.0)
-        ):
-            accepted.add(first.originals[path])
-        if state.committed(path) not in accepted:
-            return True
-    return False
+    return bool(_unseen_in_git(record, writers, state))
 
 
 def _join_group(
@@ -1268,11 +1306,18 @@ def _require_complete_group(
     if not added:
         return
     edited = _edited_paths(joined, state)
+    writers = _writers(records)
+    unseen = {path for item in added for path in _unseen_in_git(item, writers, state)}
     raise CheckpointError(
         "EARLIER_OPERATIONS_NOT_CHECKPOINTED",
-        f"earlier operations changed the same files and are not in Git yet: "
-        f"{_names(added)}. Committing {_names(records)} alone would leave their "
-        "other files out. "
+        f"other operations without a checkpoint changed the same files: "
+        f"{_names(added)}. "
+        + (
+            f"HEAD does not show their result in {', '.join(sorted(unseen))}. "
+            if unseen
+            else ""
+        )
+        + f"Committing {_names(records)} alone would split their work. "
         + (
             f"They cannot be checkpointed together, because {', '.join(edited)} "
             f"changed afterwards; {_COMMIT_BY_HAND}"
