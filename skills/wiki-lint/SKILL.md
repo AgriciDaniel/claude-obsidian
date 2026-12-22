@@ -66,9 +66,9 @@ Obsidian Help documents are in [link-resolution.md](references/link-resolution.m
 It reports such categories as dead or ambiguous links, orphan pages, required
 frontmatter gaps (including `title`), empty sections, stale index entries, and
 source/claim ledger contract violations. Report only the
-checks and counts present in its output; do not claim that it performed
-semantic, stylistic, or prose-level contradiction analysis when it did
-not.
+checks and counts present in its output, and say in the result what was not
+checked: excluded paths, and semantic, stylistic, or prose-level contradiction
+analysis, which the engine does not do.
 
 ## Explain findings
 
@@ -90,7 +90,9 @@ repair:
 1. Re-read each target and record its expected SHA-256.
 2. Draft only the selected changes; do not delete or merge pages without
    explicit consent.
-3. Build one repair bundle with a new operation ID.
+3. Build one repair bundle with a new operation ID and
+   `"operation_type": "lint-fix"`. That type can write only under `wiki/`, and
+   the engine rejects an unknown type.
 4. Inspect the bundle and show exact changed paths.
 5. Apply only after that separate review.
 6. Re-run lint read-only and compare the relevant findings.

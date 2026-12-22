@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -2793,6 +2794,21 @@ class GitignoreDisambiguationTests(unittest.TestCase):
         self.assertEqual([], report["ambiguous_targets"])
         self.assertEqual([], report["dead_links"])
 
+    def test_negated_class_never_hides_an_ambiguous_link(self) -> None:
+        # git does not let [!s] match the slash, so neither note is ignored.
+        report = self._lint(
+            {
+                ".gitignore": "wiki[!s]a/Thing.md\n",
+                "wiki/a/Thing.md": "# Thing\n",
+                "wiki/b/Thing.md": "# Thing\n",
+                "wiki/Note.md": "[[Thing]]\n",
+            }
+        )
+        self.assertEqual(
+            [["wiki/a/Thing.md", "wiki/b/Thing.md"]],
+            [entry["candidates"] for entry in report["ambiguous_targets"]],
+        )
+
     def test_same_shadow_without_gitignore_stays_ambiguous(self) -> None:
         report = self._lint(
             {
@@ -2888,6 +2904,66 @@ class GitignoreDisambiguationTests(unittest.TestCase):
             "Extensionless wikilinks prefer Markdown notes over same-stem Base or Canvas files; Base versus Canvas ambiguity is retained",
             limitations,
         )
+
+
+class DocumentedRepairBundleTests(unittest.TestCase):
+    """The repair steps in skills/wiki-lint/SKILL.md must work as written."""
+
+    @unittest.skipIf(os.name == "nt", "transactions need a POSIX host")
+    def test_named_operation_type_passes_transaction_inspect(self) -> None:
+        skill = (ROOT / "skills/wiki-lint/SKILL.md").read_text(encoding="utf-8")
+        repair = skill.split("## Repair is a separate operation", 1)[1]
+        named = re.findall(r'"operation_type": "([a-z-]+)"', repair)
+        self.assertEqual(["lint-fix"], named)
+        cli = [sys.executable, str(ROOT / "scripts/claude-obsidian.py")]
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory) / "vault"
+            (vault / "wiki").mkdir(parents=True)
+            _mark_vault(vault)
+            before = b"# Page\n\n[[Mising]]\n"
+            after = "# Page\n\n[[Missing]]\n"
+            (vault / "wiki/Page.md").write_bytes(before)
+            bundle = Path(directory) / "bundle.json"
+
+            def inspect(relative: str) -> subprocess.CompletedProcess[str]:
+                bundle.write_text(
+                    json.dumps(
+                        {
+                            "schema": "claude-obsidian.transaction.v1",
+                            "operation_id": "lint-fix-example",
+                            "operation_type": named[0],
+                            "expected_hashes": {
+                                relative: hashlib.sha256(before).hexdigest()
+                            },
+                            "writes": [
+                                {
+                                    "path": relative,
+                                    "mode": "replace",
+                                    "content": after,
+                                    "sha256": hashlib.sha256(
+                                        after.encode("utf-8")
+                                    ).hexdigest(),
+                                }
+                            ],
+                            "address_requests": [],
+                            "source_manifest_updates": {},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return subprocess.run(
+                    [*cli, "transaction", "inspect", str(bundle), "--vault", str(vault)],
+                    capture_output=True, text=True, timeout=60, check=False,
+                )
+
+            accepted = inspect("wiki/Page.md")
+            self.assertEqual(0, accepted.returncode, accepted.stdout + accepted.stderr)
+            self.assertIn("approval_sha256", accepted.stdout)
+            (vault / "Page.md").write_bytes(before)
+            rejected = inspect("Page.md")
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("WRITE_SCOPE_VIOLATION", rejected.stdout + rejected.stderr)
+            self.assertEqual(before, (vault / "wiki/Page.md").read_bytes())
 
 
 class DocumentedResolutionOrderTests(unittest.TestCase):
