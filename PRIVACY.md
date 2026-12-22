@@ -10,8 +10,9 @@ its provider under that tool's own policy.
 
 - Markdown pages, raw source bytes, ledgers, queues, transaction journals,
   BM25 indexes, and hot context stay in the user vault by default.
-- The SessionStart hook is silent unless the user explicitly exports
-  `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1`. With that opt-in, it emits bounded,
+- The SessionStart hook adds no note text to a session unless the user explicitly
+  exports `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1`. Without it, the hook only shows a
+  message when an earlier write was interrupted. With that opt-in, it emits bounded,
   sanitized `wiki/hot.md` data into the Claude session context; it never
   captures a transcript. A workspace config may spend that global consent only
   on a vault inside its own project tree. For an intentional external-vault
@@ -19,7 +20,8 @@ its provider under that tool's own policy.
   canonical path; this prevents an untrusted project config from redirecting
   automatic context injection into another private vault.
 - The Stop hook emits only aggregate recovery state when intervention is
-  required; it does not include operation identifiers, paths, or note content.
+  required. It does not include operation identifiers, vault paths or note content.
+  Both recovery messages name the install path of the plugin, in the command to run.
 - Filesystem capture copies bytes content-addressably and never removes the
   visible inbox source.
 - Image, PDF, and EPUB support is metadata-only in core. URL, YouTube, OCR,

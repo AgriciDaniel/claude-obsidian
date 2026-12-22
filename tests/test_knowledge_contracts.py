@@ -19,8 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from claude_obsidian import __version__
-from claude_obsidian.ledgers import CLAIM_SCHEMA, SOURCE_SCHEMA, stable_source_id
+from claude_obsidian import __version__, workflow
+from claude_obsidian.ledgers import (
+    CLAIM_SCHEMA,
+    SOURCE_SCHEMA,
+    stable_source_id,
+    validate_claim_ledger,
+    validate_source_ledger,
+)
 from claude_obsidian.lint_engine import lint_vault
 from claude_obsidian.page_schema import PAGE_TYPES
 from claude_obsidian.transaction import BUNDLE_SCHEMA, apply_bundle, inspect_bundle
@@ -652,6 +658,34 @@ class MainSkillTextTests(unittest.TestCase):
         for name in ("CHANGELOG.md", "docs/prefix-providers.md", "scripts/contextual-prefix.py"):
             text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
             self.assertNotRegex(text, r"retired? (?:it )?at any time", name)
+
+    def test_ledger_example_and_note_ids_pass_the_engine(self) -> None:
+        text = (ROOT / "skills/wiki/references/provenance.md").read_text(encoding="utf-8")
+        sources, claims = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", text, re.S))
+        day = date(2026, 12, 22)
+        self.assertEqual([], validate_source_ledger(sources, as_of=day))
+        self.assertEqual([], validate_claim_ledger(claims, sources, as_of=day))
+        note = (ROOT / "skills/wiki/references/frontmatter.md").read_text(encoding="utf-8")
+        self.assertIn(f"claim_ids:\n  - {next(iter(claims['claims']))}\n", note)
+
+    def test_writers_state_the_catalog_link_and_log_heading(self) -> None:
+        for name, kind in (("save", "save"), ("wiki-ingest", "ingest")):
+            text = self._skill(name)
+            self.assertIn("`[[wiki/questions/Title|Title]]`", text, name)
+            heading = re.search(rf"`(## \[YYYY-MM-DD\] {kind} \| Title)`", text)
+            self.assertIsNotNone(heading, name)
+            self.assertRegex(heading.group(1).replace("YYYY-MM-DD", "2026-12-22"), workflow._LOG)
+
+    def test_reminder_covers_prices_retirement_and_ollama(self) -> None:
+        manifest = json.loads((ROOT / "config/upstream-references.json").read_text(encoding="utf-8"))
+        pinned = {source["url"] for source in manifest["primary_web_sources"]}
+        used = set()
+        for name in ("docs/prefix-providers.md", "scripts/contextual-prefix.py", "scripts/tiling-check.py",
+                     "skills/wiki-retrieve/references/reranker-models.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            used |= set(re.findall(r"https://(?:platform\.claude|docs\.ollama|ollama)\.com/[\w./-]*[\w-]", text))
+        self.assertGreater(len(used), 6)
+        self.assertEqual(set(), used - pinned)
 
     def test_security_policy_names_the_fallback_and_the_shared_sessions(self) -> None:
         text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())

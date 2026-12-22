@@ -29,8 +29,9 @@ problems. We wrote the fixes ourselves.
 - **Paid prefixes and remote Ollama servers need an approval.**
   `contextual-prefix.py --allow-egress`, and `contextual-prefix.py`,
   `tiling-check.py`, `retrieve.py` and `rerank.py` with `--allow-remote-ollama`,
-  print a plan with the highest cost and exit 3. The flags alone send nothing. A
-  server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
+  print a plan with the highest cost and exit 3. The flags alone send nothing. Without a
+  usable `ANTHROPIC_API_KEY`, `--allow-egress` now stops with exit 2; 3.1.1 went on
+  with synthetic prefixes. A server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
   too. For a remote server, `rerank.py` reads candidates from a file, not stdin. `setup-retrieve.sh --apply` with
   one of these flags changes nothing and prints the commands to run in order.
 - **Paid prefixes stay.** A free refresh or a small budget no longer replaces a
@@ -101,8 +102,8 @@ problems. We wrote the fixes ourselves.
 - A source ledger that holds `null` is reported as damaged, not as missing, and a
   write that would create one is refused (#232).
 - The order in which links are resolved is documented and tested (#190, #233).
-- The message about too many finished transactions names a command that works from
-  any folder (#231).
+- The message about too many finished transactions names the full
+  path of the command to run (#231).
 - Two saves in a row no longer leave the first one impossible to checkpoint, and a
   checkpoint no longer commits an index that links to notes Git does not have.
 - Local Ollama prefixes work with long pages and thinking models. One failed page

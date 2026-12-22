@@ -96,7 +96,8 @@ when the pages, the price limit, the records or the lock changed.
 Limits: the gate stops a mistaken or misled agent. It does not stop malware, or an
 agent that sets out to break it, because any program that runs with your rights can
 read the same key file. A hook or mod you installed yourself could answer prompts
-for you. And a yes without reading the plan is still a yes.
+for you. Outside Claude Code, an agent whose shell has a real terminal could type the
+approval itself. And a yes without reading the plan is still a yes.
 
 Every search that is reranked on a server on another machine needs its own approval.
 A plan holds the address of the server, so an approved run cannot reach another one.

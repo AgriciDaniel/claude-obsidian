@@ -83,12 +83,14 @@ Draft all changes before touching vault state. A complete Save normally couples:
 - the selected note;
 - `wiki/index.md` or the active methodology index;
 - one new entry in `wiki/log.md` above every existing entry (directly below
-  the log title and introduction is fine), with existing lines unchanged;
+  the log title and introduction is fine), with existing lines unchanged and the
+  heading `## [YYYY-MM-DD] save | Title`;
 - a refreshed `wiki/hot.md` under 500 words;
 - source or claim ledger updates only when evidence changed.
 
 Every selected canonical page must be linked from a declared active index or
-MOC in this bundle. For a new page or removal, update its active catalog. An
+MOC in this bundle, with its path: `[[wiki/questions/Title|Title]]`. A plain
+`[[Title]]` is refused. For a new page or removal, update its active catalog. An
 already indexed note may keep the catalog text unchanged, with the catalog's
 expected hash still bound to the operation. Update `wiki/index.md` only when
 it is that active catalog.
@@ -131,7 +133,8 @@ interrupted apply with `transaction recover`; never bypass the failure.
 
 Make a Git checkpoint only on request. Do it before the next operation, or pass
 all open operation IDs together, because operations share the index and log. If
-it refuses, run the command it prints:
+it refuses, show the user which other operations its command adds. After a yes,
+run the command it prints:
 
 ```bash
 python3 "$CORE" checkpoint OPERATION_ID --vault /path/to/vault

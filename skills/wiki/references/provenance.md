@@ -4,6 +4,14 @@ Keep ingestion state, source evidence, and claim assessment separate.
 
 `$PRODUCT_ROOT` and `$CORE` below are the paths that the invoking skill set.
 
+## Contents
+
+- [Ledgers](#ledgers)
+- [Source rules](#source-rules)
+- [Claim rules](#claim-rules)
+- [Example records](#example-records)
+- [Migration](#migration)
+
 ## Ledgers
 
 - `.raw/.manifest.json`: legacy-compatible ingestion hashes, generated pages,
@@ -40,6 +48,74 @@ Do not overload one ledger with all three jobs.
 - `unsupported` is the canonical no-data state. A grounded refusal is better
   than confident invention.
 - Never fabricate quotations, page numbers, dates, or evidence locators.
+
+## Example records
+
+A source ID starts with `src-` and a claim ID with `clm-`. For a new record, take
+the source ID from the engine:
+
+```bash
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_obsidian.ledgers import stable_source_id; print(stable_source_id("url", sys.argv[2], None))' "$PRODUCT_ROOT" "$URL"
+```
+
+One source in `source-ledger.json`:
+
+```json
+{
+  "schema": "claude-obsidian.source-ledger.v1",
+  "generated_at": "2026-12-22T10:00:00Z",
+  "sources": {
+    "src-fc413ab42e86da52b5ec": {
+      "origin": {
+        "kind": "url",
+        "locator": "https://example.com/pump-manual"
+      },
+      "content_kind": "webpage",
+      "title": "Pump manual",
+      "authority": "official",
+      "content_sha256": null,
+      "ingested_at": "2026-12-22",
+      "retrieved_at": "2026-12-22",
+      "refresh_due": "2027-06-22",
+      "review_status": "active",
+      "independence_key": null,
+      "pages": [
+        "wiki/sources/Pump manual.md"
+      ],
+      "supersedes": null
+    }
+  }
+}
+```
+
+One claim in `claim-ledger.json`:
+
+```json
+{
+  "schema": "claude-obsidian.claim-ledger.v1",
+  "generated_at": "2026-12-22T10:00:00Z",
+  "claims": {
+    "clm-pump-interval": {
+      "text": "The pump needs service every 12 months.",
+      "location": {
+        "path": "wiki/concepts/Pump.md",
+        "anchor": null
+      },
+      "risk": "normal",
+      "assessment": "accepted",
+      "confidence": "high",
+      "evidence": [
+        {
+          "source_id": "src-fc413ab42e86da52b5ec",
+          "relation": "supports",
+          "locator": "Section 4"
+        }
+      ],
+      "reviewed_at": "2026-12-22"
+    }
+  }
+}
+```
 
 ## Migration
 

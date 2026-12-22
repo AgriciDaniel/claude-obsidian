@@ -600,6 +600,83 @@
       "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
+    },
+    {
+      "url": "https://docs.ollama.com/api/embed.md",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://docs.ollama.com/capabilities/thinking.md",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://docs.ollama.com/context-length.md",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://docs.ollama.com/faq.md",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://ollama.com/library/nomic-embed-text",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://ollama.com/library/nomic-embed-text-v2-moe",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
+    },
+    {
+      "url": "https://platform.claude.com/docs/en/models/overview",
+      "checked_on": "2026-12-22",
+      "recheck_by": "2027-03-22",
+      "evidence_class": "source-review",
+      "native_versions_tested": []
     }
   ],
   "local_fallbacks": [
@@ -637,7 +714,7 @@
     },
     {
       "path": "skills/wiki/references/frontmatter.md",
-      "sha256": "ac5c0c16ddee0d3c8c54b8ce3be6428c23409e26324d4eb8e02e4bc9012499b3"
+      "sha256": "3152b9b76f1aca6c2c9968272384cd8b6bd3b39ab2fdc790f90cc78f96982d37"
     },
     {
       "path": "skills/wiki/references/knowledge-recipes.md",

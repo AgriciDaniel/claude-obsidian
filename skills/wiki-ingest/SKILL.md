@@ -138,8 +138,10 @@ Draft a single `claude-obsidian.transaction.v1` bundle with
 - `address_requests` for new non-meta pages;
 - at least one active methodology index or MOC for every canonical page create
   or removal; update `wiki/index.md` only when it is an active catalog, and
-  `wiki/overview.md` only when the high-level picture changed;
-- one batch log entry above every existing entry and a refreshed hot cache.
+  `wiki/overview.md` only when the high-level picture changed. The link in the
+  index needs the path, as in `[[wiki/questions/Title|Title]]`;
+- one batch log entry above every existing entry, with the heading
+  `## [YYYY-MM-DD] ingest | Title`, and a refreshed hot cache.
 
 The workflow gate requires a source (a create-only `.raw/` payload or a recorded
 source in the source ledger) and a real change to at least one ledger. Never
@@ -178,7 +180,8 @@ re-read and rebuild. Use `transaction recover` after interruption.
 
 Make a Git checkpoint only on request. Do it before the next operation, or pass
 all open operation IDs together, because operations share the index and log. If
-it refuses, run the command it prints:
+it refuses, show the user which other operations its command adds. After a yes,
+run the command it prints:
 
 ```bash
 python3 "$CORE" checkpoint OPERATION_ID --vault /path/to/vault

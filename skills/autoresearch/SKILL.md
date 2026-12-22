@@ -146,7 +146,8 @@ identical bundle. On conflict, re-read and rebuild; after interruption, run
 
 Make a Git checkpoint only on request. Do it before the next operation, or pass
 all open operation IDs together, because operations share the index and log. If
-it refuses, run the command it prints:
+it refuses, show the user which other operations its command adds. After a yes,
+run the command it prints:
 
 ```bash
 python3 "$CORE" checkpoint OPERATION_ID --vault /path/to/vault

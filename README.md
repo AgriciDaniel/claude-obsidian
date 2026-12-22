@@ -252,7 +252,7 @@ The plugin has no server, no background process and no telemetry. This is everyt
 |---|---|---|
 | **Hook** `SessionStart` | Tells you when an earlier write was interrupted. Can also load your recent context | The warning: only inside a vault. The context: only if you set `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1` |
 | **Hook** `Stop` | Tells you when a write needs recovery | Only when there is something to say |
-| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Only for commands that belong to such an action |
+| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Reads only commands that name `approval_gate.py`, `--plan` or `APPROVAL_TICKET=`, also from other tools. It asks only about this plugin's plans |
 | **Host** `api.anthropic.com` | Writes short context lines that improve search. **Costs money** | Only with `--allow-egress`, your own `ANTHROPIC_API_KEY`, and your yes to a plan that names the highest cost |
 | **Host** your Ollama server | The same context lines, reranking and duplicate checks, free | Only when you turn it on. A server on another machine needs its own flag |
 
@@ -266,7 +266,7 @@ Claude itself, the web tools of your AI tool, and extras you install, such as De
 | **Send.** Text from your notes goes to an Ollama server on another machine only after your yes | `scripts/approval_gate.py`, called by `scripts/contextual-prefix.py`, `scripts/tiling-check.py` and `scripts/rerank.py` |
 | **Delete.** Deleting old history or forcing the vault's write lock open needs your yes. Changes to notes can create and replace, never delete | `scripts/approval_gate.py` and `claude_obsidian/transaction.py` |
 | **Publish.** Nothing here pushes or publishes. A Git checkpoint is a local commit you ask for | `claude_obsidian/checkpoint.py` |
-| **Secrets.** Links that carry a password or key are refused, and so is a release archive that contains one | `claude_obsidian/url_safety.py` and `claude_obsidian/release.py` |
+| **Secrets.** Links with a known password or key field are refused, and so is a release archive that contains one | `claude_obsidian/url_safety.py` and `claude_obsidian/release.py` |
 
 Your yes counts for one plan, once, for 15 minutes. You give it in Claude Code's own prompt, or with an `approve` command in your own terminal window. Open plans are kept in `~/.local/state/skill-approvals`. The gate stops an AI that is mistaken or misled. It cannot stop malware that already runs as you. [SECURITY.md](SECURITY.md) has the limits.
 
