@@ -18,20 +18,24 @@ CLI:
   wiki-mode.py config                   # print full config JSON
   wiki-mode.py route TYPE NAME          # print suggested path for new content
                                         # TYPE: source|entity|concept|session|research
+  wiki-mode.py route TYPE --name-file PATH
+                                        # read NAME from a UTF-8 file, so a title
+                                        # from a source never enters a shell command
   wiki-mode.py id                       # mint a Zettelkasten ID (timestamp)
   wiki-mode.py templates                # list per-mode template files
 
 Exit codes:
   0: success
-  2: usage error
-  3: invalid mode string
-  4: invalid content type
+  2: usage error, unsafe vault path, or a name that cannot be filed
+  4: unknown content type
   5: existing mode configuration is invalid
+  6: valid page type that has no filing destination
 """
 
 import argparse
 import hashlib
 import json
+import os
 import re
 import stat
 import sys
@@ -63,6 +67,7 @@ from claude_obsidian.page_schema import (
 from claude_obsidian.paths import (
     RESERVED_WINDOWS_DEVICE_NAMES,
     VaultSelectionError,
+    read_open_flags,
     resolve_vault_root,
 )
 from claude_obsidian.transaction import (
@@ -79,6 +84,7 @@ MODE_PATH = META_DIR / "mode.json"
 # The legacy `research` alias stays accepted on the command line.
 VALID_TYPES = ROUTABLE_TYPES + tuple(LEGACY_TYPE_ALIASES)
 MAX_COMPONENT_BYTES = 255
+MAX_NAME_FILE_BYTES = 4096
 _WINDOWS_RESERVED_STEMS = RESERVED_WINDOWS_DEVICE_NAMES
 
 
@@ -316,9 +322,39 @@ def route_path(mode, content_type, name, cfg):
     return validate_wiki_route(result)
 
 
+def read_name_file(path):
+    """Return the one-line UTF-8 name stored in a small regular file."""
+    descriptor = os.open(path, read_open_flags())
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("it is not a regular file")
+        raw = handle.read(MAX_NAME_FILE_BYTES + 1)
+    if len(raw) > MAX_NAME_FILE_BYTES:
+        raise ValueError(f"it is larger than {MAX_NAME_FILE_BYTES} bytes")
+    lines = raw.decode("utf-8-sig").splitlines()
+    if len(lines) != 1 or not lines[0].strip():
+        raise ValueError("it must hold exactly one non-empty line")
+    return lines[0]
+
+
 def main(argv=None):
     force_utf8_stdio()
-    parser = argparse.ArgumentParser(description="Methodology-mode router for v1.8 Compound Vault.")
+    # Accept --vault after the subcommand as well as before it. Extract it in a
+    # tiny pre-pass, then let the existing subparser validate everything else.
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if "--" in raw_argv:
+        sep = raw_argv.index("--")
+        head_argv, tail_argv = raw_argv[:sep], raw_argv[sep:]
+    else:
+        head_argv, tail_argv = raw_argv, []
+    uses_name_file = any(
+        item == "--name-file" or item.startswith("--name-file=") for item in head_argv
+    )
+    parser = argparse.ArgumentParser(
+        description="Methodology-mode router: suggest where a note belongs.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root (overrides environment and cwd discovery)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -334,21 +370,22 @@ def main(argv=None):
         metavar="TYPE",
         help="Page type to file. Routable: " + ", ".join(VALID_TYPES),
     )
-    sp_route.add_argument("name", help="Content name (will be slugified for filenames)")
+    # An optional positional would break `route TYPE --mode MODE NAME`, so NAME
+    # is required exactly when --name-file is absent.
+    if not uses_name_file:
+        sp_route.add_argument("name", help="Content name (will be slugified for filenames)")
+    sp_route.add_argument(
+        "--name-file",
+        metavar="PATH",
+        help="Read the name from this UTF-8 file (one line, at most "
+             f"{MAX_NAME_FILE_BYTES} bytes) instead of NAME",
+    )
     sp_route.add_argument("--mode", choices=VALID_MODES, default=None,
                           help="Preview routing under MODE without writing mode.json (default: use current vault mode)")
 
     sub.add_parser("id", help="Mint a Zettelkasten ID (timestamp)")
     sub.add_parser("templates", help="List per-mode template files")
 
-    # Accept --vault after the subcommand as well as before it. Extract it in a
-    # tiny pre-pass, then let the existing subparser validate everything else.
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if "--" in raw_argv:
-        sep = raw_argv.index("--")
-        head_argv, tail_argv = raw_argv[:sep], raw_argv[sep:]
-    else:
-        head_argv, tail_argv = raw_argv, []
     vault_parser = argparse.ArgumentParser(add_help=False)
     vault_parser.add_argument("--vault")
     vault_args, remaining_head = vault_parser.parse_known_args(head_argv)
@@ -368,7 +405,23 @@ def main(argv=None):
 
     if args.cmd == "route":
         active_mode = args.mode if args.mode else cfg["mode"]
-        path = route_path(active_mode, args.type, args.name, cfg)
+        if args.name_file is None:
+            name = args.name
+        else:
+            try:
+                name = read_name_file(args.name_file)
+            except (OSError, ValueError) as exc:
+                print(f"ERR: cannot use --name-file: {exc}", file=sys.stderr)
+                return 2
+        try:
+            path = route_path(active_mode, args.type, name, cfg)
+        except ValueError as exc:
+            print(
+                f"ERR: this name cannot be filed: {exc}. Remove invisible or "
+                "control characters from it.",
+                file=sys.stderr,
+            )
+            return 2
         print(path)
         return 0
 

@@ -923,6 +923,102 @@ def test_page_statuses_match_documented_list():
     )
 
 
+def test_route_reads_a_hostile_title_from_a_file():
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        vault = base / "vault"
+        (vault / "wiki").mkdir(parents=True)
+        name_file = base / "title.txt"
+
+        def route(raw, *extra, target=name_file):
+            name_file.write_bytes(raw)
+            return subprocess.run(
+                [sys.executable, str(HELPER), "--vault", str(vault), "route", "source",
+                 "--name-file", str(target), *extra],
+                cwd=base, capture_output=True, timeout=10,
+            )
+
+        canary = base / "canary"
+        for title, expected in (
+            ("Report $(touch canary)", "Report $(touch canary)"),
+            ("Report `touch canary`", "Report `touch canary`"),
+            ("Say \"hi\" and 'bye'", "Say hi and 'bye'"),
+            ("--vault /etc", "vault etc"),
+            ("-rf Ölçü 東京", "rf Ölçü 東京"),
+        ):
+            for ending in ("", "\n", "\r\n"):
+                result = route((title + ending).encode("utf-8"))
+                assert_eq(f"{title!a}{ending!a} rc", 0, result.returncode)
+                assert_eq(
+                    f"{title!a}{ending!a} path",
+                    f"wiki/sources/{expected}.md",
+                    result.stdout.decode("utf-8").rstrip("\r\n"),
+                )
+        assert_true("no title was executed", not canary.exists())
+
+        assert_eq("BOM is not part of the name", b"wiki/sources/Title.md",
+                  route(b"\xef\xbb\xbfTitle").stdout.strip())
+        for label, raw in (
+            ("two lines", b"Title\n$(touch canary)\n"),
+            ("empty", b""),
+            ("blank", b"  \n"),
+            ("not UTF-8", b"caf\xe9"),
+            ("too large", b"x" * (wm.MAX_NAME_FILE_BYTES + 1)),
+            ("invisible character", "zero\u200bwidth".encode("utf-8")),
+        ):
+            result = route(raw)
+            stderr = result.stderr.decode("utf-8")
+            assert_eq(f"{label} name is refused", 2, result.returncode)
+            assert_true(f"{label} has a clear error", "ERR:" in stderr and "Traceback" not in stderr)
+            assert_eq(f"{label} prints no path", b"", result.stdout)
+        for label, target in (("missing", base / "none.txt"), ("directory", vault)):
+            result = route(b"Title", target=target)
+            assert_eq(f"{label} name file is refused", 2, result.returncode)
+            assert_true(f"{label} has no traceback", b"Traceback" not in result.stderr)
+        assert_eq("name and file together are refused", 2, route(b"Title", "Other").returncode)
+        assert_eq("routing writes nothing", [vault / "wiki"], list(vault.rglob("*")))
+
+
+def test_positional_name_still_works_in_every_order():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        (vault / "wiki").mkdir()
+        for arguments in (
+            ["concept", "My Note", "--mode", "generic"],
+            ["concept", "--mode", "generic", "My Note"],
+            ["--mode", "generic", "concept", "My Note"],
+        ):
+            result = subprocess.run(
+                [sys.executable, str(HELPER), "--vault", str(vault), "route", *arguments],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert_eq(f"route {arguments}", "wiki/concepts/My Note.md", result.stdout.strip())
+        nameless = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "route", "concept"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq("a missing name is a usage error", 2, nameless.returncode)
+
+
+def test_skill_never_puts_a_title_in_a_command():
+    skill = (ROOT / "skills" / "wiki-mode" / "SKILL.md").read_text(encoding="utf-8")
+    routes = [line for line in skill.splitlines() if re.search(r'"\$MODE_HELPER".* route ', line)]
+    assert_true("skill shows route commands", bool(routes))
+    assert_true("every route reads a file", all('--name-file "$NAME_FILE"' in r for r in routes))
+
+
+def test_help_documents_exit_codes():
+    for script, codes in (("wiki-mode.py", (0, 2, 4, 5, 6)),):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq(f"{script} --help exits 0", 0, result.returncode)
+        section = result.stdout.partition("Exit codes:")[2]
+        listed = tuple(int(code) for code in re.findall(r"^  (\d+)[: ]", section, re.M))
+        assert_eq(f"{script} --help lists its exit codes", codes, listed)
+
+
 def test_nfc_normalization_and_double_dash_cli():
     import unicodedata
 
@@ -1002,6 +1098,10 @@ def main():
     test_legacy_mode_json_on_disk_routes_through_both_callers()
     test_page_vocabulary_matches_the_documented_table()
     test_page_statuses_match_documented_list()
+    test_route_reads_a_hostile_title_from_a_file()
+    test_positional_name_still_works_in_every_order()
+    test_skill_never_puts_a_title_in_a_command()
+    test_help_documents_exit_codes()
     print("\nAll wiki-mode tests passed.")
 
 
