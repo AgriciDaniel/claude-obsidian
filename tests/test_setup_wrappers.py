@@ -157,6 +157,26 @@ class SetupWrapperTests(unittest.TestCase):
             self.assertEqual("dry-run", json.loads(result.stdout)["status"])
             self.assertFalse((vault / ".vault-meta").exists())
 
+    def test_an_empty_vault_option_is_an_error_and_not_this_folder(self) -> None:
+        # An unset variable in --vault "$VAULT" must not select the current vault.
+        scripts = {  # detect-transport.sh reports wrong arguments with exit 3
+            "setup-mode.sh": 2,
+            "setup-dragonscale.sh": 2,
+            "setup-vault.sh": 2,
+            "setup-retrieve.sh": 2,
+            "allocate-address.sh": 2,
+            "detect-transport.sh": 3,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.vault(Path(directory))
+            for script, code in scripts.items():
+                for arguments in (("--vault", ""), ("--vault=",)):
+                    with self.subTest(script=script, arguments=arguments):
+                        result = self.invoke(ROOT / "scripts" / script, vault, *arguments)
+                        self.assertEqual(code, result.returncode, result.stderr)
+                        self.assertEqual("", result.stdout)
+                        self.assertFalse((vault / ".vault-meta").exists())
+
     def test_dragonscale_default_is_a_read_only_plan(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             vault = self.vault(Path(directory))

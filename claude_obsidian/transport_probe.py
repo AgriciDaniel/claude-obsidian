@@ -204,7 +204,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, bool, bool, str | None]:
         elif token == "--quiet":
             quiet = True
         elif token == "--vault":
-            if index + 1 >= len(args):
+            if index + 1 >= len(args) or not args[index + 1]:
                 fail_usage("--vault requires a path")
             if vault_input:
                 fail_usage("--vault may be specified only once")

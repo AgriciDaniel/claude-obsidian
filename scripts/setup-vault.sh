@@ -107,7 +107,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --vault)
-      [ "$#" -ge 2 ] || fail_usage "--vault requires a path"
+      { [ "$#" -ge 2 ] && [ -n "$2" ]; } || fail_usage "--vault requires a path"
       [ -z "$VAULT_INPUT" ] || fail_usage "--vault may be specified only once"
       VAULT_INPUT="$2"
       shift

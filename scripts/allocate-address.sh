@@ -24,11 +24,14 @@ MODE="peek"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --vault)
-      [ "$#" -ge 2 ] || { echo "ERR: --vault requires a path" >&2; exit 2; }
+      { [ "$#" -ge 2 ] && [ -n "$2" ]; } || { echo "ERR: --vault requires a path" >&2; exit 2; }
       EXPLICIT_VAULT="$2"
       shift
       ;;
-    --vault=*) EXPLICIT_VAULT="${1#--vault=}" ;;
+    --vault=*)
+      EXPLICIT_VAULT="${1#--vault=}"
+      [ -n "$EXPLICIT_VAULT" ] || { echo "ERR: --vault requires a path" >&2; exit 2; }
+      ;;
     --peek) MODE="peek" ;;
     allocate|--rebuild) MODE="disabled" ;;
     -h|--help)

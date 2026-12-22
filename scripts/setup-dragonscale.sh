@@ -35,7 +35,7 @@ EOF
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --vault)
-      [ "$#" -ge 2 ] || { echo "ERROR: --vault requires a path" >&2; exit 2; }
+      { [ "$#" -ge 2 ] && [ -n "$2" ]; } || { echo "ERROR: --vault requires a path" >&2; exit 2; }
       VAULT="$2"
       shift
       ;;
