@@ -2,14 +2,7 @@
 
 Keep ingestion state, source evidence, and claim assessment separate.
 
-Resolve the installed product root from the invoking skill's own location, not
-from the user-vault working directory:
-
-```bash
-PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
-CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
-test -f "$CORE"
-```
+`$PRODUCT_ROOT` and `$CORE` below are the paths that the invoking skill set.
 
 ## Ledgers
 

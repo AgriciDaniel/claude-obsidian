@@ -14,6 +14,26 @@ REST plugins are optional third-party integrations, never prerequisites.
 4. Keep all vault mutations in a claude-obsidian operation transaction. An
    external transport must not bypass expected hashes, journaling, or recovery.
 
+## The server in the Local REST API plugin
+
+The Local REST API plugin serves MCP itself at `https://127.0.0.1:27124/mcp/`.
+Its README says that third-party MCP servers for Obsidian "are no longer
+necessary". If the user wants MCP and accepts that plugin, prefer this one over
+a second package.
+
+- Require version 5.6.0 or newer; [rest-api.md](rest-api.md) has the advisory.
+- The one API key also opens the write and delete tools. Allow only the read and
+  search tools in the host's own permission settings, and tell the user that the
+  key itself is not read-only.
+- The certificate is made locally. Trust that certificate; do not turn
+  verification off, and do not switch to the plain HTTP port to avoid it.
+- Let the user add the key to the host's configuration. It does not belong in a
+  command that you type, or in a tracked `.mcp.json`.
+
+Source, opened 2026-12-22: the
+[plugin README](https://github.com/coddingtonbear/obsidian-local-rest-api)
+(changed 2026-11-24).
+
 ## Third-party review
 
 Installation recipes, package names, flags, and permissions change. Consult the

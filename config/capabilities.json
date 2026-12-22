@@ -7,7 +7,7 @@
       "tier": "extension",
       "implementation_paths": [
         "skills/autoresearch/SKILL.md",
-        "scripts/boundary-score.py",
+        "agents/source-reader.md",
         "scripts/wiki-mode.py"
       ],
       "read_scope": [

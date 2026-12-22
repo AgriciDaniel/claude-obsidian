@@ -18,7 +18,7 @@ override domain guidance.
 - Search rounds: at most 3
 - Fetched sources per round: at most 5
 - Drafted pages: at most 15
-- Parallel workers: at most the host's available safe concurrency
+- Parallel readers: at most 4
 
 Before egress, also agree on elapsed-time, cost, domain, and privacy limits.
 Report budget use after each round. Reaching a page target is not a reason to

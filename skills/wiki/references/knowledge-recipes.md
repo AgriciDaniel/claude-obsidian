@@ -37,11 +37,15 @@ inbound links, and exact catalog/ledger changes. Similar wording alone does not
 prove that meanings are equivalent.
 
 After approval, re-read all targets and rebuild the proposal if any hash changed.
-Use one `operation_type: ingest` workflow bundle. Keep the old note as a short
+Use one `operation_type: save` workflow bundle, for notes with and without ledger
+records. The `ingest` type needs a source and both ledgers, which a merge does
+not have; do not invent a record to satisfy it. Keep the old note as a short
 `status: superseded` redirect note with a wikilink and the reason, preserving
 unique evidence and stable source/claim identities. Keep original raw payloads
 unchanged. Include the merged note, all approved redirect notes, active catalog,
-log, hot cache, and changed ledger records in that one bundle.
+log, hot cache, and changed ledger records in that one bundle. When a claim moves,
+its ledger record must point to the merged note and a heading that exists there.
+Redirect notes still need their link in the catalog.
 
 The transaction engine supports `create` and `replace`, not deletion or rename.
 Do not remove files, rewrite unrelated backlinks, or implement a move with host

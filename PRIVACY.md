@@ -33,7 +33,12 @@ Network access requires an intentional workflow and consent at the operation
 boundary:
 
 - `autoresearch` and URL cleaning send search terms or URLs through the host's
-  web tools.
+  web tools. Page reading goes to the `source-reader` agent when the host has
+  agents; it is given the question and the approved domains, never vault text,
+  private paths or secrets.
+- Obsidian Sync, Obsidian Headless, Git remotes and cloud folders are your own
+  choice and send vault content to their provider. See
+  [Use one vault on several devices](docs/multiple-devices.md).
 - Contextual-prefix generation may send page text to a configured model only
   with its explicit egress flag; local/BM25 fallbacks remain available.
 - Remote Ollama endpoints are refused unless the remote opt-in is supplied.

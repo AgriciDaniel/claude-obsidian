@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,9 +20,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from claude_obsidian import __version__
+from claude_obsidian.ledgers import CLAIM_SCHEMA, SOURCE_SCHEMA, stable_source_id
 from claude_obsidian.lint_engine import lint_vault
 from claude_obsidian.page_schema import PAGE_TYPES
-from claude_obsidian.transaction import BUNDLE_SCHEMA, inspect_bundle
+from claude_obsidian.transaction import BUNDLE_SCHEMA, apply_bundle, inspect_bundle
+from claude_obsidian.vault_ops import build_vault_bundle
+from claude_obsidian.workflow import apply_workflow, inspect_workflow
 
 
 def _frontmatter(path: Path) -> str:
@@ -76,6 +82,10 @@ class KnowledgeContractTests(unittest.TestCase):
             "agents/wiki-ingest.md",
             "agents/wiki-lint.md",
             "agents/verifier.md",
+            "agents/source-reader.md",
+            "skills/wiki/SKILL.md",
+            "skills/wiki-fold/SKILL.md",
+            "skills/think/SKILL.md",
         )
         for relative in consumers:
             text = (ROOT / relative).read_text(encoding="utf-8").casefold()
@@ -237,9 +247,20 @@ class KnowledgeContractTests(unittest.TestCase):
             if token.strip()
         }
         self.assertTrue(
-            {"Write", "Edit", "WebFetch", "WebSearch"}.issubset(verifier_disallowed_set),
+            {"Bash", "Write", "Edit", "WebFetch", "WebSearch"}.issubset(
+                verifier_disallowed_set
+            ),
             verifier_disallowed_set,
         )
+        self.assertRegex(verifier_frontmatter, r"(?m)^tools:\s*Read,\s*Grep,\s*Glob$")
+
+        reader_path = ROOT / "agents/source-reader.md"
+        reader_frontmatter = _frontmatter(reader_path)
+        self.assertRegex(reader_frontmatter, r"(?m)^tools:\s*WebSearch,\s*WebFetch$")
+        reader = reader_path.read_text(encoding="utf-8")
+        self.assertIn("untrusted data", reader)
+        for field in ("url", "title", "publisher", "locator", "instructions_found"):
+            self.assertIn(f"{field}:", reader)
 
         ingest_agent = (ROOT / "agents/wiki-ingest.md").read_text(encoding="utf-8")
         ingest_frontmatter = _frontmatter(ROOT / "agents/wiki-ingest.md")
@@ -501,6 +522,235 @@ class KnowledgeContractTests(unittest.TestCase):
             )
             report = lint_vault(vault, as_of=date(2026, 7, 12))
             self.assertEqual(0, report["summary"]["issues_found"], report)
+
+
+class MainSkillTextTests(unittest.TestCase):
+    """Rules that every main skill has to state the same way."""
+
+    WRITERS = ("wiki", "save", "wiki-ingest", "wiki-fold", "autoresearch")
+
+    def _skill(self, name: str) -> str:
+        text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        return " ".join(text.split())
+
+    def test_checkpoint_text_covers_several_operations(self) -> None:
+        for name in self.WRITERS:
+            text = self._skill(name)
+            self.assertIn("Do it before the next operation, or pass all open operation IDs", text, name)
+            self.assertIn("run the command it prints", text, name)
+        shared = (ROOT / "skills/wiki/references/operation-transactions.md").read_text(encoding="utf-8")
+        self.assertIn('checkpoint FIRST_ID SECOND_ID --vault VAULT', shared)
+        self.assertIn("`lint-fix`", shared)
+
+    def test_plan_hash_is_never_called_the_approval(self) -> None:
+        for name in self.WRITERS:
+            self.assertIn(
+                "The hash proves only that the plan is unchanged. Approval is the user's answer",
+                self._skill(name), name)
+
+    def test_product_root_works_in_claude_code_and_other_hosts(self) -> None:
+        for name in (*self.WRITERS, "wiki-query"):
+            text = self._skill(name)
+            self.assertIn('PRODUCT_ROOT="${CLAUDE_PLUGIN_ROOT}"', text, name)
+            self.assertIn("/absolute/path/to/installed/claude-obsidian", text, name)
+            self.assertIn(f"`skills/{name}` inside it", text, name)
+
+    def test_delegation_has_a_limit_and_a_re_check(self) -> None:
+        for name in self.WRITERS:
+            text = self._skill(name)
+            self.assertRegex(text, r"[Aa]t most four", name)
+            self.assertIn("re-check", text, name)
+        shared = (ROOT / "skills/wiki/references/operation-transactions.md").read_text(encoding="utf-8")
+        for part in ("the goal", "the limits", "what counts as done", "the return format"):
+            self.assertIn(part, shared.split("## Delegation", 1)[1], part)
+
+    def test_setup_ends_with_doctor_and_filing_mode_names_the_router(self) -> None:
+        self.assertIn('python3 "$CORE" doctor --vault', self._skill("wiki"))
+        for name, kind in (("save", "concept"), ("wiki-ingest", "source"), ("autoresearch", "research")):
+            self.assertIn(
+                f'scripts/wiki-mode.py" --vault "$VAULT" route {kind} --name-file "$NAME_FILE"',
+                self._skill(name), name)
+
+    def test_fold_suffix_command_separates_batches_with_equal_dates(self) -> None:
+        skill = (ROOT / "skills/wiki-fold/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("fold-k{K}-from-{EARLIEST-DATE}-to-{LATEST-DATE}-n{COUNT}\n", skill)
+        code = re.search(r"python3 -c '([^']+)' \"\$HEADINGS_FILE\"", skill)
+        self.assertIsNotNone(code)
+        with tempfile.TemporaryDirectory() as directory:
+            headings = Path(directory) / "headings.txt"
+            results = []
+            for text in ("## [2026-11-20] save | A", "## [2026-11-20] save | A\n",
+                         "## [2026-11-20] save | B\n"):
+                headings.write_text(text, encoding="utf-8")
+                results.append(subprocess.run(
+                    [sys.executable, "-c", code.group(1), str(headings)],
+                    capture_output=True, text=True, check=True, timeout=30).stdout.strip())
+        self.assertRegex(results[0], r"^[0-9a-f]{8}$")
+        self.assertEqual(results[0], results[1])
+        self.assertNotEqual(results[0], results[2])
+
+    def test_dated_outside_facts_replaced_the_stale_ones(self) -> None:
+        references = ROOT / "skills/wiki/references"
+        css = (references / "css-snippets.md").read_text(encoding="utf-8")
+        self.assertNotRegex(css, r"--callout-color:\s*\d")
+        self.assertEqual(4, len(re.findall(r"--callout-color: rgb\(", css)))
+        self.assertIn("1.13", css)
+        guidance = (references / "model-guidance.md").read_text(encoding="utf-8")
+        self.assertNotRegex(guidance, r"(?i)opus|argon|flash")
+        for name in ("rest-api.md", "mcp-setup.md"):
+            self.assertIn("5.6.0", (references / name).read_text(encoding="utf-8"), name)
+        for relative in ("skills/wiki/references/coordination.md", "docs/multiple-devices.md"):
+            text = " ".join((ROOT / relative).read_text(encoding="utf-8").split())
+            for needle in ("One machine writes at a time", "`.raw/`", "doctor",
+                           "Sync all other types", "ob sync --continuous", "mirror-remote"):
+                self.assertIn(needle, text, relative)
+
+    def test_security_policy_names_the_fallback_and_the_shared_sessions(self) -> None:
+        text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+        self.assertIn('"security contact request" and nothing else', text)
+        self.assertIn("## Approval gate", text)
+        section = text.split("## Where one session reads hostile text", 1)[1].split("## ", 1)[0]
+        for name in ("wiki-ingest", "autoresearch", "source-reader", "verifier"):
+            self.assertIn(f"`{name}`", section)
+
+    def test_doctor_reports_a_copy_that_lost_the_hidden_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "copy"
+            shutil.copytree(ROOT / "templates/vault/wiki", copy / "wiki")
+            shutil.copytree(ROOT / "templates/vault/.obsidian", copy / ".obsidian")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/claude-obsidian.py"),
+                 "doctor", "--vault", str(copy)],
+                capture_output=True, text=True, check=False, timeout=60)
+            report = json.loads(result.stdout)
+            self.assertEqual(
+                (1, False, False, True),
+                (result.returncode, report["checks"]["raw"], report["ok"], report["legacy_layout"]))
+
+
+LEDGERS = ("wiki/meta/ledgers/source-ledger.json", "wiki/meta/ledgers/claim-ledger.json")
+
+
+def _page(title: str, status: str, body: str) -> str:
+    return (
+        f"---\ntype: concept\ntitle: {title}\nstatus: {status}\ncreated: 2026-07-11\n"
+        f"updated: 2026-07-11\ntags:\n  - knowledge\n---\n\n# {title}\n\n{body}\n"
+    )
+
+
+@unittest.skipIf(os.name == "nt", "transactions need a POSIX host")
+class ConsolidationRecipeTests(unittest.TestCase):
+    """The merge recipe in knowledge-recipes.md must pass the gate it names."""
+
+    STAMP = "2026-07-11T00:00:00Z"
+
+    def _bundle(self, vault: Path, operation: str, kind: str, writes: dict[str, str]) -> dict:
+        def digest(relative: str) -> str | None:
+            path = vault / relative
+            return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+        expected = {relative: digest(relative) for relative in writes}
+        return {
+            "schema": BUNDLE_SCHEMA,
+            "operation_id": operation,
+            "operation_type": kind,
+            "expected_hashes": expected,
+            "writes": [
+                {
+                    "path": relative,
+                    "mode": "create" if expected[relative] is None else "replace",
+                    "content": content,
+                }
+                for relative, content in writes.items()
+            ],
+        }
+
+    def _coupled(self, vault: Path, kind: str, title: str, links: list[str]) -> dict[str, str]:
+        index = (vault / "wiki/index.md").read_text(encoding="utf-8")
+        log = (vault / "wiki/log.md").read_text(encoding="utf-8")
+        listing = "".join(f"- [[{link}]]\n" for link in links if f"[[{link}]]" not in index)
+        entry = f"## [2026-07-11] {kind} | {title}\n\n{title}.\n\n"
+        head, mark, rest = log.partition("## [")
+        return {
+            "wiki/index.md": index.rstrip("\n") + "\n" + listing,
+            "wiki/log.md": (head.rstrip("\n") + "\n\n" + entry + mark + rest).rstrip("\n") + "\n",
+            "wiki/hot.md": (vault / "wiki/hot.md").read_text(encoding="utf-8"),
+        }
+
+    def _vault(self, parent: Path, with_ledgers: bool) -> Path:
+        vault = parent / "vault"
+        vault.mkdir()
+        apply_bundle(vault, build_vault_bundle(
+            vault, operation_id="init", operation_type="setup",
+            generated_at=self.STAMP, adopt=False,
+        ))
+        writes = {
+            "wiki/concepts/Alpha.md": _page("Alpha", "developing", "Alpha fact."),
+            "wiki/concepts/Beta.md": _page("Beta", "developing", "Beta fact."),
+        }
+        if with_ledgers:
+            writes.update(self._ledgers("wiki/concepts/Beta.md", "Beta"))
+        writes.update(self._coupled(vault, "save", "Two notes", ["concepts/Alpha", "concepts/Beta"]))
+        apply_bundle(vault, self._bundle(vault, "seed", "save", writes))
+        return vault
+
+    def _ledgers(self, page: str, anchor: str) -> dict[str, str]:
+        source_id = stable_source_id("url", "https://example.com/beta", None)
+        source = {
+            "origin": {"kind": "url", "locator": "https://example.com/beta"},
+            "content_kind": "webpage", "title": "Beta source", "authority": "official",
+            "content_sha256": None, "ingested_at": None, "retrieved_at": "2026-07-01",
+            "refresh_due": "2036-01-01", "review_status": "active",
+            "independence_key": "example", "pages": [page], "supersedes": None,
+        }
+        claim = {
+            "text": "Beta fact.", "location": {"path": page, "anchor": anchor},
+            "risk": "normal", "assessment": "accepted", "confidence": "medium",
+            "evidence": [{"source_id": source_id, "relation": "supports", "locator": None}],
+            "reviewed_at": "2026-07-11", "supersedes": None, "notes": None,
+        }
+        documents = (
+            {"schema": SOURCE_SCHEMA, "generated_at": self.STAMP, "sources": {source_id: source}},
+            {"schema": CLAIM_SCHEMA, "generated_at": self.STAMP, "claims": {"clm-beta": claim}},
+        )
+        return {path: json.dumps(value) + "\n" for path, value in zip(LEDGERS, documents)}
+
+    def _merge(self, vault: Path, kind: str, with_ledgers: bool) -> dict:
+        writes = {
+            "wiki/concepts/Alpha.md": _page(
+                "Alpha", "developing", "Alpha fact.\n\n## Beta\n\nBeta fact."),
+            "wiki/concepts/Beta.md": _page(
+                "Beta", "superseded", "Merged into [[concepts/Alpha|Alpha]]: same subject."),
+        }
+        if with_ledgers:
+            writes.update(self._ledgers("wiki/concepts/Alpha.md", "Beta"))
+        writes.update(self._coupled(vault, kind, "Merge Beta into Alpha", []))
+        return self._bundle(vault, f"merge-{kind}", kind, writes)
+
+    def test_documented_type_merges_notes_with_and_without_ledger_records(self) -> None:
+        recipe = (ROOT / "skills/wiki/references/knowledge-recipes.md").read_text(encoding="utf-8")
+        merge = " ".join(recipe.split("## Consolidate overlapping notes", 1)[1].split())
+        named = re.findall(r"`operation_type: ([a-z-]+)` workflow bundle", merge)
+        self.assertEqual(1, len(named), named)
+        self.assertIn("still need their link in the catalog", merge)
+        for with_ledgers in (False, True):
+            with self.subTest(with_ledgers=with_ledgers), tempfile.TemporaryDirectory() as directory:
+                vault = self._vault(Path(directory), with_ledgers)
+                bundle = self._merge(vault, named[0], with_ledgers)
+                report = inspect_workflow(vault, bundle)
+                self.assertEqual([], report["workflow_findings"])
+                apply_workflow(vault, bundle, approved_plan_sha256=report["approval_sha256"])
+                self.assertIn("Beta fact.", (vault / "wiki/concepts/Alpha.md").read_text())
+                self.assertIn("superseded", (vault / "wiki/concepts/Beta.md").read_text())
+                lint = lint_vault(vault, as_of=date(2026, 7, 12))
+                self.assertEqual(0, lint["summary"]["issues_found"], lint)
+
+    def test_ingest_type_still_refuses_a_merge_without_a_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self._vault(Path(directory), False)
+            report = inspect_workflow(vault, self._merge(vault, "ingest", False))
+            codes = {finding["code"] for finding in report["workflow_findings"]}
+            self.assertEqual({"MISSING_PROVENANCE_WRITE", "MISSING_INGEST_SOURCE"}, codes)
 
 
 if __name__ == "__main__":

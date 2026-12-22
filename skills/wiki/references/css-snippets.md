@@ -8,6 +8,13 @@
 
 To extend the seeded `.obsidian/snippets/vault-colors.css` with custom callouts and folder colors, the user can edit `.obsidian/snippets/vault-colors.css` inside their vault:
 
+The callout rules need Obsidian 1.13 or newer. Since that version
+`--callout-color` takes a CSS color such as `rgb(209, 105, 105)`, and the older
+bare form `209, 105, 105` no longer works. Source, opened 2026-12-22:
+[Obsidian API changelog](https://github.com/obsidianmd/obsidian-api/blob/master/CHANGELOG.md),
+section 1.13.0. If custom callouts in a vault lost their color, tell the user
+which lines to change.
+
 ```css
 :root {
   --wiki-concept: #4fc1ff;
@@ -27,19 +34,19 @@ To extend the seeded `.obsidian/snippets/vault-colors.css` with custom callouts 
 
 /* Custom callouts */
 .callout[data-callout='contradiction'] {
-  --callout-color: 209, 105, 105;
+  --callout-color: rgb(209, 105, 105);
   --callout-icon: lucide-alert-triangle;
 }
 .callout[data-callout='gap'] {
-  --callout-color: 220, 220, 170;
+  --callout-color: rgb(220, 220, 170);
   --callout-icon: lucide-help-circle;
 }
 .callout[data-callout='key-insight'] {
-  --callout-color: 79, 193, 255;
+  --callout-color: rgb(79, 193, 255);
   --callout-icon: lucide-lightbulb;
 }
 .callout[data-callout='stale'] {
-  --callout-color: 128, 128, 128;
+  --callout-color: rgb(128, 128, 128);
   --callout-icon: lucide-clock;
 }
 ```
@@ -69,7 +76,7 @@ Guide the user to set these in Graph View settings (click the settings icon in t
 
 ## Custom Callouts
 
-This vault defines **four custom callout types** beyond Obsidian's built-in set (`note`, `tip`, `warning`, `info`, `todo`, `success`, `question`, `failure`, `danger`, `bug`, `example`, `quote`). They render correctly **only when `vault-colors.css` is enabled**. Without the snippet, they fall back to default callout styling (still readable, just plain).
+The snippet above adds **four custom callout types** beyond Obsidian's built-in set (`note`, `tip`, `warning`, `info`, `todo`, `success`, `question`, `failure`, `danger`, `bug`, `example`, `quote`). The `vault-colors.css` that `init` creates colors folders only; it has no callout rules. The four types get their color and icon only after the user adds the snippet above. Without it, they fall back to default callout styling (still readable, just plain).
 
 | Custom callout | Color | Icon | Use for |
 |---|---|---|---|

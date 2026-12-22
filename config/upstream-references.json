@@ -609,7 +609,7 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "3e321e7a2895ce510d4e8629cdccce85e6d532317f0f1fefa0eb795dc6e97f6e"
+      "sha256": "85145875fd5b3159ac55b3e4264618d2c129d6fdd899f9d5de8da79790037cb4"
     },
     {
       "path": "skills/defuddle/SKILL.md",
@@ -629,7 +629,7 @@
     },
     {
       "path": "skills/wiki/references/coordination.md",
-      "sha256": "33315ec7bfe6f6dc63d10c0a75dc6ec26bd4860f039313f1d22534bbed5e37b6"
+      "sha256": "e0ef63867d8f3c919807e10b6a09a62c3e8cae7c25b722d95f69e64fffefe074"
     },
     {
       "path": "skills/wiki/references/dataview.md",
@@ -641,19 +641,19 @@
     },
     {
       "path": "skills/wiki/references/knowledge-recipes.md",
-      "sha256": "30c5bbad1653a199446babba9b2aeee84965ede5d9cd7298ff48c58f34c7b256"
+      "sha256": "42625b462d8aca8fd3e2a9df7bf6d81b4794a53517beb175ac77d41956d1f191"
     },
     {
       "path": "skills/wiki/references/operation-transactions.md",
-      "sha256": "d2ab6c980a6753ec34fa9f35236f0cf9e5128d25e05290bab39685069ea016c6"
+      "sha256": "74a0684b08b0c44f76d0162a0239d9b49ed0d2f7bba76b21fa959511e23eca62"
     },
     {
       "path": "skills/wiki/references/plugins.md",
-      "sha256": "cac30ee29fd762fdd91dfff2d2d6759d3d91ea5a3e1912ebd3309174cdc8c76f"
+      "sha256": "94381ff4df91a881eb04faab05c692bc5e0eb8bfbcdcc29cc70573a6f6de785a"
     },
     {
       "path": "skills/wiki/references/rest-api.md",
-      "sha256": "79179ede8e8b8279ac0ec9982c616b86b548428edf14175e86c0dd02e5932ffb"
+      "sha256": "96f1b2d0dca67dac16c03a9a414d45568585d522d923415c68542ab0aceecbf6"
     }
   ]
 }

@@ -1,31 +1,62 @@
 # External editors and multiple machines
 
-The local mutation lock serializes cooperating claude-obsidian writers on the
-selected local vault. Expected SHA-256 preconditions detect changed targets at
-inspection/apply time. Obsidian, other editors, sync clients, and other machines
-do not acquire that lock. A file can still change after a check. This is not a
-cross-device merge or distributed-lock protocol.
+One machine writes at a time. The local mutation lock covers cooperating
+claude-obsidian writers on one machine. Obsidian, other editors, sync clients and
+other machines do not take that lock, so a file can still change after a check.
+There is no merge driver and no lock across devices. The user guide is
+`$PRODUCT_ROOT/docs/multiple-devices.md`.
 
-For an operation that changes notes or ledgers:
+## An operation that changes notes or ledgers
 
-1. Finish edits and wait for sync to settle on every device. Keep a recoverable
-   backup. Select one machine as the only writer for the operation.
-2. Pause overlapping plugin writers and background checkpoints. Avoid editing
-   targeted files in Obsidian while a reviewed transaction applies.
-3. Read and hash targets, inspect once, and apply the exact approved bundle.
-   Exit 75 requires a fresh read and rebuilt plan; do not retry stale writes.
-4. Verify the receipt, changed paths, source bytes, and deterministic lint before
-   resuming sync. Retain operation evidence outside the syncing vault if needed.
-5. Resume other writers only after every device converges on the verified bytes.
-   Conflicted copies need a separate evidence-preserving review, not last-writer
-   overwrite. Never erase a raw payload to make a sync conflict disappear.
+1. Finish edits and let sync settle on every device. Keep a backup. Choose one
+   machine as the only writer.
+2. Pause other writing plugins and background commits. Do not edit the targeted
+   files in Obsidian while a transaction applies.
+3. Read and hash the targets, inspect once, and apply that exact plan. Exit 75
+   means something changed: read again and build a new plan.
+4. Check the receipt, the changed paths and `lint` before sync resumes.
+5. Let another machine write only after it holds the same bytes. Review
+   conflicted copies by their evidence; do not let the last writer win, and
+   never delete a raw payload to make a conflict go away.
 
-If sync interrupts an apply, stop competing writers, preserve the complete vault
-and `.vault-meta/` journal together, and use `transaction recover`. Do not sync
-half a journal independently of its targets/backups. Do not force a stale lock
-until an operator has independently confirmed that no writer is alive.
+If sync interrupts an apply, stop other writers, keep the vault and its
+`.vault-meta/` journal together, and run `transaction recover`. Do not force a
+stale lock until a person has confirmed that no writer is alive.
 
-These steps reduce overlap; no live cloud-sync or network-filesystem convergence
-is claimed by offline tests. A REST ETag protects one transport operation and
-cannot replace the multi-file journal, local hashes, or single-writer agreement.
-Filesystem/CLI reads remain preferable when an optional transport adds no value.
+## Obsidian Sync carries the notes, not the evidence
+
+Obsidian Sync skips every file and folder whose name starts with a dot, except
+the configuration folder `.obsidian`. So `.raw/`, `.claude-obsidian.json`,
+`.gitignore` and `.vault-meta/` never reach the second device. The JSON ledgers
+in `wiki/meta/ledgers/` may need the `Sync all other types` option on each
+device; that is a reading of the help page, not a test.
+
+Run `doctor --vault PATH` on the second device. A synced copy without the hidden
+folders exits 1 with `"raw": false`, `"legacy_layout": true` and `"ok": false`.
+`lint` can still be clean there, so it is not a warning. Reading and asking
+questions work on such a copy. Save, ingest and other writes belong on the
+machine that has the full vault. Do not run `adopt` on the partial copy to make
+`doctor` pass: that creates an empty evidence store beside the real one.
+
+## Obsidian Headless
+
+`ob sync` (open beta) syncs a vault without the app. It leaves out the same
+hidden files. Three rules:
+
+- Use app Sync or Headless Sync on one device, not both; the vendor warns of data
+  conflicts.
+- Stop `ob sync --continuous` before a transaction and start it again after the
+  receipt is checked.
+- Do not write in a vault whose sync mode is `mirror-remote` or `pull-only`.
+  `mirror-remote` reverts local changes, so it would undo an applied operation;
+  `pull-only` never sends it.
+
+Sources, opened 2026-12-22: [Sync settings](https://obsidian.md/help/sync/settings)
+(source file dated 2025-11-28) and
+[Headless Sync](https://obsidian.md/help/sync/headless) (2026-03-03).
+
+## Limits
+
+These steps reduce overlap. Offline tests prove nothing about a live cloud sync
+or a network drive. A REST ETag protects one request; it does not replace the
+multi-file journal, the local hashes or the one-writer rule.
