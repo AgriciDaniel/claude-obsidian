@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -87,6 +88,40 @@ class SetupRetrieveTests(unittest.TestCase):
             stdout = result.stdout.decode("utf-8")
             self.assertIn(f"Vault: {vault.resolve()}", stdout)
             self.assertIn("not built yet", stdout)
+
+    @unittest.skipIf(os.name == "nt", "Windows paths are not bytes")
+    def test_a_path_that_is_not_utf8_is_a_clean_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.make_vault(Path(directory))
+            missing = os.fsencode(vault) + b"-\xff"
+            real = os.fsencode(directory) + b"/real-\xff"
+            try:
+                os.makedirs(real + b"/wiki")
+                os.makedirs(real + b"/.obsidian")
+            except OSError:  # APFS takes valid UTF-8 names only
+                real = missing
+            core = [sys.executable, str(ROOT / "scripts/claude-obsidian.py")]
+            commands = [
+                [*start, "--vault", path]
+                for path in (missing, real)
+                for start in (
+                    ["bash", str(SCRIPT)],
+                    ["bash", str(ROOT / "scripts/detect-transport.sh"), "--peek"],
+                    [*core, "doctor"],
+                )
+            ]
+            commands.append(
+                ["bash", str(ROOT / "scripts/wiki-lock.sh"), "acquire", b"wiki/\xff.md"]
+            )
+            for command in commands:
+                with self.subTest(command=command):
+                    result = subprocess.run(
+                        command, cwd=vault, capture_output=True, check=False, timeout=20
+                    )
+                    stderr = result.stderr.decode("utf-8")
+                    self.assertEqual(2, result.returncode, stderr)
+                    self.assertTrue(stderr.startswith("ERR"), stderr)
+                    self.assertNotIn("Traceback", stderr)
 
     def test_apply_with_paid_or_remote_prefixes_only_prints_the_steps(self) -> None:
         for flag, needed in (

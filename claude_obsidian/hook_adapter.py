@@ -48,15 +48,17 @@ def force_utf8_stdio() -> None:
     On Windows, redirected stdout/stderr default to the locale encoding
     (cp1252), so non-ASCII vault text crashes hook and ``ensure_ascii=False``
     CLI output. ``newline=""`` keeps output byte-identical across platforms.
-    The hook fast path calls this without importing the full CLI.
+    The hook fast path calls this without importing the full CLI. A new encoding
+    resets the error handler, so stderr gets its own back: an error message that
+    names a path which is not valid UTF-8 has to be printed, not to crash.
     """
 
-    for stream in (sys.stdout, sys.stderr):
+    for stream, errors in ((sys.stdout, "strict"), (sys.stderr, "backslashreplace")):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
         try:
-            reconfigure(encoding="utf-8", newline="")
+            reconfigure(encoding="utf-8", errors=errors, newline="")
         except (OSError, ValueError):
             pass
 

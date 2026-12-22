@@ -333,6 +333,8 @@ def _normalized_relative_path(value: str) -> tuple[str, ...]:
         raise _path_error("path cannot be empty")
     if unicodedata.normalize("NFC", value) != value:
         raise _path_error("path must use NFC Unicode normalization")
+    if any("\ud800" <= character <= "\udfff" for character in value):
+        raise _usage_error("path is not valid UTF-8")
     if len(value.encode("utf-8")) > MAX_PATH_BYTES:
         raise _path_error(f"path exceeds the {MAX_PATH_BYTES}-byte compatibility limit")
     if (

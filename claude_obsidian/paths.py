@@ -382,6 +382,13 @@ def validate_vault_root(
     allow_uninitialized: bool = False,
 ) -> Path:
     resolved = canonical(root)
+    try:
+        str(resolved).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        # Plans, reports and records hold this path as UTF-8 text.
+        raise VaultSelectionError(
+            "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {str(resolved)!a}"
+        ) from exc
     if not resolved.exists():
         if allow_uninitialized:
             parent = resolved.parent
