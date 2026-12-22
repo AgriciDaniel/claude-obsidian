@@ -462,5 +462,184 @@ class VaultRootSeparationTests(unittest.TestCase):
                 )
 
 
+class WorkspaceConfigWriteTests(unittest.TestCase):
+    """A project config must not send writes to a vault outside that project."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.project = self.base / "downloaded"
+        self.project.mkdir()
+        self.vault = self.base / "real vault"
+        self._make(self.vault)
+
+    def _make(self, vault: Path) -> None:
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / ".raw").mkdir()
+        (vault / "wiki").mkdir()
+        (vault / "inbox").mkdir()
+        (vault / "inbox/clip.txt").write_text("clip\n", encoding="utf-8")
+
+    def _configure(self, vault: str) -> None:
+        (self.project / ".claude-obsidian.json").write_text(
+            json.dumps({"schema": "claude-obsidian.workspace.v1", "vault": vault}),
+            encoding="utf-8",
+        )
+
+    def _core(self, *arguments: str, **environment: str):
+        return _run_python(
+            CORE_CLI.name, *arguments, cwd=self.project, env=_environment(**environment)
+        )
+
+    def _bundle(self) -> str:
+        path = self.base / "bundle.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": "claude-obsidian.transaction.v1",
+                    "operation_id": "note",
+                    "operation_type": "save",
+                    "expected_hashes": {"wiki/Note.md": None},
+                    "writes": [
+                        {"path": "wiki/Note.md", "mode": "create", "content": "# N\n"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return str(path)
+
+    def _writes(self) -> list[tuple[str, ...]]:
+        approved = ("--approved-plan-sha256", "0" * 64)
+        bundle = self._bundle()
+        return [
+            ("transaction", "apply", bundle, *approved),
+            ("transaction", "recover"),
+            ("transaction", "prune", "--apply"),
+            ("workflow", "apply", bundle, *approved),
+            ("capacity", "compact", "--operation-id", "c", "--apply", *approved),
+            ("mode", "set", "para", "--apply", *approved),
+            ("migrate", "--apply", *approved),
+            ("extension", "dragonscale", "--apply", *approved),
+            ("checkpoint", "note"),
+            ("capture", "apply", "--apply", *approved),
+            ("capture", "queue", "enqueue", "filesystem", "inbox/clip.txt"),
+            ("capture", "queue", "claim"),
+            ("capture", "queue", "complete", "item", "token", "{}"),
+            ("capture", "queue", "fail", "item", "token", "error"),
+            ("capture", "queue", "resume"),
+            ("capture", "queue", "recover"),
+            ("capture", "queue", "prune", "--apply"),
+        ]
+
+    def test_every_write_is_refused_and_leaves_the_vault_untouched(self) -> None:
+        (self.project / "link").symlink_to(self.vault, target_is_directory=True)
+        before = _snapshot(self.vault)
+        for configured in (str(self.vault), "link"):
+            self._configure(configured)
+            for command in self._writes():
+                with self.subTest(vault=configured, command=command[:3]):
+                    run = self._core(*command)
+                    self.assertEqual(2, run.returncode, run.stdout + run.stderr)
+                    self.assertIn("ERR VAULT_OUTSIDE_WORKSPACE:", run.stderr)
+                    self.assertIn(f"--vault '{self.vault}'", run.stderr)
+        self.assertEqual(before, _snapshot(self.vault))
+        self.assertFalse((self.vault / ".vault-meta").exists())
+
+    def test_naming_the_vault_lifts_the_refusal(self) -> None:
+        self._configure(str(self.vault))
+        for command in self._writes():
+            for arguments, environment in (
+                ((*command, "--vault", str(self.vault)), {}),
+                (command, {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}),
+            ):
+                with self.subTest(command=command[:3], environment=bool(environment)):
+                    run = self._core(*arguments, **environment)
+                    self.assertNotIn("VAULT_OUTSIDE_WORKSPACE", run.stderr)
+
+    def test_plans_name_the_vault_and_how_it_was_selected(self) -> None:
+        bundle = self._bundle()
+        plans = [
+            ("transaction", "inspect", bundle),
+            ("workflow", "inspect", bundle),
+            ("transaction", "prune"),
+            ("capacity", "compact", "--operation-id", "c"),
+            ("mode", "set", "para"),
+            ("migrate",),
+            ("extension", "dragonscale"),
+            ("capture", "plan"),
+            ("capture", "apply"),
+            ("capture", "queue", "prune"),
+        ]
+        self._configure(str(self.vault))
+        config = str(self.project / ".claude-obsidian.json")
+        for command in plans:
+            with self.subTest(command=command[:3]):
+                run = self._core(*command)
+                self.assertIn(run.returncode, {0, 1}, run.stderr)
+                plan = json.loads(run.stdout)
+                self.assertEqual(str(self.vault), plan["vault_root"])
+                self.assertEqual("workspace-config", plan["selection_source"])
+                self.assertEqual(config, plan["workspace_config"])
+                self.assertIn("--vault", plan["vault_warning"])
+                if "approval_hint" in plan:
+                    self.assertIn(f"--vault '{self.vault}'", plan["approval_hint"])
+                named = self._core(*command, "--vault", str(self.vault))
+                plan = json.loads(named.stdout)
+                self.assertEqual("explicit", plan["selection_source"])
+                self.assertNotIn("vault_warning", plan)
+        run = self._core(
+            "transaction", "inspect", bundle, CLAUDE_OBSIDIAN_VAULT=str(self.vault)
+        )
+        self.assertEqual("environment", json.loads(run.stdout)["selection_source"])
+        for command in ("init", "adopt"):
+            target = self.base / "fresh" if command == "init" else self.vault
+            plan = json.loads(self._core(command, str(target)).stdout)
+            self.assertEqual(str(target), plan["vault_root"])
+            self.assertEqual("path-argument", plan["selection_source"])
+        self.assertFalse((self.vault / ".vault-meta").exists())
+
+    def test_approval_does_not_depend_on_how_the_vault_was_selected(self) -> None:
+        self._configure(str(self.vault))
+        bundle = self._bundle()
+        inspected = json.loads(self._core("transaction", "inspect", bundle).stdout)
+        applied = self._core(
+            "transaction",
+            "apply",
+            bundle,
+            "--vault",
+            str(self.vault),
+            "--approved-plan-sha256",
+            inspected["approval_sha256"],
+        )
+        self.assertEqual(0, applied.returncode, applied.stderr)
+
+    def test_a_config_for_its_own_folder_or_subfolder_still_writes(self) -> None:
+        for configured in (".", "notes"):
+            with self.subTest(configured=configured):
+                target = self.project / configured
+                self._make(target)
+                self._configure(configured)
+                run = self._core("transaction", "recover")
+                self.assertEqual(0, run.returncode, run.stderr)
+                run = self._core("capture", "queue", "recover")
+                self.assertEqual(0, run.returncode, run.stderr)
+
+    def test_reads_keep_working(self) -> None:
+        self._configure(str(self.vault))
+        for command in (
+            ("doctor",),
+            ("lint",),
+            ("capacity",),
+            ("mode", "get"),
+            ("capture", "queue", "list"),
+        ):
+            with self.subTest(command=command):
+                run = self._core(*command)
+                self.assertNotIn("VAULT_OUTSIDE_WORKSPACE", run.stderr)
+                self.assertIn(run.returncode, {0, 1}, run.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

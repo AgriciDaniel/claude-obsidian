@@ -2013,7 +2013,8 @@ def _address_worker(vault: str, number: int, queue: multiprocessing.Queue) -> No
         "address_requests": [{"path": path, "prefix": "c"}],
     }
     try:
-        apply_bundle(Path(vault), operation, timeout=10)
+        # Ten writers queue for one lock; this checks consistency, not speed.
+        apply_bundle(Path(vault), operation, timeout=60)
     except Exception as exc:
         queue.put((number, False, repr(exc)))
     else:
@@ -2600,6 +2601,68 @@ def test_read_runtime_bytes_fails_closed_on_a_same_size_content_change() -> None
             os.close(directory_fd)
 
 
+def test_read_runtime_bytes_ignores_an_unmoved_clock_on_a_same_size_change() -> None:
+    """A coarse file clock must not hide a rewrite between the two reads."""
+
+    if not transaction_module._supports_confined_dirfd():
+        return
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        target, payload = _seed_runtime_read_probe(base)
+        stamp = target.stat().st_mtime_ns
+        directory_fd = os.open(base, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        original_fstat = os.fstat
+        calls = 0
+
+        def rewriting_fstat(descriptor):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                target.write_bytes(bytes(reversed(payload)))
+                os.utime(target, ns=(stamp, stamp))
+            observed = original_fstat(descriptor)
+            assert observed.st_mtime_ns == stamp
+            return observed
+
+        os.fstat = rewriting_fstat
+        try:
+            transaction_module._read_runtime_bytes_at(
+                directory_fd,
+                "runtime-file.json",
+                label="runtime read probe",
+                limit=1024,
+            )
+        except TransactionRecoveryError as exc:
+            assert exc.code == "CORRUPT_RUNTIME_STATE"
+        else:
+            raise AssertionError("an unmoved mtime must not hide a content change")
+        finally:
+            os.fstat = original_fstat
+            os.close(directory_fd)
+
+
+def test_unknown_operation_type_lists_the_valid_types() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        bundle = {
+            "schema": BUNDLE_SCHEMA,
+            "operation_id": "wrong-type",
+            "operation_type": "lint-repair",
+            "expected_hashes": {},
+            "writes": [],
+        }
+        for call in (transaction_module.inspect_bundle, apply_bundle):
+            try:
+                call(vault, bundle)
+            except TransactionValidationError as exc:
+                assert exc.code == "INVALID_OPERATION_TYPE"
+                assert "'lint-repair'" in str(exc)
+                for name in transaction_module.OPERATION_TYPES:
+                    assert name in str(exc), name
+            else:
+                raise AssertionError("an unknown operation type must be refused")
+
+
 def test_runtime_directory_cardinality_and_removal_are_bounded() -> None:
     with tempfile.TemporaryDirectory() as td:
         vault = make_vault(Path(td) / "vault")
@@ -3167,7 +3230,7 @@ def test_ten_concurrent_address_transactions_remain_consistent() -> None:
         for worker in workers:
             worker.start()
         for worker in workers:
-            worker.join(15)
+            worker.join(75)
             assert worker.exitcode == 0
         outcomes = [queue.get(timeout=2) for _ in workers]
         assert all(ok for _, ok, _ in outcomes), outcomes
@@ -3547,6 +3610,8 @@ def main() -> None:
     test_read_runtime_bytes_tolerates_a_single_external_mtime_touch()
     test_read_runtime_bytes_fails_closed_on_a_genuine_size_change()
     test_read_runtime_bytes_fails_closed_on_a_same_size_content_change()
+    test_read_runtime_bytes_ignores_an_unmoved_clock_on_a_same_size_change()
+    test_unknown_operation_type_lists_the_valid_types()
     test_runtime_directory_cardinality_and_removal_are_bounded()
     test_runtime_removal_enumerates_through_a_fresh_descriptor()
     test_remove_operation_closes_directory_descriptors_before_rmdir()
@@ -3819,6 +3884,10 @@ def test_prune_transactions_skips_active_and_pending_checkpoints_and_unbricks_ca
             json.dumps({"schema": "claude-obsidian.checkpoint-pending.v1"}),
             encoding="utf-8",
         )
+
+        # One member of a group checkpoint can be finished while another is not;
+        # its marker still protects it.
+        (pending_cp / "checkpoint.json").write_text("{}", encoding="utf-8")
 
         # Simulate a vault already past MAX_TRANSACTION_RUNTIME_ENTRIES (e.g., cap=5).
         original_cap = transaction_module.MAX_TRANSACTION_RUNTIME_ENTRIES

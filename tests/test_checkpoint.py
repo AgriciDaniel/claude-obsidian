@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,12 @@ sys.path.insert(0, str(ROOT))
 
 import claude_obsidian.checkpoint as checkpoint_module
 from claude_obsidian.checkpoint import CheckpointError, checkpoint_operation
-from claude_obsidian.transaction import BUNDLE_SCHEMA, MutationLock, apply_bundle
+from claude_obsidian.transaction import (
+    BUNDLE_SCHEMA,
+    MutationLock,
+    apply_bundle,
+    prune_transactions,
+)
 
 
 def git(root: Path, *args: str) -> str:
@@ -782,6 +788,334 @@ def test_checkpoint_git_env_cli_hardening_and_timeout_mapping() -> None:
             )
 
 
+PAGE = (
+    "---\ntitle: {title}\ntype: concept\nstatus: developing\ncreated: 2026-01-01\n"
+    "updated: 2026-01-01\ntags: [test]\n---\n# {title}\n"
+)
+
+
+def save(root: Path, operation_id: str, title: str) -> dict:
+    """One save as the skill makes it: a new note plus a rewritten index."""
+
+    index = root / "wiki/index.md"
+    before = index.read_text(encoding="utf-8")
+    return apply_bundle(
+        root,
+        {
+            "schema": BUNDLE_SCHEMA,
+            "operation_id": operation_id,
+            "operation_type": "save",
+            "expected_hashes": {
+                f"wiki/{title}.md": None,
+                "wiki/index.md": hashlib.sha256(before.encode()).hexdigest(),
+            },
+            "writes": [
+                {
+                    "path": f"wiki/{title}.md",
+                    "mode": "create",
+                    "content": PAGE.format(title=title),
+                },
+                {
+                    "path": "wiki/index.md",
+                    "mode": "replace",
+                    "content": before + f"- [[{title}]]\n",
+                },
+            ],
+        },
+    )
+
+
+def refusal(callback) -> CheckpointError:
+    try:
+        callback()
+    except CheckpointError as exc:
+        return exc
+    raise AssertionError("expected a checkpoint refusal")
+
+
+def offered_command(message: str) -> list[str]:
+    return shlex.split(message[message.index("python3 ") :])
+
+
+def committed_paths(root: Path) -> list[str]:
+    return git(root, "show", "--name-only", "--pretty=format:", "HEAD").split()
+
+
+def test_two_saves_are_refused_alone_and_committed_together() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "my vault")
+        save(root, "s-one", "One")
+        save(root, "s-two", "Two")
+
+        first = refusal(lambda: checkpoint_operation(root, "s-one"))
+        assert first.code == "TRANSACTION_DRIFT", str(first)
+        second = refusal(lambda: checkpoint_operation(root, "s-two"))
+        assert second.code == "EARLIER_OPERATIONS_NOT_CHECKPOINTED", str(second)
+        assert "s-one" in str(second)
+        assert git(root, "rev-list", "--count", "HEAD") == "1"
+
+        command = offered_command(str(first))
+        assert command == offered_command(str(second))
+        assert command[-2:] == ["s-one", "s-two"]
+        run = subprocess.run(
+            [sys.executable, *command[1:]],
+            cwd=td,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert run.returncode == 0, run.stderr
+        result = json.loads(run.stdout)
+        assert result["operation_ids"] == ["s-one", "s-two"]
+        assert "history_note" not in result
+        assert sorted(committed_paths(root)) == [
+            "wiki/One.md",
+            "wiki/Two.md",
+            "wiki/index.md",
+        ]
+        assert git(root, "rev-list", "--count", "HEAD") == "2"
+        assert git(root, "status", "--porcelain", "wiki") == ""
+
+        for operation_id in ("s-one", "s-two"):
+            directory = root / ".vault-meta/transactions" / operation_id
+            record = json.loads((directory / "checkpoint.json").read_text())
+            assert record["operation_id"] == operation_id
+            assert record["commit"] == result["commit"]
+            assert not (directory / "checkpoint.pending.json").exists()
+        # Any order, or one member, names the same finished checkpoint.
+        for again in (["s-one", "s-two"], ["s-two", "s-one"], "s-one", ["s-two"]):
+            assert checkpoint_operation(root, again) == result
+        assert git(root, "rev-list", "--count", "HEAD") == "2"
+
+        save(root, "s-three", "Three")
+        mixed = refusal(lambda: checkpoint_operation(root, ["s-two", "s-three"]))
+        assert mixed.code == "ALREADY_CHECKPOINTED"
+        assert offered_command(str(mixed))[-1:] == ["s-three"]
+        alone = checkpoint_operation(root, "s-three")
+        assert "operation_ids" not in alone and "history_note" not in alone
+
+
+def test_group_checkpoint_names_an_unlisted_operation_between() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        for operation_id, title in (("a", "A"), ("b", "B"), ("c", "C")):
+            save(root, operation_id, title)
+        middle = refusal(
+            lambda: checkpoint_operation(root, ["a", "c"], run_lint=False)
+        )
+        assert middle.code == "EARLIER_OPERATIONS_NOT_CHECKPOINTED"
+        command = offered_command(str(middle))
+        assert command[-4:] == ["--skip-lint", "a", "b", "c"]
+        expect_code(
+            "INVALID_OPERATION_ID",
+            lambda: checkpoint_operation(root, ["a", "a"], run_lint=False),
+        )
+        expect_code("INVALID_OPERATION_ID", lambda: checkpoint_operation(root, []))
+        assert git(root, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_group_checkpoint_keeps_the_exact_state_guarantees() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        save(root, "b", "B")
+        git(root, "add", "wiki/A.md")
+        expect_code(
+            "UNRELATED_STAGED_CHANGES",
+            lambda: checkpoint_operation(root, ["a", "b"], run_lint=False),
+        )
+        git(root, "reset", "-q", "HEAD", "--", "wiki/A.md")
+
+        # A file only the first operation wrote must still match that operation.
+        original = (root / "wiki/A.md").read_bytes()
+        (root / "wiki/A.md").write_text("edited by hand\n", encoding="utf-8")
+        for request in (["a", "b"], "a", "b"):
+            stopped = refusal(
+                lambda: checkpoint_operation(root, request, run_lint=False)
+            )
+            assert "wiki/A.md" in str(stopped), str(stopped)
+            # A command that cannot succeed is not offered.
+            assert "python3 " not in str(stopped), str(stopped)
+        (root / "wiki/A.md").write_bytes(original)
+
+        # The receipt of an earlier listed operation must match its own journal.
+        receipt = root / ".vault-meta/transactions/a/changed-paths.json"
+        saved = receipt.read_text(encoding="utf-8")
+        tampered = json.loads(saved)
+        tampered["hashes"]["wiki/index.md"] = "0" * 64
+        receipt.write_text(json.dumps(tampered), encoding="utf-8")
+        expect_code(
+            "INVALID_TRANSACTION_RESULT",
+            lambda: checkpoint_operation(root, ["a", "b"], run_lint=False),
+        )
+        receipt.write_text(saved, encoding="utf-8")
+        assert git(root, "rev-list", "--count", "HEAD") == "1"
+        checkpoint_operation(root, ["a", "b"], run_lint=False)
+
+
+def test_group_checkpoint_resumes_after_an_interruption_at_every_write() -> None:
+    original_write = checkpoint_module._CheckpointStore.write
+    interruptions = 0
+    for stop_at in range(1, 10):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_repo(Path(td) / "vault")
+            save(root, "a", "A")
+            save(root, "b", "B")
+            calls = 0
+
+            def interrupted(store, name, value):
+                nonlocal calls
+                calls += 1
+                if calls == stop_at:
+                    raise OSError("injected interruption")
+                return original_write(store, name, value)
+
+            checkpoint_module._CheckpointStore.write = interrupted
+            try:
+                checkpoint_operation(
+                    root, ["a", "b"], message="mine", as_of="2026-07-11"
+                )
+            except OSError as exc:
+                assert "injected interruption" in str(exc)
+            else:
+                break
+            finally:
+                checkpoint_module._CheckpointStore.write = original_write
+            interruptions += 1
+
+            if stop_at > 2:
+                # Pruning everything it may must not strand the checkpoint.
+                prune_transactions(root, keep_last=0, apply=True)
+            if stop_at > 1:
+                save(root, "c", "C")
+                blocked = refusal(lambda: checkpoint_operation(root, "c"))
+                assert blocked.code == "PENDING_CHECKPOINT_EXISTS"
+                command = offered_command(str(blocked))
+                assert command[-2:] == ["a", "b"]
+                run = subprocess.run(
+                    [sys.executable, *command[1:]],
+                    cwd=td,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                assert run.returncode == 0, run.stderr
+                result = json.loads(run.stdout)
+                assert result["lint_as_of"] == "2026-07-11"
+                assert git(root, "log", "-1", "--format=%s") == "mine"
+            else:
+                result = checkpoint_operation(root, ["a", "b"])
+            assert result["operation_ids"] == ["a", "b"]
+            assert git(root, "rev-list", "--count", "HEAD") == "2"
+            for operation_id in ("a", "b"):
+                directory = root / ".vault-meta/transactions" / operation_id
+                assert (directory / "checkpoint.json").is_file()
+                assert not (directory / "checkpoint.pending.json").exists()
+    assert interruptions == 4, interruptions
+
+
+def test_history_committed_by_hand_needs_no_group() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        git(root, "add", "wiki")
+        git(root, "commit", "-qm", "by hand")
+        save(root, "b", "B")
+        result = checkpoint_operation(root, "b", run_lint=False)
+        assert sorted(result["paths"]) == ["wiki/B.md", "wiki/index.md"]
+        assert "history_note" not in result
+
+
+def test_pruned_history_is_reported_and_does_not_block() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        save(root, "b", "B")
+        prune_transactions(root, keep_last=1, apply=True)
+        assert not (root / ".vault-meta/transactions/a").exists()
+        result = checkpoint_operation(root, "b", run_lint=False)
+        assert "wiki/index.md" in result["history_note"]
+        assert checkpoint_operation(root, "b", run_lint=False) == result
+
+
+def test_missing_journal_is_reported_for_one_operation_and_refused_for_more() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        save(root, "b", "B")
+        (root / ".vault-meta/transactions/b/journal.json").unlink()
+        expect_code(
+            "INVALID_TRANSACTION_RESULT",
+            lambda: checkpoint_operation(root, ["a", "b"], run_lint=False),
+        )
+        result = checkpoint_operation(root, "b", run_lint=False)
+        assert "no readable journal" in result["history_note"]
+
+
+def test_operation_skipped_by_an_older_checkpoint_can_still_be_committed() -> None:
+    """Earlier releases committed the last save alone; the first stays untracked."""
+
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        save(root, "b", "B")
+        guard = checkpoint_module._require_complete_group
+        checkpoint_module._require_complete_group = lambda *_a, **_k: None
+        try:
+            checkpoint_operation(root, "b", run_lint=False)
+        finally:
+            checkpoint_module._require_complete_group = guard
+        stopped = refusal(lambda: checkpoint_operation(root, "a", run_lint=False))
+        assert stopped.code == "TRANSACTION_DRIFT"
+        assert "already checkpointed" in str(stopped) and "b" in str(stopped)
+
+        save(root, "c", "C")
+        stopped = refusal(lambda: checkpoint_operation(root, "c", run_lint=False))
+        assert offered_command(str(stopped))[-2:] == ["a", "c"]
+        result = checkpoint_operation(root, ["a", "c"], run_lint=False)
+        assert "history_note" not in result, result
+        assert sorted(committed_paths(root)) == [
+            "wiki/A.md",
+            "wiki/C.md",
+            "wiki/index.md",
+        ]
+
+
+def test_operations_that_share_only_ignored_paths_stay_independent() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        (root / ".gitignore").write_text(".vault-meta/\n.obsidian/\n", encoding="utf-8")
+        git(root, "add", ".gitignore")
+        git(root, "commit", "-qm", "ignore runtime state")
+        previous: str | None = None
+        for operation_id, page in (("a", "wiki/hot.md"), ("b", "wiki/overview.md")):
+            settings = json.dumps({"operation": operation_id}) + "\n"
+            apply_bundle(
+                root,
+                {
+                    "schema": BUNDLE_SCHEMA,
+                    "operation_id": operation_id,
+                    "operation_type": "setup",
+                    "expected_hashes": {".obsidian/app.json": previous, page: None},
+                    "writes": [
+                        {
+                            "path": ".obsidian/app.json",
+                            "mode": "create" if previous is None else "replace",
+                            "content": settings,
+                        },
+                        {
+                            "path": page,
+                            "mode": "create",
+                            "content": "---\ntype: meta\n---\n# Page\n",
+                        },
+                    ],
+                },
+            )
+            previous = hashlib.sha256(settings.encode()).hexdigest()
+        result = checkpoint_operation(root, "b", run_lint=False)
+        assert result["paths"] == ["wiki/overview.md"]
+
+
 def main() -> None:
     test_checkpoint_commits_exact_operation()
     test_checkpoint_respects_gitignore_and_reports_skipped_metadata()
@@ -805,6 +1139,15 @@ def main() -> None:
     test_checkpoint_uses_global_git_identity_and_fails_cleanly_when_missing()
     test_other_pending_validates_final_checkpoint_before_unlinking_pending()
     test_checkpoint_git_env_cli_hardening_and_timeout_mapping()
+    test_two_saves_are_refused_alone_and_committed_together()
+    test_group_checkpoint_names_an_unlisted_operation_between()
+    test_group_checkpoint_keeps_the_exact_state_guarantees()
+    test_group_checkpoint_resumes_after_an_interruption_at_every_write()
+    test_history_committed_by_hand_needs_no_group()
+    test_pruned_history_is_reported_and_does_not_block()
+    test_missing_journal_is_reported_for_one_operation_and_refused_for_more()
+    test_operation_skipped_by_an_older_checkpoint_can_still_be_committed()
+    test_operations_that_share_only_ignored_paths_stay_independent()
     print("All checkpoint tests passed.")
 
 

@@ -39,6 +39,22 @@ import claude_obsidian.transaction as transaction_module
 import claude_obsidian.ledgers as ledgers_module
 
 
+def bind_unix_socket(target: Path) -> socket.socket:
+    """Bind by name inside the folder: AF_UNIX paths stop at about 100 bytes."""
+
+    unix_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    previous = os.getcwd()
+    os.chdir(target.parent)
+    try:
+        unix_socket.bind(target.name)
+    except BaseException:
+        unix_socket.close()
+        raise
+    finally:
+        os.chdir(previous)
+    return unix_socket
+
+
 def make_vault(root: Path) -> Path:
     (root / ".obsidian").mkdir(parents=True)
     (root / "wiki/meta/ledgers").mkdir(parents=True)
@@ -373,8 +389,7 @@ def test_migration_original_plan_rejects_unsafe_locator_state_changes() -> None:
             elif node_kind == "broken_symlink":
                 target.symlink_to(base / "missing.txt")
             else:
-                unix_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                unix_socket.bind(str(target))
+                unix_socket = bind_unix_socket(target)
             try:
                 try:
                     apply_bundle(
@@ -566,8 +581,7 @@ def test_migration_missing_fallback_never_masks_unsafe_existing_nodes() -> None:
             elif node_kind == "broken_symlink":
                 target.symlink_to(base / "missing.txt")
             else:
-                unix_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                unix_socket.bind(str(target))
+                unix_socket = bind_unix_socket(target)
             (vault / ".raw/.manifest.json").write_text(
                 json.dumps(
                     {

@@ -224,6 +224,17 @@ def safe_operation_id(value: Any) -> str:
     return value
 
 
+def _require_operation_type(bundle: Mapping[str, Any]) -> str:
+    operation_type = bundle.get("operation_type")
+    if not isinstance(operation_type, str) or operation_type not in OPERATION_TYPES:
+        raise TransactionValidationError(
+            "INVALID_OPERATION_TYPE",
+            f"unsupported operation_type: {operation_type!r}; use one of: "
+            + ", ".join(sorted(OPERATION_TYPES)),
+        )
+    return operation_type
+
+
 def _normalize_vault_path(value: Any, *, existing: bool = False) -> str:
     """Validate the portable lexical form of one vault-relative path.
 
@@ -2210,13 +2221,12 @@ def _read_runtime_bytes_at(
 
         raw, after = _read_current()
         _require_stable_identity(after)
-        if after.st_mtime_ns == opened.st_mtime_ns:
-            return raw
-        # A metadata-only touch (a sync client refreshing timestamps) moves the
-        # mtime without moving a byte. Re-read once and accept only if the bytes
-        # are identical to the first read; any difference means the content
-        # changed while it was read and the read fails closed.
-        time.sleep(_RUNTIME_READ_STABILITY_DELAY)
+        # File times alone prove nothing: coarse clocks can give a same-size
+        # rewrite the old mtime, and a sync client can move the mtime without
+        # changing a byte. A second read decides both cases; it is served from
+        # the page cache, so only a moved mtime pays for a settling delay.
+        if after.st_mtime_ns != opened.st_mtime_ns:
+            time.sleep(_RUNTIME_READ_STABILITY_DELAY)
         confirmation, confirmed = _read_current()
         _require_stable_identity(confirmed)
         if confirmation != raw:
@@ -4873,12 +4883,11 @@ def prune_transactions(
                 if not entry.is_dir(follow_symlinks=False):
                     continue
                 op_path = tx_dir / name
+                # A checkpoint of several operations finishes one directory at a
+                # time, so a pending marker protects this one even when its own
+                # final record exists. The next checkpoint clears the marker.
                 pending_cp = op_path / "checkpoint.pending.json"
-                final_cp = op_path / "checkpoint.json"
-                has_pending_cp = (
-                    (pending_cp.exists() or pending_cp.is_symlink())
-                    and not (final_cp.is_file() and not final_cp.is_symlink())
-                )
+                has_pending_cp = pending_cp.exists() or pending_cp.is_symlink()
                 prunable = False
                 sort_epoch = 0.0
                 if name not in active_ids_ro and not has_pending_cp:
@@ -4976,7 +4985,7 @@ def prune_transactions(
                         if op is None:
                             continue
                         with op:
-                            has_pending_cp = op.exists("checkpoint.pending.json") and not op.exists("checkpoint.json")
+                            has_pending_cp = op.exists("checkpoint.pending.json")
                             prunable = False
                             sort_epoch = 0.0
                             if (
@@ -5067,11 +5076,7 @@ def inspect_bundle(
             "INVALID_BUNDLE_SCHEMA", f"bundle must declare schema={BUNDLE_SCHEMA!r}"
         )
     operation_id = safe_operation_id(bundle.get("operation_id"))
-    operation_type = bundle.get("operation_type")
-    if not isinstance(operation_type, str) or operation_type not in OPERATION_TYPES:
-        raise TransactionValidationError(
-            "INVALID_OPERATION_TYPE", f"unsupported operation_type: {operation_type!r}"
-        )
+    operation_type = _require_operation_type(bundle)
     root_fd: int | None = None
     if vault.exists() and _supports_confined_dirfd():
         try:
@@ -5153,11 +5158,7 @@ def apply_bundle(
             "INVALID_BUNDLE_SCHEMA", f"bundle must declare schema={BUNDLE_SCHEMA!r}"
         )
     operation_id = safe_operation_id(bundle.get("operation_id"))
-    operation_type = bundle.get("operation_type")
-    if not isinstance(operation_type, str) or operation_type not in OPERATION_TYPES:
-        raise TransactionValidationError(
-            "INVALID_OPERATION_TYPE", f"unsupported operation_type: {operation_type!r}"
-        )
+    operation_type = _require_operation_type(bundle)
     input_bundle_hash = _canonical_json_hash(bundle)
 
     # Reject a stale/wrong approval without creating runtime state whenever

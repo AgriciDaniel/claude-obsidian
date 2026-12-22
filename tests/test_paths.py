@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -20,7 +21,10 @@ from claude_obsidian.paths import (
     directory_open_flags,
     is_same_object,
     read_open_flags,
+    assert_write_selection,
+    core_command,
     resolve_vault_root,
+    selection_fields,
     supports_confined_dirfd,
 )
 
@@ -343,6 +347,67 @@ def test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors(
                 raise AssertionError(f"fsync_directory_fd must propagate {name}")
 
 
+def test_only_a_named_vault_accepts_writes_outside_the_config_folder() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td).resolve()
+        outside = make_vault(base / "out side")
+        project = make_vault(base / "project")
+        make_vault(project / "notes")
+        # Sibling with the same prefix: a text comparison would accept it.
+        make_vault(base / "project-two")
+        config = project / ".claude-obsidian.json"
+
+        def configure(vault: str) -> None:
+            config.write_text(
+                json.dumps({"schema": "claude-obsidian.workspace.v1", "vault": vault}),
+                encoding="utf-8",
+            )
+
+        try:
+            (project / "linked").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            linked = []
+        else:
+            linked = ["linked"]
+        for value in [str(outside), "../out side", "../project-two", *linked]:
+            configure(value)
+            selected = resolve_vault_root(start=project / "notes", environ={})
+            assert selected.outside_workspace, value
+            fields = selection_fields(selected)
+            assert fields["vault_root"] == str(selected.root)
+            assert fields["selection_source"] == "workspace-config"
+            assert fields["workspace_config"] == str(config)
+            assert "--vault" in fields["vault_warning"]
+            try:
+                assert_write_selection(selected)
+            except VaultSelectionError as exc:
+                assert exc.code == "VAULT_OUTSIDE_WORKSPACE"
+                named = str(exc)[str(exc).index("--vault") :]
+                assert shlex.split(named) == ["--vault", str(selected.root)], named
+            else:
+                raise AssertionError(f"write outside the project was accepted: {value}")
+
+        configure(str(outside))
+        for named in (
+            resolve_vault_root(outside, start=project, environ={}),
+            resolve_vault_root(
+                start=project, environ={"CLAUDE_OBSIDIAN_VAULT": str(outside)}
+            ),
+        ):
+            assert assert_write_selection(named) is named
+            assert "vault_warning" not in selection_fields(named)
+        for value in (".", "notes"):
+            configure(value)
+            inside = resolve_vault_root(start=project, environ={})
+            assert assert_write_selection(inside) is inside
+
+
+def test_core_command_names_a_script_that_exists() -> None:
+    words = shlex.split(core_command("transaction", "recover"))
+    assert words[0] == "python3" and words[2:] == ["transaction", "recover"]
+    assert Path(words[1]).is_absolute() and Path(words[1]).is_file()
+
+
 def main() -> None:
     test_precedence_and_config()
     test_plugin_root_rejected_implicitly_and_explicitly()
@@ -358,6 +423,8 @@ def main() -> None:
     test_read_confined_regular_bytes_handles_symlinked_root_with_absolute_path()
     test_locks_process_alive_returns_indeterminate_on_windows()
     test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors()
+    test_only_a_named_vault_accepts_writes_outside_the_config_folder()
+    test_core_command_names_a_script_that_exists()
     print("All path tests passed.")
 
 

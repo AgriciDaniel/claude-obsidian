@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shlex
 import stat
 import unicodedata
 from dataclasses import dataclass
@@ -31,6 +32,66 @@ class VaultSelection:
     root: Path
     source: str
     legacy: bool = False
+    config: Path | None = None
+
+    @property
+    def outside_workspace(self) -> bool:
+        """True when a project config points beyond the folder that holds it.
+
+        Both paths are already resolved, so a link inside the project that
+        leads elsewhere counts as outside.
+        """
+
+        return (
+            self.source == "workspace-config"
+            and self.config is not None
+            and self.root != self.config.parent
+            and not is_relative_to(self.root, self.config.parent)
+        )
+
+
+def core_command(*arguments: str) -> str:
+    """Return a copyable command line for the core; no launcher is installed."""
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "claude-obsidian.py"
+    return shlex.join(["python3", str(script), *arguments])
+
+
+def selection_fields(selection: VaultSelection) -> dict[str, str]:
+    """Name the vault, and how it was chosen, for a plan a person reviews."""
+
+    fields = {
+        "vault_root": str(selection.root),
+        "selection_source": selection.source,
+    }
+    if selection.config is not None:
+        fields["workspace_config"] = str(selection.config)
+    if selection.outside_workspace:
+        fields["vault_warning"] = _outside_workspace_message(selection)
+    return fields
+
+
+def _outside_workspace_message(selection: VaultSelection) -> str:
+    return (
+        f"{selection.config} selects a vault outside its own project folder: "
+        f"{selection.root}. A project config may not redirect writes there. If this "
+        "is the vault you mean, name it yourself: repeat the command with "
+        f"--vault {shlex.quote(str(selection.root))}"
+    )
+
+
+def assert_write_selection(selection: VaultSelection) -> VaultSelection:
+    """Refuse a write whose target was chosen by a config pointing elsewhere.
+
+    A downloaded project can carry a config, so only ``--vault`` or
+    ``CLAUDE_OBSIDIAN_VAULT`` may send writes outside that project.
+    """
+
+    if selection.outside_workspace:
+        raise VaultSelectionError(
+            "VAULT_OUTSIDE_WORKSPACE", _outside_workspace_message(selection)
+        )
+    return selection
 
 
 def canonical(path: str | os.PathLike[str] | Path) -> Path:
@@ -407,6 +468,7 @@ def resolve_vault_root(
     cwd = canonical(Path.cwd() if start is None else start)
     plugin = canonical(plugin_root) if plugin_root is not None else None
     source: str
+    config: Path | None = None
     if explicit is not None:
         candidate = canonical(explicit)
         source = "explicit"
@@ -416,7 +478,7 @@ def resolve_vault_root(
     else:
         configured = _find_workspace_config(cwd)
         if configured is not None:
-            _, candidate = configured
+            config, candidate = configured
             source = "workspace-config"
         else:
             # Product distributions intentionally exclude contributor vault
@@ -439,4 +501,4 @@ def resolve_vault_root(
         assert_not_plugin_tree(candidate, plugin, source=source)
 
     legacy = not (candidate / WORKSPACE_CONFIG).is_file()
-    return VaultSelection(root=candidate, source=source, legacy=legacy)
+    return VaultSelection(root=candidate, source=source, legacy=legacy, config=config)

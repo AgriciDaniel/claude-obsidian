@@ -81,3 +81,32 @@ is active. The capture queue has a separate explicit recovery interface; it is
 not a way to bypass the transaction lock. See
 [coordination.md](../skills/wiki/references/coordination.md) for external edits
 and multi-machine limits.
+
+## Checkpoint operations that share files
+
+Every save rewrites the index, the log, and the hot context. After two saves the
+first no longer matches the live files, and the second alone would commit an
+index that links a note Git does not have. `checkpoint` refuses both cases and
+prints the command that commits them together:
+
+```bash
+python3 "$CORE" checkpoint FIRST_ID SECOND_ID --vault "$VAULT"
+```
+
+The order of the IDs does not matter. Each file must hold the bytes of the last
+listed operation that wrote it. An interrupted checkpoint is finished by running
+the same command again. Earlier work that is already in Git, by checkpoint or by
+your own commit, is not asked for.
+
+`transaction prune` deletes the records this check reads. When an earlier change
+has no record left, the result carries a `history_note` that names the files.
+Review `git status` then. Checkpoint before you prune.
+
+## Writes and the project config
+
+Every plan names the vault it is about in `vault_root` and how it was chosen in
+`selection_source`. A `.claude-obsidian.json` may choose its own folder or a
+folder inside it. If it points anywhere else, also through a link, reads and
+plans work, and writes stop with `VAULT_OUTSIDE_WORKSPACE` (exit 2). A downloaded
+project could otherwise send writes to another vault. Name the vault with
+`--vault` or `CLAUDE_OBSIDIAN_VAULT` to write to it.
