@@ -30,7 +30,7 @@
   <a href="https://code.claude.com/docs/en/plugins/overview"><img src="https://img.shields.io/badge/Claude%20Code-plugin-7c3aed" alt="Claude Code plugin" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent%20Skills-compatible-2563eb" alt="Agent Skills compatible" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v3.1.1-d97745" alt="Release v3.1.1" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v4.0.0-d97745" alt="Release v4.0.0" /></a>
   <a href="https://github.com/AgriciDaniel/claude-obsidian/stargazers"><img src="https://img.shields.io/github/stars/AgriciDaniel/claude-obsidian?style=flat" alt="GitHub stars" /></a>
   <a href="https://www.skool.com/ai-marketing-hub-pro"><img src="https://img.shields.io/badge/AI%20Marketing%20Hub-Pro%20community-purple" alt="AI Marketing Hub Pro community" /></a>
 </p>
@@ -281,11 +281,10 @@ claude plugin update claude-obsidian@agricidaniel-claude-obsidian
 <summary><b>What is tested for this release</b></summary>
 <br />
 
-<!-- Release step: fill in the date and version of the final runs. -->
 
 | Where | Status |
 |---|---|
-| Claude Code on Linux | Tested |
+| Claude Code 2.1.355 on Linux | Tested on 2026-12-22: 15 sessions with the plugin, four of them with hostile text |
 | Command line on Linux and macOS, Python 3.11 to 3.14 | Tested: the full test suite runs in CI |
 | Command line on native Windows | Partly tested: CI runs the read-only parts and the hooks. Writing needs WSL |
 | Claude Code on macOS | Untested |
