@@ -24,7 +24,6 @@ To extend the seeded `.obsidian/snippets/vault-colors.css` with custom callouts 
 .nav-folder-title[data-path^="wiki/sources"]     { color: var(--wiki-source); }
 .nav-folder-title[data-path^="wiki/questions"]   { color: var(--wiki-question); }
 .nav-folder-title[data-path^="wiki/meta"]        { color: var(--wiki-meta); }
-.nav-folder-title[data-path=".raw"]              { color: #808080; opacity: 0.6; }
 
 /* Custom callouts */
 .callout[data-callout='contradiction'] {
