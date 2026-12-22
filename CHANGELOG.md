@@ -78,6 +78,9 @@ problems. We wrote the fixes ourselves.
   in. A cloned project with a file such as `json.py` could run its own code.
 - Every script that writes derived data now refuses a vault that a project config
   selects outside that project, and so does the main command.
+- A checkpoint refuses a vault whose Git config sets a filter command, and never
+  downloads missing objects. Git could run programs named in that config. If the
+  filter is yours, as with git-crypt, commit by hand.
 - SECURITY.md lists the places where one session still reads outside text while it
   can also run commands.
 

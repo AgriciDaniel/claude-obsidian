@@ -203,6 +203,10 @@ def _git_environment(
         ):
             environment.pop(name, None)
     environment["GIT_LITERAL_PATHSPECS"] = "1"
+    # A checkpoint needs no network. Without these, a missing object in a partial
+    # clone is fetched, and the vault's own config names the program that does it.
+    environment["GIT_NO_LAZY_FETCH"] = "1"
+    environment["GIT_ALLOW_PROTOCOL"] = "none"  # the same, for an older Git
     if not allow_global_config:
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
         environment["GIT_CONFIG_GLOBAL"] = os.devnull
@@ -366,6 +370,33 @@ def _repository_head(root: Path) -> str:
             "baseline commit before checkpointing an operation",
         )
     return _oid(head.stdout.strip(), field="HEAD")
+
+
+def _assert_no_git_filters(root: Path) -> None:
+    """Refuse a vault whose own Git config names filter commands.
+
+    ``git add`` runs them, and a vault that arrived as an archive or a synced
+    folder brings its ``.git/config`` along. Files behind ``include`` count too.
+    """
+
+    completed = _git(
+        root, ["config", "--name-only", "--get-regexp", r"^filter\."], check=False
+    )
+    if completed.returncode == 1 and not completed.stdout:
+        return
+    if completed.returncode != 0:
+        raise CheckpointError(
+            "GIT_FAILED", completed.stderr.strip() or "cannot read the Git config"
+        )
+    names = sorted(set(completed.stdout.splitlines()))
+    shown = ", ".join(names[:6]) + (" and more" if len(names) > 6 else "")
+    raise CheckpointError(
+        "GIT_FILTER_CONFIGURED",
+        f"the Git config of this vault sets filter commands ({shown}), and Git could "
+        "run them on your notes. Nothing was committed. If you know these filters, "
+        "commit by hand. If you do not, do not run Git in this vault until you have "
+        "removed them from its config",
+    )
 
 
 def _head_ref(root: Path) -> str | None:
@@ -2146,6 +2177,7 @@ def _checkpoint_locked(
         )
 
     _repository_head(root)
+    _assert_no_git_filters(root)
     _drop_superseded(lock, root, requested)
     ids = _recorded_group(lock, root, requested, command)
     records: list[_Record] = []

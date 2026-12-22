@@ -198,7 +198,9 @@ Operations that changed the same files go into one commit. Every save rewrites
 the index, log and hot cache, so checkpoint before the next save or pass all open
 operation IDs together, in any order. Otherwise the commit would hold an index
 that links a note Git does not have; `checkpoint` refuses that and prints the
-exact command to run. Show a `history_note` in the result to the user. More:
+exact command to run. Show a `history_note` in the result to the user. On
+`GIT_FILTER_CONFIGURED`, show the named filters to the user and run no Git command
+in that vault yourself. More:
 `$PRODUCT_ROOT/docs/capacity-and-recovery.md`.
 
 Checkpointing is never automatic. It refuses all pre-existing staged state,

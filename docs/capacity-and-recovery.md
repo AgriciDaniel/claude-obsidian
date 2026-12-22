@@ -129,6 +129,13 @@ operation wrote, or other bytes first committed after it (by author date).
 has no record left, the result carries a `history_note` that names the files.
 Review `git status` then. Checkpoint before you prune.
 
+A checkpoint stops with `GIT_FILTER_CONFIGURED` when the Git config of the vault
+sets a filter (`filter.<name>.clean`, `smudge` or `process`, as git-crypt does).
+Git would run that command on your notes, and a vault you got as an archive or a
+synced folder brings its config along. If the filter is yours, commit by hand.
+Hooks, file monitors, diff and merge drivers, and signing programs from that config
+do not run in a checkpoint, and a missing object is an error, not a download.
+
 ## Writes and the project config
 
 Every plan names the vault it is about in `vault_root` and how it was chosen in

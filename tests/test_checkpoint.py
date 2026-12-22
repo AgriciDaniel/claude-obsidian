@@ -788,6 +788,71 @@ def test_checkpoint_git_env_cli_hardening_and_timeout_mapping() -> None:
             )
 
 
+def _marker_command(root: Path, name: str) -> tuple[str, Path]:
+    """A harmless command that leaves a file when Git starts it."""
+
+    marker = root.parent / f"{name}-ran"
+    return f"sh -c 'touch \"{marker}\"; cat'", marker
+
+
+def test_git_filters_in_the_vault_config_are_refused_and_not_run() -> None:
+    for key, included in (("clean", False), ("process", False), ("clean", True)):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_repo(Path(td) / "vault")
+            command, marker = _marker_command(root, "filter")
+            (root / ".git/info/attributes").write_text("*.md filter=note\n")
+            if included:
+                git(root, "config", "-f", ".git/more", f"filter.note.{key}", command)
+                git(root, "config", "include.path", "more")
+            else:
+                git(root, "config", f"filter.note.{key}", command)
+            transaction(root)
+            head = git(root, "rev-parse", "HEAD")
+            expect_code(
+                "GIT_FILTER_CONFIGURED",
+                lambda: checkpoint_operation(root, "save-one", run_lint=False),
+            )
+            assert not marker.exists(), (key, included)
+            assert git(root, "rev-parse", "HEAD") == head
+
+
+def test_drivers_and_signing_programs_of_the_vault_never_start() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        command, marker = _marker_command(root, "driver")
+        (root / ".git/info/attributes").write_text("*.md diff=note merge=note\n")
+        for key in (
+            "diff.note.command", "diff.note.textconv", "diff.external", "merge.note.driver",
+            "gpg.program", "core.fsmonitor", "core.pager", "core.editor", "core.sshCommand",
+        ):
+            git(root, "config", key, command)
+        git(root, "config", "commit.gpgsign", "true")
+        transaction(root)
+        result = checkpoint_operation(root, "save-one", run_lint=False)
+        assert result["paths"] == ["wiki/Note.md"]
+        assert not marker.exists()
+
+
+def test_a_missing_object_is_an_error_and_not_a_fetch() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        other = make_repo(Path(td) / "other")
+        (other / "wiki/Else.md").write_text("only in the other repository\n")
+        git(other, "add", ".")
+        git(other, "commit", "-qm", "more")
+        blob = git(other, "rev-parse", "HEAD:wiki/Else.md")
+        git(other, "config", "uploadpack.allowFilter", "true")
+        git(other, "config", "uploadpack.allowAnySHA1InWant", "true")
+        git(root, "config", "core.repositoryFormatVersion", "1")
+        git(root, "config", "extensions.partialClone", "origin")
+        git(root, "config", "remote.origin.url", str(other))
+        git(root, "config", "remote.origin.promisor", "true")
+        expect_code(
+            "GIT_FAILED",
+            lambda: checkpoint_module._git_bytes(root, ["cat-file", "blob", blob]),
+        )
+
+
 PAGE = (
     "---\ntitle: {title}\ntype: concept\nstatus: developing\ncreated: 2026-01-01\n"
     "updated: 2026-01-01\ntags: [test]\n---\n# {title}\n"
@@ -1433,6 +1498,9 @@ def main() -> None:
     test_checkpoint_uses_global_git_identity_and_fails_cleanly_when_missing()
     test_other_pending_validates_final_checkpoint_before_unlinking_pending()
     test_checkpoint_git_env_cli_hardening_and_timeout_mapping()
+    test_git_filters_in_the_vault_config_are_refused_and_not_run()
+    test_drivers_and_signing_programs_of_the_vault_never_start()
+    test_a_missing_object_is_an_error_and_not_a_fetch()
     test_two_saves_are_refused_alone_and_committed_together()
     test_group_checkpoint_names_an_unlisted_operation_between()
     test_group_checkpoint_keeps_the_exact_state_guarantees()
