@@ -92,7 +92,7 @@ def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_i
     assert [group["matcher"] for group in groups] == ["Bash"]
     handlers = groups[0]["hooks"]
     assert [handler["if"] for handler in handlers] == [
-        "Bash(*approval_gate.py*)", "Bash(*--plan*)", "Bash(*APPROVAL_TICKET=*)"
+        "Bash(*approval_gate*)", "Bash(*skill-approvals*)", "Bash(*--plan*)", "Bash(*APPROVAL_TICKET=*)"
     ]
     for handler in handlers:
         # Copilot CLI ignores args, if and onFailure, and denies a tool call
@@ -125,7 +125,11 @@ def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_i
         assert run(shell, "ls", root=None) == ""
         assert run(shell, "ls", root=str(ROOT / "missing")) == ""
         assert run(shell, "ls", line=command.replace("python3 ", "no-such-python ").replace("python ", "no-such-python ")) == ""
-        for refused in ("APPROVAL_TICKET=1.a.b python3 x.py --plan 1", f"python3 {gate.as_posix()} approve {'a' * 24}"):
+        approve = f"python3 {gate.as_posix()} approve {'a' * 24}"
+        for refused in (
+            "APPROVAL_TICKET=1.a.b python3 x.py --plan 1", approve, f'bash -c "{approve}"',
+            f"script -qec '{approve}' /dev/null", "ls ~/.local/state/skill-approvals",
+        ):
             decision = json.loads(run(shell, refused))["hookSpecificOutput"]
             assert decision["permissionDecision"] == "deny", decision
 

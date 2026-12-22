@@ -252,7 +252,7 @@ The plugin has no server, no background process and no telemetry. This is everyt
 |---|---|---|
 | **Hook** `SessionStart` | Tells you when an earlier write was interrupted. Can also load your recent context | The warning: only inside a vault. The context: only if you set `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1` |
 | **Hook** `Stop` | Tells you when a write needs recovery | Only when there is something to say |
-| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Reads only commands that name `approval_gate.py`, `--plan` or `APPROVAL_TICKET=`, also from other tools. It asks only about this plugin's plans |
+| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Reads only commands that name `approval_gate`, `skill-approvals`, `--plan` or `APPROVAL_TICKET=`, also from other tools. It asks only about this plugin's plans |
 | **Host** `api.anthropic.com` | Writes short context lines that improve search. **Costs money** | Only with `--allow-egress`, your own `ANTHROPIC_API_KEY`, and your yes to a plan that names the highest cost |
 | **Host** your Ollama server | The same context lines, reranking and duplicate checks, free | Only when you turn it on. A server on another machine needs its own flag |
 

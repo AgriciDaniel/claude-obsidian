@@ -1,5 +1,5 @@
 {
-  "description": "Two status hooks for the selected vault, and a prompt that asks the person before a paid, remote or deleting action of this plugin runs. The prompt hook reads only commands that name approval_gate.py, --plan or an approval ticket.",
+  "description": "Two status hooks for the selected vault, and a prompt that asks the person before a paid, remote or deleting action of this plugin runs. The prompt hook reads only commands that name approval_gate, its folder skill-approvals, --plan or an approval ticket.",
   "hooks": {
     "SessionStart": [
       {
@@ -30,7 +30,14 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(*approval_gate.py*)",
+            "if": "Bash(*approval_gate*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*skill-approvals*)",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
             "timeout": 10,
             "onFailure": "continue"
