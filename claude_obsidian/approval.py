@@ -88,6 +88,7 @@ def require_person_for_deletion(
     vault: Path,
     names: Sequence[str],
     keep_last: int,
+    note: str = "",
 ) -> None:
     """Approve the deletion of exactly ``names``, oldest first."""
 
@@ -99,7 +100,11 @@ def require_person_for_deletion(
         action=f"permanently delete {len(names)} {kind}",
         vault=vault,
         items=len(names),
-        details=[f"deletes, oldest first: {shown}", f"keeps the newest: {keep_last}"],
+        details=[
+            f"deletes, oldest first: {shown}",
+            f"keeps the newest: {keep_last}",
+            *([note] if note else []),
+        ],
         params={"kind": kind, "keep_last": keep_last},
         subject=json.dumps(list(names)).encode("utf-8"),
     )

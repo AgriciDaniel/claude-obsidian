@@ -379,6 +379,7 @@ def command_transaction_prune(args: argparse.Namespace) -> int:
         require_person_for_deletion(
             args.plan,
             kind="finished transaction records with their backups",
+            note="saves that are not in Git yet lose the record a checkpoint needs",
             vault=selection.root,
             names=names,
             keep_last=args.keep_last,
