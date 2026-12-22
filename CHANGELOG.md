@@ -36,6 +36,8 @@ problems. We wrote the fixes ourselves.
 - **Paid prefixes stay.** A free refresh or a small budget no longer replaces a
   prefix that a model made for unchanged text. `--no-llm` still does. The plan
   names the pages that its budget leaves out.
+- **`wiki-lock.sh clear-stale` keeps locks younger than an hour**, whatever age you
+  give it. `release PATH` still ends one lock.
 - **Pruning and forced locks need an approval.** `transaction prune --apply`,
   `capture queue prune --apply` and `--force-stale-lock` do the same. A scheduled
   job that prunes stops working; run it by hand.

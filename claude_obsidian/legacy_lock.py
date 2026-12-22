@@ -53,6 +53,8 @@ Usage:
   wiki-lock.sh clear-stale [--max-age N | N]
   wiki-lock.sh peek <vault-rel-path>
 
+clear-stale never removes a lock younger than 3600 seconds.
+
 Exit codes: 0 success, 2 usage/vault selection, 3 unsafe runtime path,
 4 invalid vault-relative path, 75 held/temporarily unavailable.
 """
@@ -610,13 +612,29 @@ def _list(vault_root: Path) -> int:
 
 
 def _clear_stale(vault_root: Path, *, max_age: int) -> int:
-    removed = 0
+    """Remove records older than ``max_age``, and never one under an hour old.
+
+    The recorded process always ended right after ``acquire``, so it cannot show
+    whether a writer still holds the lock. Only the age can.
+    """
+
+    kept = removed = 0
     now = int(time.time())
     with _serialized_lock_directory(vault_root) as descriptor:
         for name in _record_names(descriptor):
             read = _read_record(descriptor, name)
-            if read.record is None or now - read.record.epoch > max_age:
+            age = None if read.record is None else now - read.record.epoch
+            if age is None or age > max(max_age, DEFAULT_CLEAR_AFTER_SECONDS):
                 removed += int(_unlink(descriptor, name))
+            elif age > max_age:
+                kept += 1
+    if kept:
+        print(
+            f"NOTE: kept {kept} lock records younger than "
+            f"{DEFAULT_CLEAR_AFTER_SECONDS} seconds, because a writer may still hold "
+            "them. To end one lock, use release PATH.",
+            file=sys.stderr,
+        )
     print(removed)
     return 0
 

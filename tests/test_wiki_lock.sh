@@ -142,9 +142,22 @@ FRESH_REMOVED=$(wl clear-stale --max-age 3600)
 assert_eq "fresh lock survives clear-stale" "0" "$FRESH_REMOVED"
 wl release wiki/concepts/Fresh.md
 
-# An aged lock is reaped by the explicit age threshold.
-wl acquire wiki/concepts/Reap.md >/dev/null
+# A lower age cannot sweep a lock that another writer may still hold.
+wl acquire wiki/concepts/Held.md >/dev/null
+HELD_RECORD=$(wl peek wiki/concepts/Held.md)
 sleep 1
+for AGE in "0" "--max-age 0"; do
+  # shellcheck disable=SC2086  # two arguments on purpose
+  HELD_REMOVED=$(wl clear-stale $AGE 2>"$SANDBOX/held.err")
+  assert_eq "clear-stale $AGE keeps a one second old lock" "0" "$HELD_REMOVED"
+  assert_eq "clear-stale $AGE leaves its record unchanged" "$HELD_RECORD" "$(wl peek wiki/concepts/Held.md)"
+  assert_true "clear-stale $AGE says how to end one lock" grep -q "release" "$SANDBOX/held.err"
+done
+wl release wiki/concepts/Held.md
+
+# A lock older than an hour is reaped.
+printf '123 %s wiki/concepts/Reap.md\n' "$(($(date +%s) - 3700))" \
+  > "$SANDBOX/.vault-meta/locks/$(lock_digest wiki/concepts/Reap.md).lock"
 REMOVED=$(wl clear-stale --max-age 0)
 # Should have removed 1 (the Reap.md lock)
 case "$REMOVED" in
