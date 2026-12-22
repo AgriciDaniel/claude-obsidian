@@ -11,11 +11,12 @@ the file exists but is invalid, fail closed and repair it through a reviewed
 configuration operation before suggesting routes; never silently substitute
 Generic for corrupt user configuration.
 
-Resolve the installed product root from this skill's own location, not from the
-vault or current working directory:
+Claude Code fills in the path below. On another host, use the installed product
+folder, `/absolute/path/to/installed/claude-obsidian`; this skill is
+`skills/wiki-mode` inside it.
 
 ```bash
-PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
+PRODUCT_ROOT="${CLAUDE_PLUGIN_ROOT}"
 CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
 MODE_HELPER="$PRODUCT_ROOT/scripts/wiki-mode.py"
 test -f "$CORE" && test -f "$MODE_HELPER"

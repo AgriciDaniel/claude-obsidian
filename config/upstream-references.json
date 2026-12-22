@@ -613,19 +613,19 @@
     },
     {
       "path": "skills/defuddle/SKILL.md",
-      "sha256": "96ddd1afb5e82249b00490151b8b116f9ea1fe7dbcd1922f2bc325962365f142"
+      "sha256": "0f95f035ea2d9b07f03ae7524379430dd0bc2a8bbc93109ae0f17090c08c2db0"
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "1dc74ab012783d43f86bb5cc95da4b04d59188b3668d4b714c54cdaab34119eb"
+      "sha256": "b543956b00b652fab6ea3711eb19ad004cdeafe8c99951ce5b8434d3a20d7f22"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
-      "sha256": "fea22211d639857a6b097aa869f25f98933a079891b382dfc93c30cc4864008b"
+      "sha256": "341ba4c7b79373eff668628b4627e57ac6f3f1aa10624539a34cf08ef46ecbdb"
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "cc11ac7e4ee3796d731809e7edba67a14aa48ee2e50f7daed830aaea28b69aa3"
+      "sha256": "409dd1bfbcf3922a10f0fc2bf641258635a9a0c67b3e4f5c2421069721fd2f9c"
     },
     {
       "path": "skills/wiki/references/coordination.md",

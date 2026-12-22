@@ -8,11 +8,12 @@ description: "Run a read-only health check on an Obsidian vault. Use for lint th
 Use the portable lint engine as the source of truth. Lint observes vault state;
 it does not create reports, dashboards, canvases, stubs, or fixes.
 
-Resolve the installed product root from this skill's own location, not from the
-vault or current working directory:
+Claude Code fills in the path below. On another host, use the installed product
+folder, `/absolute/path/to/installed/claude-obsidian`; this skill is
+`skills/wiki-lint` inside it.
 
 ```bash
-PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
+PRODUCT_ROOT="${CLAUDE_PLUGIN_ROOT}"
 CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
 test -f "$CORE"
 ```

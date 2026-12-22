@@ -10,11 +10,12 @@ installed official `obsidianmd/obsidian-skills` `obsidian-markdown` skill when
 available, then current [Obsidian Help](https://obsidian.md/help/), for detailed or
 version-sensitive questions.
 
-Resolve the installed product root from this skill's own location, not from the
-vault or current working directory:
+Claude Code fills in the path below. On another host, use the installed product
+folder, `/absolute/path/to/installed/claude-obsidian`; this skill is
+`skills/obsidian-markdown` inside it.
 
 ```bash
-PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
+PRODUCT_ROOT="${CLAUDE_PLUGIN_ROOT}"
 CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
 test -f "$CORE"
 ```
