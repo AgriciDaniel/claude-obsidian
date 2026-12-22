@@ -80,7 +80,8 @@ problems. We wrote the fixes ourselves.
   in. A cloned project with a file such as `json.py` could run its own code.
 - Every command, for reading and for writing, refuses a vault that a project config
   selects outside that project. A downloaded project could point at your private
-  notes and bring their text into its session.
+  notes and bring their text into its session. The skills now get the vault from a new
+  command, `claude-obsidian.py vault`, and ask you before they use one elsewhere.
 - A checkpoint refuses a vault whose Git config sets a filter command, and never
   downloads missing objects. Git could run programs named in that config. If the
   filter is yours, as with git-crypt, commit by hand.

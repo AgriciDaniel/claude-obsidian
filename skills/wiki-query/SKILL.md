@@ -24,13 +24,23 @@ test -f "$CORE" && test -f "$RETRIEVE"
 ```
 
 Links to `../wiki/references/` are relative to this skill's own directory under
-`$PRODUCT_ROOT`, not to the vault's `wiki/` folder. Pick the vault by `--vault`,
-`CLAUDE_OBSIDIAN_VAULT`, workspace config, then the current folder, never the
-product folder.
+`$PRODUCT_ROOT`, not to the vault's `wiki/` folder.
+
+Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
 
 ## Select depth
 
-- **Quick**: read `wiki/hot.md` and `wiki/index.md`, then verify the directly
+- **Quick**: find the vault as above, then read `wiki/hot.md` and `wiki/index.md`, then verify the directly
   linked evidence needed for the answer. Stop when it fully supports the answer
   without unresolved contradiction; do not run the broader retrieval sequence.
 - **Standard**: retrieve candidates, read the most relevant pages, and follow
@@ -48,7 +58,7 @@ before substantially broadening the scope.
 
 ## Retrieve
 
-1. Read `wiki/hot.md`, then identify the query's entities, time scope, and
+1. Read `$VAULT/wiki/hot.md`, then identify the query's entities, time scope, and
    decision context.
 2. For Quick, follow the cited index links and verify the relevant source or
    ledger support. If this answers the question, go directly to Assess evidence

@@ -26,11 +26,11 @@ commit from a generic lifecycle hook.
 
 ## Workflow
 
-1. Resolve a user vault. Prefer `--vault`, then `CLAUDE_OBSIDIAN_VAULT`, then
-   `.claude-obsidian.json`, then unambiguous current-directory discovery. A
-   config that points outside its own folder stops every command with
-   `VAULT_OUTSIDE_WORKSPACE`. Read nothing there. Ask the user whether that is
-   the vault they mean, then pass `--vault`.
+1. Take the vault from `python3 "$CORE" vault`, as the invoking skill says. It
+   uses `--vault`, then `CLAUDE_OBSIDIAN_VAULT`, then `.claude-obsidian.json`,
+   then the current folder and those above it. A config that points outside its own
+   folder stops it with `VAULT_OUTSIDE_WORKSPACE`: read nothing there, and pass
+   that path as `--vault` only after the user said yes to it.
 2. Read every expected target and record its SHA-256, or `null` when it must be
    absent. [Names in commands](#names-in-commands) has the command.
 3. Use workers only for large independent reading, as in [Delegation](#delegation).

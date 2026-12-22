@@ -29,13 +29,23 @@ test -f "$CORE"
 ```
 
 Links to `../wiki/references/` are relative to this skill's own directory under
-`$PRODUCT_ROOT`, not to the vault's `wiki/` folder. Pick the vault by `--vault`,
-`CLAUDE_OBSIDIAN_VAULT`, workspace config, then the current folder, never the
-product folder.
+`$PRODUCT_ROOT`, not to the vault's `wiki/` folder.
+
+Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
 
 ## Prepare
 
-1. Read `wiki/hot.md`, `wiki/index.md`, the methodology configuration when
+1. Read `$VAULT/wiki/hot.md`, `wiki/index.md`, the methodology configuration when
    present, and at most five directly relevant pages. Increase the read budget
    only when the user agrees or correctness requires it.
 2. Search for an existing note before creating one. Prefer a small update over a

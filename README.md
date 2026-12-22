@@ -344,6 +344,7 @@ From a clone of this repo, the same core is available as a portable command line
 
 | Command | What it does |
 |---|---|
+| `vault` | Prints the vault that would be used and what selected it |
 | `doctor --vault PATH` | Shows which vault is selected and whether it is ready |
 | `init PATH` | Plans, then creates, a new vault |
 | `adopt PATH` | Plans, then adopts, an existing Obsidian vault |

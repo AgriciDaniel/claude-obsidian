@@ -723,9 +723,57 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
             self.assertEqual(0, run.returncode, run.stderr)
             self.assertIn("wiki/Alpha.md", run.stdout)
 
+    def test_vault_command_says_what_selected_the_vault(self) -> None:
+        inside = self.project / "notes"
+        self._make(inside)
+        self._configure("notes")
+        for arguments, environment, root, source in (
+            ((), {}, inside, "workspace-config"),
+            (("--vault", str(self.vault)), {}, self.vault, "explicit"),
+            ((), {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}, self.vault, "environment"),
+        ):
+            with self.subTest(source=source):
+                run = self._core("vault", *arguments, **environment)
+                self.assertEqual(0, run.returncode, run.stderr)
+                found = json.loads(run.stdout)
+                self.assertEqual((str(root), source), (found["vault_root"], found["selection_source"]))
+
+    def test_skills_take_the_vault_from_the_command_and_not_from_the_config(self) -> None:
+        """A path copied from the config into --vault would pass as the user's choice."""
+
+        rule = """Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
+"""
+        checked = 0
+        for path in sorted((SCRIPTS.parent / "skills").glob("*/SKILL.md")):
+            text = path.read_text(encoding="utf-8")
+            if path.parent.name == "think":  # names no vault and starts no command
+                self.assertNotIn("VAULT", text)
+                continue
+            with self.subTest(skill=path.parent.name):
+                checked += 1
+                self.assertEqual(1, text.count(rule))
+                before, after = text.split(rule)
+                self.assertIn('CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"', before)
+                self.assertNotIn("$VAULT", before)
+                self.assertNotIn("CLAUDE_OBSIDIAN_VAULT", before + after)
+                self.assertNotIn(".claude-obsidian.json", before + after)
+                self.assertNotIn("workspace config", before + after)
+        self.assertEqual(14, checked)
+
     def test_core_reads_are_refused(self) -> None:
         bundle = self._bundle()
         for command in (
+            ("vault",),
             ("doctor",),
             ("lint",),
             ("capacity",),

@@ -24,9 +24,19 @@ test -f "$CORE"
 ```
 
 Links to `../wiki/references/` are relative to this skill's own directory under
-`$PRODUCT_ROOT`, not to the vault's `wiki/` folder. Pick the vault by `--vault`,
-`CLAUDE_OBSIDIAN_VAULT`, workspace config, then the current folder, never the
-product folder.
+`$PRODUCT_ROOT`, not to the vault's `wiki/` folder.
+
+Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
 
 ## Establish the research contract
 
@@ -50,7 +60,7 @@ only the selected vault and user-provided sources and label that boundary.
 
 ## Run a draft-only research loop
 
-1. Read `wiki/hot.md`, `wiki/index.md`, source and claim ledgers, and a bounded
+1. Read `$VAULT/wiki/hot.md`, `wiki/index.md`, source and claim ledgers, and a bounded
    set of relevant pages. Identify what is already known and what would change it.
 2. Decompose the topic into distinct questions, including a plausible
    counter-position.

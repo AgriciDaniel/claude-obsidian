@@ -21,9 +21,19 @@ test -f "$CORE"
 ```
 
 Links to `../wiki/references/` are relative to this skill's own directory under
-`$PRODUCT_ROOT`, not to the vault's `wiki/` folder. Pick the vault by `--vault`,
-`CLAUDE_OBSIDIAN_VAULT`, workspace config, then the current folder, never the
-product folder.
+`$PRODUCT_ROOT`, not to the vault's `wiki/` folder.
+
+Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
 
 ## Agree on scope and egress
 
@@ -77,7 +87,7 @@ new immutable capture or an honest ledger update, not an overwrite.
    connection beyond the captured source. A concise, searchable source may need
    only its source/ledger record or a no-op; do not paraphrase merely to create
    pages.
-4. Read `wiki/hot.md`, `wiki/index.md`, active methodology settings, and only
+4. Read `$VAULT/wiki/hot.md`, `wiki/index.md`, active methodology settings, and only
    the relevant existing pages. Default to five existing pages per source; raise
    the budget explicitly when needed.
 5. Read each in-scope source completely within the agreed budget. If it cannot

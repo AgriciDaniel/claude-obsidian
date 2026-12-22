@@ -232,6 +232,18 @@ def _find_stray_operation_dirs(root: Path, metadata: Path) -> list[str]:
     return sorted(strays)
 
 
+def command_vault(args: argparse.Namespace) -> int:
+    """Name the vault that every command would use, and what selected it.
+
+    Skills call this first and pass on only what it prints. A vault that a
+    project config selects elsewhere is refused in ``resolve_vault_root``, so its
+    path cannot come back here and turn into an explicit ``--vault``.
+    """
+
+    _emit(selection_fields(_selection(args)))
+    return 0
+
+
 def command_doctor(args: argparse.Namespace) -> int:
     selection = _selection(args)
     root = selection.root
@@ -1196,6 +1208,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=__version__)
     subcommands = parser.add_subparsers(dest="command", required=True)
+
+    vault = subcommands.add_parser(
+        "vault", help="Print the selected vault and what selected it; read no note"
+    )
+    _add_vault_argument(vault)
+    vault.set_defaults(handler=command_vault)
 
     doctor = subcommands.add_parser(
         "doctor", help="Inspect vault selection and core readiness"

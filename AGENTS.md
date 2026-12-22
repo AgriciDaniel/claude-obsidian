@@ -23,8 +23,9 @@ The portable workflow is implemented in `skills/` and the standard-library
 Resolve a vault in this order: explicit `--vault`,
 `CLAUDE_OBSIDIAN_VAULT`, nearest `.claude-obsidian.json`, then an unambiguous
 vault at or above the current directory. Fail closed when no vault is selected.
-A config may only choose a vault inside its own folder; ask the user before you use
-another one.
+`python3 scripts/claude-obsidian.py vault` does this and prints the result. A config
+may only choose a vault inside its own folder. Never copy another path from it into
+`--vault` before the user said yes to that path.
 
 ## Bootstrap
 

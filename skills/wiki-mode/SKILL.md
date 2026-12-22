@@ -26,9 +26,21 @@ Every `../wiki/references/` link in this file resolves the same way, relative
 to this skill's own directory under `$PRODUCT_ROOT`, never relative to the
 selected vault's `wiki/` directory.
 
+Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
+
 ## Read and route safely
 
-Always select the vault explicitly:
+Always pass that vault:
 
 ```bash
 python3 "$MODE_HELPER" --vault "$VAULT" get
