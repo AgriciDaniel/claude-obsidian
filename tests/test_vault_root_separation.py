@@ -16,6 +16,9 @@ from pathlib import Path
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = PLUGIN_ROOT / "scripts"
 CORE_CLI = SCRIPTS / "claude-obsidian.py"
+if str(PLUGIN_ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(PLUGIN_ROOT / "tests"))
+from test_ollama import FakeOllamaServer  # noqa: E402
 
 
 def _environment(**updates: str) -> dict[str, str]:
@@ -625,6 +628,104 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
                 self.assertEqual(0, run.returncode, run.stderr)
                 run = self._core("capture", "queue", "recover")
                 self.assertEqual(0, run.returncode, run.stderr)
+
+    def _search_vault(self) -> None:
+        page = "---\ntype: concept\ntitle: Alpha\n---\n\n# Alpha\n\nalpha text\n"
+        (self.vault / "wiki/Alpha.md").write_text(page, encoding="utf-8")
+
+    def _build_index(self) -> None:
+        self._search_vault()
+        for script, arguments in (("contextual-prefix.py", ()), ("bm25-index.py", ("build",))):
+            run = _run_python(script, "--vault", str(self.vault), *arguments, cwd=self.base)
+            self.assertEqual(0, run.returncode, run.stderr)
+
+    def _refused(self, command: list[str], **environment: str) -> None:
+        """The command names no vault, so the project config selects it."""
+
+        self._configure(str(self.vault))
+        before = _snapshot(self.vault)
+        run = subprocess.run(
+            command, cwd=self.project, env=_environment(**environment),
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(2, run.returncode, run.stdout + run.stderr)
+        self.assertIn("ERR VAULT_OUTSIDE_WORKSPACE:", run.stderr)
+        self.assertEqual(before, _snapshot(self.vault))
+
+    def test_contextual_prefix_is_refused(self) -> None:
+        self._search_vault()
+        self._refused([sys.executable, str(SCRIPTS / "contextual-prefix.py"), "--all"])
+
+    def test_index_build_is_refused(self) -> None:
+        self._build_index()
+        self._refused([sys.executable, str(SCRIPTS / "bm25-index.py"), "build"])
+
+    def test_setup_retrieve_is_refused_and_does_not_pass_the_vault_on(self) -> None:
+        self._search_vault()
+        script = str(SCRIPTS / "setup-retrieve.sh")
+        # The last two print follow-up commands that name the vault.
+        for options in (("--apply",), ("--allow-egress",), ("--allow-remote-ollama",)):
+            with self.subTest(options=options):
+                self._refused(["bash", script, *options])
+
+    def test_detect_transport_is_refused(self) -> None:
+        self._refused(["bash", str(SCRIPTS / "detect-transport.sh"), "--force"])
+
+    def test_tiling_check_is_refused_before_it_contacts_a_server(self) -> None:
+        self._search_vault()
+        with FakeOllamaServer("good", "m1:latest") as server:
+            self._refused(
+                [sys.executable, str(SCRIPTS / "tiling-check.py"), "--model", "m1"],
+                OLLAMA_URL=server.url,
+            )
+            self.assertEqual([], server.requests)
+
+    def test_rerank_answers_but_writes_no_cache(self) -> None:
+        self._build_index()
+        self._configure(str(self.vault))
+        before = _snapshot(self.vault)
+        with FakeOllamaServer("good", "m1:latest") as server:
+            environment = _environment(OLLAMA_URL=server.url)
+            search = _run_python(
+                "retrieve.py", "alpha", "--model", "m1", cwd=self.project, env=environment
+            )
+            self.assertEqual(0, search.returncode, search.stderr)
+            found = json.loads(search.stdout)
+            self.assertIn("rerank:cosine", found["strategy"])
+            passages = [
+                {"chunk_id": item["chunk_id"], "path": item["path"], "score": 1.0}
+                for item in found["candidates"]
+            ]
+            direct = subprocess.run(
+                [sys.executable, str(SCRIPTS / "rerank.py"), "alpha",
+                 "--candidates", "-", "--model", "m1"],
+                cwd=self.project, env=environment, input=json.dumps(passages),
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            self.assertEqual(0, direct.returncode, direct.stderr)
+            self.assertIn("cosine", direct.stdout)
+            self.assertEqual(before, _snapshot(self.vault))
+            named = _run_python(
+                "retrieve.py", "--vault", str(self.vault), "alpha", "--model", "m1",
+                cwd=self.project, env=environment,
+            )
+        self.assertEqual(0, named.returncode, named.stderr)
+        self.assertTrue((self.vault / ".vault-meta/embed-cache.json").is_file())
+
+    def test_script_previews_keep_working(self) -> None:
+        self._build_index()
+        self._configure(str(self.vault))
+        before = _snapshot(self.vault)
+        for script, arguments in (
+            ("contextual-prefix.py", ("--all", "--peek")),
+            ("bm25-index.py", ("query", "alpha")),
+            ("bm25-index.py", ("stats",)),
+            ("retrieve.py", ("alpha", "--no-rerank")),
+        ):
+            with self.subTest(script=script, arguments=arguments):
+                run = _run_python(script, *arguments, cwd=self.project)
+                self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(before, _snapshot(self.vault))
 
     def test_reads_keep_working(self) -> None:
         self._configure(str(self.vault))

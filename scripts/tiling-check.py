@@ -67,7 +67,11 @@ import approval_gate
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import (
+    VaultSelectionError,
+    assert_write_selection,
+    resolve_vault_root,
+)
 from claude_obsidian.ollama import (
     NoRedirectHandler,
     OllamaLocalProofError,
@@ -133,7 +137,7 @@ FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 TYPE_RE = re.compile(r"^type:\s*(\S+)", re.MULTILINE)
 
 
-def configure_vault(explicit=None):
+def configure_vault(explicit=None, *, write=False):
     global VAULT_ROOT, WIKI_DIR, META_DIR, CACHE_PATH, CACHE_LOCK, THRESHOLDS_PATH
     try:
         selected = resolve_vault_root(
@@ -141,6 +145,8 @@ def configure_vault(explicit=None):
             start=Path.cwd(),
             plugin_root=PLUGIN_ROOT,
         )
+        if write:
+            assert_write_selection(selected)
     except VaultSelectionError as exc:
         log(f"ERR {exc.code}: {exc}")
         return False
@@ -963,7 +969,7 @@ def main(argv: list[str]) -> int:
     approval_gate.add_plan_argument(p)
     p.add_argument("--model", default=DEFAULT_MODEL)
     args = p.parse_args(argv)
-    if not configure_vault(args.vault):
+    if not configure_vault(args.vault, write=not args.peek):
         return EXIT_USAGE
 
     try:

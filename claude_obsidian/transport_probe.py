@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .json_utils import strict_json_loads
-from .paths import VaultSelectionError, resolve_vault_root
+from .paths import (
+    VaultSelectionError,
+    assert_write_selection,
+    resolve_vault_root,
+)
 
 STALE_AFTER_DAYS = 7
 MAX_TRANSPORT_SNAPSHOT_BYTES = 8 * 1024 * 1024
@@ -449,6 +453,8 @@ def detect_transport_main(
                 plugin_root=resolved_plugin_root,
                 allow_uninitialized=True,
             )
+        if mode == "write":
+            assert_write_selection(selected)
     except VaultSelectionError as exc:
         print(f"ERR {exc.code}: {exc}", file=sys.stderr)
         return 2

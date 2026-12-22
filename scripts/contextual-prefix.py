@@ -118,7 +118,11 @@ from claude_obsidian.ollama import (
     validate_model_response,
     validate_ollama_model_name,
 )
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import (
+    VaultSelectionError,
+    assert_write_selection,
+    resolve_vault_root,
+)
 from claude_obsidian.url_safety import url_credential_issue
 from claude_obsidian.transaction import (
     MutationLock,
@@ -231,7 +235,7 @@ ADDRESS_RE = re.compile(r"^address:\s*([cl]-\d{6})\s*$", re.MULTILINE)
 TITLE_RE = re.compile(r"^title:\s*['\"]?(.+?)['\"]?\s*$", re.MULTILINE)
 
 
-def configure_vault(explicit=None):
+def configure_vault(explicit=None, *, write=False):
     global VAULT_ROOT, WIKI_DIR, META_DIR, CHUNKS_DIR, BM25_INDEX_PATH
     try:
         selected = resolve_vault_root(
@@ -239,6 +243,8 @@ def configure_vault(explicit=None):
             start=Path.cwd(),
             plugin_root=PLUGIN_ROOT,
         )
+        if write:
+            assert_write_selection(selected)
     except VaultSelectionError as exc:
         log(f"ERR {exc.code}: {exc}")
         return False
@@ -2125,7 +2131,7 @@ def main():
                 "--allow-egress to use synthetic prefixes."
             )
             return EXIT_USAGE
-    if not configure_vault(args.vault):
+    if not configure_vault(args.vault, write=not args.peek):
         return EXIT_USAGE
 
     if args.all and not args.path:

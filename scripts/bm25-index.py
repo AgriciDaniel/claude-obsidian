@@ -75,7 +75,11 @@ if str(PLUGIN_ROOT) not in sys.path:
 from claude_obsidian.fs_confined import fsync_directory_fd, read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import (
+    VaultSelectionError,
+    assert_write_selection,
+    resolve_vault_root,
+)
 from claude_obsidian.transaction import (
     MutationLock,
     TransactionError,
@@ -91,7 +95,7 @@ BM25_DIR = META_DIR / "bm25"
 INDEX_PATH = BM25_DIR / "index.json"
 
 
-def configure_vault(explicit=None):
+def configure_vault(explicit=None, *, write=False):
     global VAULT_ROOT, META_DIR, CHUNKS_DIR, BM25_DIR, INDEX_PATH
     try:
         selected = resolve_vault_root(
@@ -99,6 +103,8 @@ def configure_vault(explicit=None):
             start=Path.cwd(),
             plugin_root=PLUGIN_ROOT,
         )
+        if write:
+            assert_write_selection(selected)
     except VaultSelectionError as exc:
         log(f"ERR {exc.code}: {exc}")
         return False
@@ -897,7 +903,7 @@ def main():
     vault_parser.add_argument("--vault")
     vault_args, remaining_head = vault_parser.parse_known_args(head_argv)
     args = parser.parse_args(remaining_head + tail_argv)
-    if not configure_vault(vault_args.vault):
+    if not configure_vault(vault_args.vault, write=args.cmd == "build"):
         return EXIT_USAGE
 
     if args.cmd == "build":

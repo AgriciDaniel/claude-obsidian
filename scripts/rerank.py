@@ -96,6 +96,9 @@ VAULT_ROOT = Path.cwd().resolve()
 META_DIR = VAULT_ROOT / ".vault-meta"
 EMBED_CACHE_PATH = META_DIR / "embed-cache.json"
 CACHE_LOCK = META_DIR / ".embed-cache.lock"
+# False when a project config selected a vault outside that project: it may be
+# searched, but only a vault the user named is written to.
+SAVE_CACHE = True
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "nomic-embed-text-v2-moe"
@@ -117,7 +120,7 @@ RAW_EMBED_SCHEME = "raw-v1"
 
 
 def configure_vault(explicit=None):
-    global VAULT_ROOT, META_DIR, EMBED_CACHE_PATH, CACHE_LOCK
+    global VAULT_ROOT, META_DIR, EMBED_CACHE_PATH, CACHE_LOCK, SAVE_CACHE
     try:
         selected = resolve_vault_root(
             explicit,
@@ -128,6 +131,7 @@ def configure_vault(explicit=None):
         log(f"ERR {exc.code}: {exc}")
         return False
     VAULT_ROOT = selected.root
+    SAVE_CACHE = not selected.outside_workspace
     META_DIR = VAULT_ROOT / ".vault-meta"
     EMBED_CACHE_PATH = META_DIR / "embed-cache.json"
     CACHE_LOCK = META_DIR / ".embed-cache.lock"
@@ -654,7 +658,7 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
         c["rerank_score"] = cosine(q_emb, emb)
         c["rerank_source"] = f"cosine:{resolved_model}"
 
-    if cache_dirty:
+    if cache_dirty and SAVE_CACHE:
         try:
             save_cache(cache)
         except (OSError, TransactionError) as e:

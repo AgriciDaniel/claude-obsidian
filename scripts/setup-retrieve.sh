@@ -66,11 +66,16 @@ for helper in contextual-prefix.py bm25-index.py rerank.py retrieve.py; do
   }
 done
 
+# The commands below name the vault, so its selection is checked here: a project
+# config may not send writes to a vault outside that project.
+WRITES=false
+if $APPLY || $ALLOW_EGRESS || $ALLOW_REMOTE_OLLAMA; then WRITES=true; fi
+
 set +e
-VAULT="$(PYTHONPATH="$PLUGIN_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 - "$VAULT_INPUT" "$PLUGIN_ROOT" <<'PY'
+VAULT="$(PYTHONPATH="$PLUGIN_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 - "$VAULT_INPUT" "$PLUGIN_ROOT" "$WRITES" <<'PY'
 import sys
 from pathlib import Path
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import VaultSelectionError, assert_write_selection, resolve_vault_root
 
 explicit = sys.argv[1] or None
 try:
@@ -79,6 +84,8 @@ try:
         start=Path.cwd(),
         plugin_root=Path(sys.argv[2]),
     )
+    if sys.argv[3] == "true":
+        assert_write_selection(selection)
 except VaultSelectionError as exc:
     print(f"ERR {exc.code}: {exc}", file=sys.stderr)
     raise SystemExit(2)
