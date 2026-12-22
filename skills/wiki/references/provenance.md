@@ -55,7 +55,7 @@ A source ID starts with `src-` and a claim ID with `clm-`. For a new record, tak
 the source ID from the engine:
 
 ```bash
-python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_obsidian.ledgers import stable_source_id; print(stable_source_id("url", sys.argv[2], None))' "$PRODUCT_ROOT" "$URL"
+python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from claude_obsidian.ledgers import stable_source_id; print(stable_source_id("url", sys.argv[2], None))' "$PRODUCT_ROOT" "$URL"
 ```
 
 One source in `source-ledger.json`:

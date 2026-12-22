@@ -210,7 +210,7 @@ Omit `color` entirely for the default (no border color, transparent label).
 Calculate from actual image dimensions using PIL or `identify`:
 
 ```bash
-python3 -c "from PIL import Image; img=Image.open('path.png'); print(img.width, img.height)"
+python3 -P -c "from PIL import Image; img=Image.open('path.png'); print(img.width, img.height)"
 # or
 identify -format '%w %h' path.png
 ```

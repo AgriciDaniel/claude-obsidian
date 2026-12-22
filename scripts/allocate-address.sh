@@ -45,11 +45,14 @@ if [ "$MODE" = "disabled" ]; then
   exit 2
 fi
 
-PYTHONPATH="$PLUGIN_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 - "$EXPLICIT_VAULT" "$PLUGIN_ROOT" <<'PY'
+# -I keeps modules of the current folder out: a cloned project may hold a json.py.
+# It ignores the PYTHON* variables too, so -B and the path are set here.
+python3 -I -B - "$EXPLICIT_VAULT" "$PLUGIN_ROOT" <<'PY'
 import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, sys.argv[2])
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import TransactionError, read_vault_regular
 

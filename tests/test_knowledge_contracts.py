@@ -622,7 +622,7 @@ class MainSkillTextTests(unittest.TestCase):
     def test_fold_suffix_command_separates_batches_with_equal_dates(self) -> None:
         skill = (ROOT / "skills/wiki-fold/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("fold-k{K}-from-{EARLIEST-DATE}-to-{LATEST-DATE}-n{COUNT}\n", skill)
-        code = re.search(r"python3 -c '([^']+)' \"\$HEADINGS_FILE\"", skill)
+        code = re.search(r"python3 -I -c '([^']+)' \"\$HEADINGS_FILE\"", skill)
         self.assertIsNotNone(code)
         with tempfile.TemporaryDirectory() as directory:
             headings = Path(directory) / "headings.txt"

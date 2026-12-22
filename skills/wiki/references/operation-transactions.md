@@ -56,11 +56,14 @@ quoted argument:
 python3 "$CORE" capture plan --vault "$VAULT" "$VAULT/$(cat "$PATH_FILE")"
 ```
 
+`-I` keeps Python from loading a file such as `json.py` from the current folder.
+Use it for every `python3 -c` of your own.
+
 Take the hashes of all targets from the bundle draft. This reads the paths in its
 `expected_hashes` and prints each hash, or `null` for a file that does not exist:
 
 ```bash
-python3 -c 'import hashlib, json, pathlib, sys
+python3 -I -c 'import hashlib, json, pathlib, sys
 bundle, vault = json.load(open(sys.argv[1], encoding="utf-8")), pathlib.Path(sys.argv[2])
 print(json.dumps({name: hashlib.sha256((vault / name).read_bytes()).hexdigest()
                   if (vault / name).is_file() else None

@@ -11,7 +11,7 @@ symlinks in every supplied path component. This includes macOS aliases such as
 `/tmp` and `/var`, so resolve the trusted temporary directory first:
 
 ```bash
-PROMPT_EVAL_DIR="$(python3 -c 'from pathlib import Path; import tempfile; print(Path(tempfile.gettempdir()).resolve())')"
+PROMPT_EVAL_DIR="$(python3 -I -c 'from pathlib import Path; import tempfile; print(Path(tempfile.gettempdir()).resolve())')"
 python3 scripts/evaluate-prompts.py packet > "$PROMPT_EVAL_DIR/prompt-packet.json"
 ```
 

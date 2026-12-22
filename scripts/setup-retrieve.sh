@@ -71,12 +71,18 @@ done
 WRITES=false
 if $APPLY || $ALLOW_EGRESS || $ALLOW_REMOTE_OLLAMA; then WRITES=true; fi
 
+# -I keeps modules of the current folder out: a cloned project may hold a json.py.
+# It ignores the PYTHON* variables too, so -B and the path are set here.
 set +e
-VAULT="$(PYTHONPATH="$PLUGIN_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 - "$VAULT_INPUT" "$PLUGIN_ROOT" "$WRITES" <<'PY'
+VAULT="$(python3 -I -B - "$VAULT_INPUT" "$PLUGIN_ROOT" "$WRITES" <<'PY'
 import sys
 from pathlib import Path
+
+sys.path.insert(0, sys.argv[2])
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.paths import VaultSelectionError, assert_write_selection, resolve_vault_root
 
+force_utf8_stdio()
 explicit = sys.argv[1] or None
 try:
     selection = resolve_vault_root(
@@ -160,7 +166,7 @@ if [ ! -d "$VAULT/.vault-meta/chunks" ]; then
 fi
 python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" build
 
-doc_count="$(python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" stats | python3 -c 'import json, sys; print(int(json.load(sys.stdin)["doc_count"]))')"
+doc_count="$(python3 "$PLUGIN_ROOT/scripts/bm25-index.py" --vault "$VAULT" stats | python3 -I -c 'import json, sys; print(int(json.load(sys.stdin)["doc_count"]))')"
 if [ "$doc_count" -eq 0 ]; then
   echo "Retrieval state built with 0 chunks (no indexable wiki pages yet)."
   exit 0

@@ -52,7 +52,7 @@ lines of your selected log entries, oldest first, to a temporary file with the
 host's file tool and add the result of this command to the ID as `-{HASH}`:
 
 ```bash
-python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read().strip()).hexdigest()[:8])' "$HEADINGS_FILE"
+python3 -I -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read().strip()).hexdigest()[:8])' "$HEADINGS_FILE"
 ```
 
 If that longer ID also exists, return a no-op. Replacing a fold requires an

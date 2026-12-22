@@ -70,6 +70,8 @@ problems. We wrote the fixes ourselves.
   file names the router suggests leave out `$`, backticks, `;`, `&`, quotes and
   round brackets. Pages you already have keep their names; the router says when a
   title already has a page under the older name.
+- Scripts and skill commands no longer load Python modules from the folder you work
+  in. A cloned project with a file such as `json.py` could run its own code.
 - Every script that writes derived data now refuses a vault that a project config
   selects outside that project, as the main command already did.
 - SECURITY.md lists the places where one session still reads outside text while it
