@@ -11,8 +11,9 @@ implementation record for older releases.
 
 A person now has to approve anything that costs money, sends text from your
 notes to another machine, deletes history or breaks a lock. This release also
-fixes hooks in GitHub Copilot CLI and on Windows, search in Turkish, and
-checkpoints after several saves, and it brings outside facts up to date.
+fixes search in Turkish and checkpoints after several saves, and it brings outside
+facts up to date. The hooks were changed for GitHub Copilot CLI and for Claude Code
+on Windows, but we have not run them in either one.
 
 **Your notes do not change.** Before you update, read "Changed: what you may have
 to do".
