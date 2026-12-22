@@ -98,6 +98,8 @@ agent that sets out to break it, because any program that runs with your rights 
 read the same key file. A hook or mod you installed yourself could answer prompts
 for you. Outside Claude Code, an agent whose shell has a real terminal could type the
 approval itself. And a yes without reading the plan is still a yes.
+Do not put `python3` or `bash` as a whole on the allow list of your AI tool: its own
+question before a command is what stops a command that dodges the gate.
 
 Every search that is reranked on a server on another machine needs its own approval.
 A plan holds the address of the server, so an approved run cannot reach another one.

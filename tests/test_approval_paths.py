@@ -158,6 +158,8 @@ class ApprovalPathTests(unittest.TestCase):
         self.seed_operations()
         outcome = self.assert_needs_person(("transaction", "prune", "--keep-last", "1", "--apply"))
         self.assertIn("permanently delete 2 finished transaction records", outcome["plan"]["summary"])
+        # The count comes before the names: a long line is cut at its end.
+        self.assertIn("deletes 2, oldest first: op-0, op-1", outcome["plan"]["summary"])
         self.assertIn("not in Git yet", outcome["plan"]["summary"])
         self.assertIn("op-0, op-1", outcome["plan"]["summary"])
         self.assertIn(str(self.vault), outcome["plan"]["summary"])

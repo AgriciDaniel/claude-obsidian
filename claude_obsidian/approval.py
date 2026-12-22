@@ -101,7 +101,7 @@ def require_person_for_deletion(
         vault=vault,
         items=len(names),
         details=[
-            f"deletes, oldest first: {shown}",
+            f"deletes {len(names)}, oldest first: {shown}",
             f"keeps the newest: {keep_last}",
             *([note] if note else []),
         ],
