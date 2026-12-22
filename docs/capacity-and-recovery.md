@@ -86,7 +86,8 @@ and multi-machine limits.
 
 `transaction prune --apply` and `capture queue prune --apply` delete records for
 good. `--force-stale-lock` can remove the lock of a writer that is still active.
-These commands never act on their own word. The first run changes nothing: it
+Start them with `python3 -I`, so that the approved run stays isolated from other
+Python code too. These commands never act on their own word. The first run changes nothing: it
 prints a plan and exits 3. For a deletion the plan shows the number of records and
 the names of the first six; for a lock it shows that lock. The approval covers the
 exact full list, also the names that are not shown. The command without `--apply`

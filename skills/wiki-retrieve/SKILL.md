@@ -66,7 +66,8 @@ approval. A request to build, query, or rerank does not approve either one, and
 neither does an API key or an answer in chat. There is no Claude CLI generation
 tier or ambient subprocess fallback.
 
-1. Run the script with the flag. It sends nothing, prints a plan as JSON, and
+1. Run the script as `python3 -I SCRIPT` with the flag; the approved run then stays
+   isolated from other Python code too. It sends nothing, prints a plan as JSON, and
    exits 3. When no page needs a request it finishes with exit 0 instead.
 2. Show the user the plan: provider, pages, requests, and highest cost.
 3. Run the `approval_gate.py run PLAN_ID` command it prints, alone and

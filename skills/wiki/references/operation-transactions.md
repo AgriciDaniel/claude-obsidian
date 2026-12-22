@@ -179,7 +179,8 @@ Windows or Git Bash (setup and troubleshooting: `$PRODUCT_ROOT/docs/windows-wsl.
   `transaction recover --force-stale-lock`; the same explicit override exists
   for `capture queue recover`. Do not automate either override.
 - That flag, `transaction prune --apply` and `capture queue prune --apply` print a
-  plan and exit 3 until a person approves it. Show the plan, then run the printed
+  plan and exit 3 until a person approves it. Start these commands with
+  `python3 -I "$CORE"`. Show the plan, then run the printed
   `approval_gate.py run PLAN_ID` command alone and unchanged. If it is refused,
   stop and pass on the printed `approve` command for the user's own terminal
   window; a `!` command does not work. Offer prune only when the user asks for it

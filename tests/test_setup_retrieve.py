@@ -140,8 +140,8 @@ class SetupRetrieveTests(unittest.TestCase):
                 # The printed commands must work for a path with spaces.
                 first, last = (shlex.split(step)[1:] for step in steps)
                 self.assertEqual(
-                    ["python3", str(ROOT / "scripts/contextual-prefix.py"), "--vault",
-                     str(vault.resolve()), "--all"], first[:5])
+                    ["python3", "-I", str(ROOT / "scripts/contextual-prefix.py"), "--vault",
+                     str(vault.resolve()), "--all"], first[:6])
                 self.assertEqual(
                     ["python3", str(ROOT / "scripts/bm25-index.py"), "--vault",
                      str(vault.resolve()), "build"], last)

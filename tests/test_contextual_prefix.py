@@ -2181,6 +2181,30 @@ def test_remote_ollama_run_needs_an_approved_plan():
         assert_eq("a local server needs no approval", 0, local.returncode)
 
 
+def test_isolated_plan_stays_isolated_in_the_approved_run():
+    """The documented ``python3 -I`` keeps code from PYTHONPATH out of both steps."""
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", "tiny:fixture") as server):
+        vault = _pages_vault(directory, [("A", "A", "Alpha.")])
+        script = GatedScript(folder, "contextual-prefix.py")
+        script.flags = ("-I",)
+        other = Path(folder) / "other-code"
+        other.mkdir()
+        (other / "json.py").write_text(
+            "import pathlib\npathlib.Path(__file__).with_name('loaded').touch()\nraise SystemExit(9)\n",
+            encoding="utf-8")
+        script.env["PYTHONPATH"] = str(other)
+        planned = script.run(
+            "--vault", str(vault), "--all", "--local-ollama", "--ollama-model", "tiny:fixture",
+            "--ollama-url", server.url.replace("127.0.0.1", "0.0.0.0"), "--allow-remote-ollama")
+        assert_eq("isolated plan step: exit 3", 3, planned.returncode)
+        plan = json.loads(planned.stdout)["plan_id"]
+        script.approve(plan)
+        assert_eq("isolated approved run succeeds", 0, script.run_plan(plan).returncode)
+        assert_eq("isolated approved run sent its request", 1, len(_generate_requests(server)))
+        assert_true("code from PYTHONPATH was not loaded", not (other / "loaded").exists())
+
+
 def test_approved_prefix_plan_runs_against_the_approved_server_only():
     """The address can come from OLLAMA_URL, which the printed run command lacks."""
     with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
@@ -2554,6 +2578,7 @@ def main():
     test_paid_prefixes_survive_free_runs_and_small_budgets()
     test_paid_run_refuses_early_and_respects_budgets()
     test_remote_ollama_run_needs_an_approved_plan()
+    test_isolated_plan_stays_isolated_in_the_approved_run()
     test_approved_prefix_plan_runs_against_the_approved_server_only()
     test_page_changed_after_the_approval_is_not_sent()
     print("\nAll contextual-prefix tests passed.")

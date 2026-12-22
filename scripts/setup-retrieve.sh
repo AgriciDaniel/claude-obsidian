@@ -123,10 +123,10 @@ print_approval_steps() {
   $REBUILD && extra=" --rebuild"
   echo "Run these commands in order:"
   if $ALLOW_EGRESS; then
-    printf '  1. python3 %s/contextual-prefix.py --vault %q --all --allow-egress%s\n' \
+    printf '  1. python3 -I %s/contextual-prefix.py --vault %q --all --allow-egress%s\n' \
       "$scripts" "$VAULT" "$extra"
   else
-    printf '  1. python3 %s/contextual-prefix.py --vault %q --all --local-ollama --ollama-model NAME:TAG --ollama-url URL --allow-remote-ollama%s\n' \
+    printf '  1. python3 -I %s/contextual-prefix.py --vault %q --all --local-ollama --ollama-model NAME:TAG --ollama-url URL --allow-remote-ollama%s\n' \
       "$scripts" "$VAULT" "$extra"
   fi
   echo "     It prints a plan and exits 3 with nothing sent. If no page needs a"

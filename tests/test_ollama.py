@@ -218,10 +218,11 @@ sys.exit(module.main(sys.argv[1:]) if NAME == "tiling-check.py" else module.main
             ), encoding="utf-8")
         self.env = {key: value for key, value in os.environ.items()
                     if key not in ("ANTHROPIC_API_KEY", "OLLAMA_URL", "APPROVAL_TICKET")}
+        self.flags = ()  # for the interpreter, such as ("-I",)
 
     def _start(self, script, *arguments):
         return subprocess.run(
-            [sys.executable, str(script), *arguments], env=self.env,
+            [sys.executable, *self.flags, str(script), *arguments], env=self.env,
             capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
         )
 

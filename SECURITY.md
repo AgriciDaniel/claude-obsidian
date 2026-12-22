@@ -100,7 +100,9 @@ The approval step stops a mistaken agent. It does not stop an agent that is told
 
 More limits: a hook or mod you installed yourself could answer prompts for you. A yes
 without reading the plan is still a yes. The plan covers the script file, not the
-modules it imports.
+modules it imports. Start these commands with `python3 -I`, as the skills say: the
+approved run is isolated only if the first run was. Without `-I`, both also load
+Python code from `PYTHONPATH` and from your user site folder.
 
 The hook looks at the text of a shell command, and at the path of each file write, to
 keep writes out of the approval folder. So it can also refuse a command that has

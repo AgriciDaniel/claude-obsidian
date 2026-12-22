@@ -75,7 +75,8 @@ Remote Ollama hosts are refused unless `--allow-remote-ollama` is supplied. Such
 a run sends page text to another machine, so the first run only prints a plan
 and exits 3, and a person has to approve it. See
 [Approval](prefix-providers.md#approval-of-paid-and-remote-runs). When every
-page is in the cache, the report is made without a request or an approval.
+page is in the cache, the report is made without a request or an approval. Start
+such a run with `python3 -I`.
 
 Every server must still prove cloud is disabled and the selected model is
 installed locally with a valid digest and nonempty metadata before any page text

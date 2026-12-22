@@ -171,7 +171,9 @@ the API.
 
 A run with `--allow-egress`, or with a remote Ollama server, takes two steps:
 
-1. Run `contextual-prefix.py` with the flags you want. It checks everything it
+1. Run `python3 -I scripts/contextual-prefix.py` with the flags you want. `-I` keeps
+   Python code from `PYTHONPATH` and your user site folder out of this run and of
+   the approved one. It checks everything it
    can, prints a plan as JSON and exits 3. Nothing was sent and the vault is
    unchanged. The plan names the server, the model, the vault folder, the number
    of requests and the highest cost. When no page needs a request, there is no
