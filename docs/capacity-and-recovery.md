@@ -87,7 +87,10 @@ and multi-machine limits.
 `transaction prune --apply` and `capture queue prune --apply` delete records for
 good. `--force-stale-lock` can remove the lock of a writer that is still active.
 These commands never act on their own word. The first run changes nothing: it
-prints a plan with the exact records or lock and exits 3. Then either
+prints a plan and exits 3. For a deletion the plan shows the number of records and
+the names of the first six; for a lock it shows that lock. The approval covers the
+exact full list, also the names that are not shown. The command without `--apply`
+gives the total and the oldest 50 names. Then either
 
 * in Claude Code with the plugin, the agent runs the printed
   `approval_gate.py run PLAN_ID` command and Claude Code asks you, or
