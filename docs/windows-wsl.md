@@ -48,6 +48,10 @@ work there without extra setup. On native Windows:
 Test it with `python3 --version` in the terminal where you start Claude Code.
 
 Without `python3` the hooks do nothing, and claude-obsidian cannot tell you so.
+
+The approval question works in the Bash tool. In the PowerShell tool the hook refuses
+the run and names the `approve` command for your own terminal window. After that the
+same command works there too.
 The approval question also needs Git Bash, because it watches the Bash tool and
 not the PowerShell tool. Then this happens:
 

@@ -67,9 +67,9 @@ problems. We wrote the fixes ourselves.
 
 - One gate for paid, remote and deleting actions (`scripts/approval_gate.py`). An
   approval covers one exact plan, works once and ends 15 minutes after the plan
-  was made. It comes from
-  Claude Code's own prompt or from an `approve` command in your own terminal
-  window. SECURITY.md says what it does not stop.
+  was made. It comes from Claude Code's own prompt or from an `approve` command in
+  your own terminal window. It stops an agent that makes a mistake, not one that is
+  told to get past it. SECURITY.md says what to keep off your allow list.
 - Web pages are read by a new agent, `source-reader`, that has web tools only. The
   `verifier` agent has no shell any more.
 - Titles and web addresses from sources no longer go into a shell command. The

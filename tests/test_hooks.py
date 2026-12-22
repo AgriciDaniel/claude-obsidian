@@ -89,15 +89,18 @@ def _hook_shells() -> list[list[str]]:
 def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_in() -> None:
     config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
     groups = config["hooks"]["PreToolUse"]
-    assert [group["matcher"] for group in groups] == ["Bash"]
-    handlers = groups[0]["hooks"]
-    assert [handler["if"] for handler in handlers] == [
-        "Bash(*approval_gate*)", "Bash(*skill-approvals*)", "Bash(*--plan*)", "Bash(*APPROVAL_TICKET=*)"
+    assert [group["matcher"] for group in groups] == ["Bash|PowerShell", "Write|Edit|MultiEdit|NotebookEdit"]
+    shells, files = (group["hooks"] for group in groups)
+    assert [handler["if"] for handler in shells] == [
+        "Bash(*approval_gate*)", "Bash(*skill-approvals*)", "Bash(*--plan*)", "Bash(*APPROVAL_TICKET=*)",
+        "PowerShell(*approval_gate*)", "PowerShell(*skill-approvals*)", "PowerShell(*--plan*)",
+        "PowerShell(*APPROVAL_TICKET*)",
     ]
-    for handler in handlers:
+    assert len(files) == 1 and "if" not in files[0]  # an "if" compares text and would miss a link
+    for handler in shells + files:
         # Copilot CLI ignores args, if and onFailure, and denies a tool call
         # when a PreToolUse hook exits non-zero. So: one string, always exit 0.
-        assert set(handler) == {"type", "if", "command", "timeout", "onFailure"}
+        assert set(handler) - {"if"} == {"type", "command", "timeout", "onFailure"}
         assert handler["onFailure"] == "continue"
         # The shared form, the same in every plugin that ships the gate.
         assert handler["command"] == (
@@ -106,12 +109,15 @@ def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_i
     command = _hook_command("PreToolUse")
     gate = ROOT / "scripts/approval_gate.py"
 
-    def run(shell: list[str], tool_command: str, root: str | None = str(ROOT), line: str = command) -> str:
+    def run(shell: list[str], tool_command: str, root: str | None = str(ROOT), line: str = command,
+            write: str | None = None) -> str:
         env = {key: value for key, value in os.environ.items() if key != "CLAUDE_PLUGIN_ROOT"}
         if root is not None:
             env["CLAUDE_PLUGIN_ROOT"] = root
         event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default",
                  "cwd": str(ROOT), "tool_input": {"command": tool_command, "run_in_background": False}}
+        if write is not None:
+            event |= {"tool_name": "Write", "tool_input": {"file_path": write, "content": "x"}}
         if "-Command" in shell:
             # Claude Code rewrites its placeholders to this form for PowerShell.
             line = line.replace("${CLAUDE_PLUGIN_ROOT}", "${env:CLAUDE_PLUGIN_ROOT}")
@@ -132,6 +138,10 @@ def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_i
         ):
             decision = json.loads(run(shell, refused))["hookSpecificOutput"]
             assert decision["permissionDecision"] == "deny", decision
+        assert run(shell, "", write=str(ROOT / "wiki/Note.md")) == ""
+        state = Path.home() / ".local/state/skill-approvals/tickets/x"
+        decision = json.loads(run(shell, "", write=str(state)))["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny", decision
 
 
 def _hook_command(event: str) -> str:

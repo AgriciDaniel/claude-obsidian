@@ -73,9 +73,9 @@ secrets out of the session.
 
 ## Approval gate
 
-These actions run only after a person approved one exact plan. The check is in the
-script itself, so a differently written command or a wrapper script does not get
-around it:
+These actions run only with an approval of one exact plan. The check is in the
+script itself and not only in a hook, so a mistaken agent that writes the command
+differently, or puts it in a wrapper script, still finds no approval:
 
 | Action | Command |
 |---|---|
@@ -85,25 +85,28 @@ around it:
 | Removing a write lock by force | `--force-stale-lock` of `transaction recover` and `capture queue recover` |
 
 The first run changes and sends nothing, prints the plan and exits 3. In Claude
-Code the plugin's `PreToolUse` hook then shows you the permission prompt. In bypass
-mode, in `dontAsk` mode, with `claude -p` and in other AI tools you run the printed
-`approve` command in your own terminal window. A flag, an environment variable or
+Code the plugin's `PreToolUse` hook then asks for the permission prompt, which starts
+with the cost, the number of items and the command; names and details stand in
+quotes. In bypass mode, in `dontAsk` mode, with `claude -p`, for the PowerShell tool
+and in other AI tools the hook gives no approval, and you run the printed `approve`
+command in your own terminal window. A flag, an environment variable or
 an answer in chat does not count. An approval works once, ends 15 minutes after
-the plan was made, and does not count when the pages, the price limit, the records or the lock changed.
+the plan was made, and does not count when the pages, the price limit, the records,
+the lock or the script file changed.
 `scripts/approval_gate.py` does this, and keeps its key, plans and tickets in
 `~/.local/state/skill-approvals`.
 
-Limits: the gate stops a mistaken or misled agent. It does not stop malware, or an
-agent that sets out to break it, because any program that runs with your rights can
-read the same key file. A hook or mod you installed yourself could answer prompts
-for you. Outside Claude Code, an agent whose shell has a real terminal could type the
-approval itself. And a yes without reading the plan is still a yes.
-The hook reads the text of a command, so it can also refuse one that has nothing to
-do with this plugin: any Bash command, in any project, that contains
+The approval step stops a mistaken agent. It does not stop an agent that is told to get past it. Every program that runs with your user rights, and so every command an agent may run without asking you, could start the approval hook itself, read the approval key in `~/.local/state/skill-approvals`, or open a terminal of its own and approve there. This matters in bypass mode, in auto mode, and when you have allowed `python3`, `bash`, `script` or reading files in that folder in general. So do not put those on your allow list, read the prompt before you say yes, and use bypass mode only where a paid, public or deleting action could do no harm.
+
+More limits: a hook or mod you installed yourself could answer prompts for you. A yes
+without reading the plan is still a yes. The plan covers the script file, not the
+modules it imports.
+
+The hook looks at the text of a shell command, and at the path of each file write, to
+keep writes out of the approval folder. So it can also refuse a command that has
+nothing to do with this plugin: any shell command, in any project, that contains
 `skill-approvals` or `APPROVAL_TICKET=`, or `approval_gate` together with the word
 `approve`. Run such a command in your own terminal window.
-Do not put `python3` or `bash` as a whole on the allow list of your AI tool: its own
-question before a command is what stops a command that dodges the gate.
 
 Every search that is reranked on a server on another machine needs its own approval.
 A plan holds the address of the server, so an approved run cannot reach another one.

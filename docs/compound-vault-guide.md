@@ -130,8 +130,8 @@ Embedding cache entries are scoped to the verified model digest.
 
 Paid contextual prefixes require `--allow-egress` and a person's approval of the
 printed plan. Prefixes and duplicate checks on a remote Ollama server require
-`--allow-remote-ollama` and the same approval. Reranking one search on a remote
-server needs only the flag. Nothing is inferred from an environment variable
+`--allow-remote-ollama` and the same approval, and so does each search that is
+reranked there. Nothing is inferred from an environment variable
 alone. See [prefix-providers.md](prefix-providers.md).
 
 ## Evidence

@@ -252,7 +252,7 @@ The plugin has no server, no background process and no telemetry. This is everyt
 |---|---|---|
 | **Hook** `SessionStart` | Tells you when an earlier write was interrupted. Can also load your recent context | The warning: only inside a vault. The context: only if you set `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1` |
 | **Hook** `Stop` | Tells you when a write needs recovery | Only when there is something to say |
-| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Reads only commands that name `approval_gate`, `skill-approvals`, `--plan` or `APPROVAL_TICKET=`, also from other tools. It asks only about this plugin's plans |
+| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Reads only shell commands that name `approval_gate`, `skill-approvals`, `--plan` or `APPROVAL_TICKET=`, and the path of each file write, to keep writes out of the approval folder. It asks only about this plugin's plans |
 | **Host** `api.anthropic.com` | Writes short context lines that improve search. **Costs money** | Only with `--allow-egress`, your own `ANTHROPIC_API_KEY`, and your yes to a plan that names the highest cost |
 | **Host** your Ollama server | The same context lines, reranking and duplicate checks, free | Only when you turn it on. A server on another machine needs its own flag |
 
@@ -268,7 +268,7 @@ Claude itself, the web tools of your AI tool, and extras you install, such as De
 | **Publish.** Nothing here pushes or publishes. A Git checkpoint is a local commit you ask for | `claude_obsidian/checkpoint.py` |
 | **Secrets.** Links with a known password or key field are refused, and so is a release archive that contains one | `claude_obsidian/url_safety.py` and `claude_obsidian/release.py` |
 
-Your yes counts for one plan, once, and ends 15 minutes after the plan was made. You give it in Claude Code's own prompt, or with an `approve` command in your own terminal window. Open plans are kept in `~/.local/state/skill-approvals`. The gate stops an AI that is mistaken or misled. It cannot stop malware that already runs as you. [SECURITY.md](SECURITY.md) has the limits.
+Your yes counts for one plan, once, and ends 15 minutes after the plan was made. You give it in Claude Code's own prompt, or with an `approve` command in your own terminal window. Open plans are kept in `~/.local/state/skill-approvals`. The gate stops an AI that makes a mistake. It does not stop one that is told to get past it, or malware that already runs as you. [SECURITY.md](SECURITY.md) has the limits, and what not to put on your allow list.
 
 **Updates.** Claude Code does not update plugins from this marketplace on its own unless you turn that on. To update, run:
 

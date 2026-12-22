@@ -204,7 +204,8 @@ Plans and approvals are kept in `~/.local/state/skill-approvals` for up to two
 days. They hold the vault path, options and hashes, for a search also the query,
 but no page text and no key.
 A process with your user rights can read that folder, so this protects against a
-mistaken agent, not against malware.
+mistaken agent, not against one that is told to get past it, and not against malware.
+See [SECURITY.md](../SECURITY.md#approval-gate).
 
 `setup-retrieve.sh --apply` does not run such a build, because the approval comes
 in the middle. It exits 2 and prints the commands in order: the prefix script,
