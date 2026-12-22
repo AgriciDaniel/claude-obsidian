@@ -151,7 +151,7 @@ def log_build_command():
     log(
         "  Build chunks and index with: bash "
         f"{shlex.quote(str(SCRIPTS_DIR / 'setup-retrieve.sh'))} "
-        f"--vault {shlex.quote(str(VAULT_ROOT))} --no-llm --apply"
+        f"--vault {shlex.quote(str(VAULT_ROOT))} --apply"
     )
     log("  Until built, fall back to the standard vault query/text-search path.")
 

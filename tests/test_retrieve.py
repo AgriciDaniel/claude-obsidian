@@ -1097,7 +1097,7 @@ def test_retrieve_exits_10_without_index():
         )
         assert_true(
             "missing index names the command that builds, not the preview",
-            f"setup-retrieve.sh --vault {shlex.quote(str(sandbox.resolve()))} --no-llm --apply"
+            f"setup-retrieve.sh --vault {shlex.quote(str(sandbox.resolve()))} --apply"
             in result.stderr,
             hint=result.stderr,
         )

@@ -1626,6 +1626,12 @@ def authorize_provider_run(args, pages):
             details.append("connection: http, not encrypted")
         if not args.plan:
             keep_server_in_plan(url)
+    if approval.over_budget:
+        left_out = sorted(approval.over_budget)
+        shown = ", ".join(left_out[:10])
+        if len(left_out) > 10:
+            shown += f" and {len(left_out) - 10} more"
+        details.append(f"{len(left_out)} pages over the budget are left out: {shown}")
     approval_gate.gate_or_exit(
         args.plan,
         app="claude-obsidian",
@@ -1685,6 +1691,7 @@ def process_page(
     page_body_hash, chunk_dir, chunks = page.page_body_hash, page.chunk_dir, page.chunks
     tier, prefix_profile, page_rel = page.tier, page.prefix_profile, page.page_rel
     planned, active_paths, skipped = page.planned, page.active_paths, page.skipped
+    kept_model = 0
     progress = (progress_label + " ") if progress_label else ""
     # Where each chunk's prefix comes from, for the summary of the whole run.
     model_prefixes = 0 if tier == "synthetic" else skipped
@@ -1720,6 +1727,7 @@ def process_page(
             "model_prefixes": 0,
             "synthetic_reasons": synthetic_reasons,
             "other_digest": 0,
+            "kept_model": 0,
         }
 
     log(
@@ -1784,6 +1792,15 @@ def process_page(
     # Keep provider requests sequential and bounded. Fresh request envelopes
     # are shared within a page so its system and page blocks remain stable.
     for idx, raw, body_hash, chunk_path in planned:
+        # A model made this prefix for exactly this text, maybe for money. Only a
+        # new model prefix or --no-llm replaces it, never a synthetic fallback.
+        has_model_prefix = not force_synthetic and chunk_record_matches(
+            chunk_path, page_rel, address, idx, raw, body_hash, page_body_hash,
+            meta_fd=meta_fd,
+        )
+        if has_model_prefix and effective_tier == "synthetic":
+            kept_model += 1
+            continue
         if peek:
             log(f"   would write {chunk_path.name} ({len(raw)} chars)")
             continue
@@ -1803,6 +1820,9 @@ def process_page(
             if prefix is None:
                 prefix = synthetic_prefix(fm, content, raw)
                 prefix_source = "synthetic"
+        if has_model_prefix and prefix_source == "synthetic":
+            kept_model += 1
+            continue
         prefix = (prefix or "").strip()
         if prefix_source == "synthetic":
             prefix = prefix[:CONTEXT_PREFIX_MAX_CHARS].rstrip()
@@ -1872,6 +1892,8 @@ def process_page(
             _record_chunk_written(chunk_index, chunk_path, page_rel)
         for stale_path in stale_paths:
             _record_chunk_removed(chunk_index, stale_path, page_rel)
+    skipped += kept_model
+    model_prefixes += kept_model
     log(
         f"   wrote={len(written)}  skipped(unchanged)={skipped}  removed(stale)={removed}"
     )
@@ -1885,6 +1907,7 @@ def process_page(
         "model_prefixes": model_prefixes,
         "synthetic_reasons": synthetic_reasons,
         "other_digest": page.other_digest,
+        "kept_model": kept_model,
     }
 
 
@@ -1954,6 +1977,7 @@ def process_selection(args, pages, *, root_fd=None, meta_fd=None, approval=None)
     total_removed = 0
     model_prefixes = 0
     other_digest = 0
+    kept_model = 0
     synthetic_reasons = Counter()
     active_paths = set()
     chunk_index = build_chunk_page_index(meta_fd=meta_fd)
@@ -1978,6 +2002,7 @@ def process_selection(args, pages, *, root_fd=None, meta_fd=None, approval=None)
         model_prefixes += result["model_prefixes"]
         synthetic_reasons.update(result["synthetic_reasons"])
         other_digest += result["other_digest"]
+        kept_model += result["kept_model"]
         total_written += len(result["written"])
         total_skipped += result["skipped"]
         total_removed += result["removed"]
@@ -2005,6 +2030,11 @@ def process_selection(args, pages, *, root_fd=None, meta_fd=None, approval=None)
         )
         if fell_back:
             log("Run contextual-prefix.py again to retry the chunks that fell back.")
+    if kept_model:
+        log(
+            f"{kept_model} prefixes from a model were kept, because this run made none for "
+            "that text; use --no-llm to replace them with synthetic ones."
+        )
     if other_digest:
         log(
             f"{other_digest} prefixes come from another build of this model and were kept; "

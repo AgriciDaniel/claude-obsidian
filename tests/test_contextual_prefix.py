@@ -2079,6 +2079,42 @@ def test_paid_run_needs_one_approved_plan():
         assert_eq("used plan and empty run send nothing", total, len(server.requests))
 
 
+def test_paid_prefixes_survive_free_runs_and_small_budgets():
+    """Getting a paid prefix back costs money again, so only --no-llm drops one."""
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeAnthropicServer() as server):
+        vault = _pages_vault(directory, [(name, name, f"Body {name}.") for name in "ABC"])
+        script = _paid_script(folder, server)
+        script.env["ANTHROPIC_API_KEY"] = "fixture-not-a-key"
+        paid, free = {"anthropic-api"}, {"synthetic"}
+        arguments = ("--vault", str(vault), "--all", "--allow-egress")
+        plan = json.loads(script.run(*arguments).stdout)
+        script.approve(plan["plan_id"])
+        script.run_plan(plan["plan_id"])
+        assert_eq("three paid prefixes", {"A": paid, "B": paid, "C": paid}, _sources(vault))
+        before = tree_bytes(vault)
+        for extra in (("--peek",), (), ("--rebuild",)):
+            kept = script.run("--vault", str(vault), "--all", *extra)
+            assert_eq(f"free run {extra}: exit 0", 0, kept.returncode)
+            assert_eq(f"free run {extra}: no paid prefix is replaced", before, tree_bytes(vault))
+            assert_true(f"free run {extra}: says so", "3 prefixes from a model were kept" in kept.stderr)
+
+        small = json.loads(script.run(*arguments, "--rebuild", "--provider-max-requests", "2").stdout)
+        detail = [line for line in small["plan"]["details"] if "over the budget" in line]
+        assert_eq("the plan names the page it leaves out", 1, len(detail))
+        assert_true("the plan names wiki/C.md", "wiki/C.md" in detail[0])
+        script.approve(small["plan_id"])
+        assert_eq("small rebuild: exit 0", 0, script.run_plan(small["plan_id"]).returncode)
+        assert_eq("small rebuild: two new requests", 5, len(server.requests))
+        assert_eq("small rebuild: the third prefix stays paid", {"A": paid, "B": paid, "C": paid}, _sources(vault))
+
+        (vault / "wiki/B.md").write_text("---\ntitle: B\n---\nNew body.\n", encoding="utf-8")
+        script.run("--vault", str(vault), "--all")
+        assert_eq("a changed page gets a new prefix", {"A": paid, "B": free, "C": paid}, _sources(vault))
+        script.run("--vault", str(vault), "--all", "--no-llm")
+        assert_eq("--no-llm replaces them all", {"A": free, "B": free, "C": free}, _sources(vault))
+
+
 def test_paid_run_refuses_early_and_respects_budgets():
     with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
           FakeAnthropicServer() as server):
@@ -2508,6 +2544,7 @@ def main():
     test_summary_of_a_synthetic_run_and_help()
     test_request_cost_limit_uses_the_right_prices()
     test_paid_run_needs_one_approved_plan()
+    test_paid_prefixes_survive_free_runs_and_small_budgets()
     test_paid_run_refuses_early_and_respects_budgets()
     test_remote_ollama_run_needs_an_approved_plan()
     test_approved_prefix_plan_runs_against_the_approved_server_only()

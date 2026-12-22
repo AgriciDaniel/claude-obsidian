@@ -5,6 +5,11 @@ to keep a build deterministic and provider-free. Selecting a provider changes
 derived caches only, and requires an explicit build. Canonical pages remain
 unchanged.
 
+A prefix that a model made stays as long as its page and chunk are unchanged. A
+run without a model, a failed request or a page over the budget never replaces it
+with a synthetic one. Only a new model prefix or `--no-llm` does. An approval plan
+names the pages that its budget leaves out.
+
 ## An installed local Ollama model
 
 Pass `--local-ollama --ollama-model name:tag` to contextual-prefix.py. The

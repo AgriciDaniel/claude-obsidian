@@ -40,14 +40,16 @@ test -f "$PREFIX" && test -f "$BM25" && test -f "$RETRIEVE" && test -f "$RERANK"
 Preview first, then build synthetic prefixes without network egress:
 
 ```bash
-python3 "$PREFIX" --vault "$VAULT" --all --no-llm --peek
-python3 "$PREFIX" --vault "$VAULT" --all --no-llm
+python3 "$PREFIX" --vault "$VAULT" --all --peek
+python3 "$PREFIX" --vault "$VAULT" --all
 python3 "$BM25" --vault "$VAULT" build
 python3 "$RETRIEVE" --vault "$VAULT" "wiki" --top 1 --no-rerank --explain
 ```
 
 Chunk and index files are disposable runtime state. Incremental prefixing skips
 records whose chunk hashes, page hashes and provider/model profile still match.
+Prefixes that a model made stay while their text is unchanged; `--no-llm` replaces
+them, so use it only when the user asks for that.
 Legacy records without that profile regenerate on an explicit build. A complete scan removes
 surplus records for deleted pages, and the prefixer invalidates the BM25 index
 before changing its chunk set so a mixed stale index is not served.

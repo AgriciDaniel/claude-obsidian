@@ -1327,7 +1327,7 @@ def test_missing_index_names_the_command_that_builds():
         stderr = unicodedata.normalize("NFC", result.stderr.decode("utf-8"))
         assert_eq("missing index exits 3", bm25.EXIT_INDEX_MISSING, result.returncode)
         assert_true("command applies the build", "setup-retrieve.sh" in stderr and "--apply" in stderr)
-        assert_true("command keeps the vault path", "vault İkinci' --no-llm" in stderr)
+        assert_true("command keeps the vault path", "vault İkinci' --apply" in stderr)
 
 
 def test_help_documents_exit_codes():

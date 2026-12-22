@@ -784,7 +784,7 @@ def load_index():
         log(
             "  Build chunks and index with: bash "
             f"{shlex.quote(str(PLUGIN_ROOT / 'scripts' / 'setup-retrieve.sh'))} "
-            f"--vault {shlex.quote(str(VAULT_ROOT))} --no-llm --apply"
+            f"--vault {shlex.quote(str(VAULT_ROOT))} --apply"
         )
         sys.exit(EXIT_INDEX_MISSING)
     try:

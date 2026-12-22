@@ -33,6 +33,9 @@ problems. We wrote the fixes ourselves.
   server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
   too. For a remote server, `rerank.py` reads candidates from a file, not stdin. `setup-retrieve.sh --apply` with
   one of these flags changes nothing and prints the commands to run in order.
+- **Paid prefixes stay.** A free refresh or a small budget no longer replaces a
+  prefix that a model made for unchanged text. `--no-llm` still does. The plan
+  names the pages that its budget leaves out.
 - **Pruning and forced locks need an approval.** `transaction prune --apply`,
   `capture queue prune --apply` and `--force-stale-lock` do the same. A scheduled
   job that prunes stops working; run it by hand.
