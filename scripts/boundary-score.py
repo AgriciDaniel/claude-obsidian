@@ -36,7 +36,7 @@ Usage:
 
 Exit codes:
   0  success
-  2  usage error
+  2  usage error, or --page names no scoreable page
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ MAX_BODY_BYTES = 256 * 1024
 # code blocks (4+ spaces) are NOT filtered; in Obsidian usage, indented
 # bullets commonly contain wikilinks and should count as edges.
 
-FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
+FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 TYPE_RE = re.compile(r"^type:\s*(\S+)", re.MULTILINE)
 UPDATED_RE = re.compile(r"^updated:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", re.MULTILINE)
 CREATED_RE = re.compile(r"^created:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", re.MULTILINE)
@@ -336,7 +336,11 @@ def run(top: int, want_json: bool, include_zero: bool, page_filter: str | None) 
 
 def main(argv: list[str]) -> int:
     force_utf8_stdio()
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(
+        description="Rank wiki pages that link out more than they are linked to.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     p.add_argument("--vault", help="Explicit vault root")
     p.add_argument("--top", type=int, default=DEFAULT_TOP)
     p.add_argument("--json", action="store_true")

@@ -12,6 +12,7 @@ Usage:
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,46 @@ def test_frontmatter_fields():
     assert_eq("updated", "2026-04-20", fm.get("updated"))
     assert_eq("created", "2026-04-01", fm.get("created"))
     assert_eq("body", "# Hello\n", body)
+
+
+def test_windows_line_endings_score_like_unix_ones():
+    from datetime import date
+
+    scores = {}
+    for label, newline in (("LF", "\n"), ("CRLF", "\r\n")):
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory)
+            (vault / ".obsidian").mkdir()
+            (vault / "wiki").mkdir()
+            hub = (f"---\ntype: concept\ntitle: \"Hub Page\"\nupdated: {date.today()}\n"
+                   "---\n[[A]] and [[B]]\n")
+            meta = "---\ntype: meta\n---\n[[A]]\n"
+            for name, text in (("Hub", hub), ("A", "a\n"), ("B", "b\n"), ("Board", meta)):
+                (vault / "wiki" / f"{name}.md").write_bytes(
+                    text.replace("\n", newline).encode("utf-8")
+                )
+            result = subprocess.run(
+                [sys.executable, str(HELPER), "--vault", str(vault), "--json"],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert_eq(f"{label} exits 0", 0, result.returncode)
+            report = json.loads(result.stdout)
+            top = report["results"][0]
+            scores[label] = (report["page_count_scoreable"], top["title"], top["score"])
+    assert_eq("LF score", (3, "Hub Page", 2.0), scores["LF"])
+    assert_eq("CRLF scores like LF", scores["LF"], scores["CRLF"])
+
+
+def test_help_documents_exit_codes():
+    for script, codes in (("boundary-score.py", (0, 2)),):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq(f"{script} --help exits 0", 0, result.returncode)
+        section = result.stdout.partition("Exit codes:")[2]
+        listed = tuple(int(code) for code in re.findall(r"^  (\d+)[: ]", section, re.M))
+        assert_eq(f"{script} --help lists its exit codes", codes, listed)
 
 
 def test_recency_weight_bounds():
@@ -364,6 +405,8 @@ if __name__ == "__main__":
     try:
         test_collect_pages_rejects_symlinked_subdirectory()
         test_frontmatter_fields()
+        test_windows_line_endings_score_like_unix_ones()
+        test_help_documents_exit_codes()
         test_recency_weight_bounds()
         test_wikilink_extraction_basic()
         test_wikilink_code_block_skipped()
