@@ -1,0 +1,181 @@
+area	request	expected	set
+wiki	Set up a new Obsidian vault for my woodworking notes in ~/notes/wood	wiki	tuning
+wiki	I already have a folder of Obsidian notes. Bring it under this system without touching my notes	wiki	held-out
+wiki	/wiki	wiki	tuning
+wiki	Scaffold a second brain for my PhD reading	wiki	held-out
+wiki	I have two vaults. Make this project use the work one by default	wiki	tuning
+wiki	Which of your wiki tools should I use to get started with a pile of notes?	wiki	tuning
+wiki	Create a knowledge base I can keep adding to over the years	wiki	held-out
+wiki	Make my other code repos able to use the same vault	wiki	tuning
+wiki	Is my vault set up properly for this plugin, or do I still need to initialize it?	wiki	held-out
+wiki	Start a persistent wiki for the team handbook in an empty folder	wiki	tuning
+wiki	Create a GitHub wiki page for this repo's install steps	none	tuning
+wiki	Unlock my password vault and get the staging login	none	held-out
+wiki	Set up a Notion workspace for my team	none	tuning
+wiki	What did Karpathy mean by an LLM wiki?	none	held-out
+wiki	Install the Dataview community plugin for me	none	tuning
+wiki	Change my vault to use the PARA method	wiki-mode	tuning
+wiki	My Obsidian app crashes when it starts on Fedora, help me debug it	none	held-out
+wiki	Scaffold a new Astro site with a blog	none	tuning
+wiki	What does my wiki say about dovetail joints?	wiki-query	held-out
+wiki	Set up HashiCorp Vault in the dev cluster	none	tuning
+save	Save that answer to my vault	save	tuning
+save	/save just the decision about SQLite	save	held-out
+save	That comparison you just gave me is great, keep it in the wiki	save	tuning
+save	File this conversation as a session note	save	held-out
+save	Preserve the conclusion we reached on pricing in my second brain	save	tuning
+save	Write down what we just decided so I can find it in Obsidian later	save	tuning
+save	Keep this insight, not the whole chat	save	held-out
+save	Add a note to my vault with the summary you just wrote	save	tuning
+save	Can you store your last explanation as a question page in the wiki?	save	held-out
+save	Log the three takeaways from this chat in my vault	save	tuning
+save	Save the changes to config.yaml	none	tuning
+save	Save this PDF from my inbox folder into the wiki with its claims	wiki-ingest	held-out
+save	How can I save money on my AWS bill?	none	tuning
+save	Commit and push my work	none	held-out
+save	Save https://example.org/post into my knowledge base	wiki-ingest	tuning
+save	Remember that I prefer tabs over spaces	none	tuning
+save	Export this table as a CSV on my desktop	none	held-out
+save	Roll up the last 16 log entries into one page and save it	wiki-fold	tuning
+save	Save my place in this book, I am on page 112	none	held-out
+save	Write a commit message that sums up this session	none	tuning
+wiki-ingest	Ingest inbox/meeting-2026-11-03.md	wiki-ingest	tuning
+wiki-ingest	Process this source and file it: [pasted article text]	wiki-ingest	held-out
+wiki-ingest	I dropped five papers in .raw, please work through them	wiki-ingest	tuning
+wiki-ingest	Read this transcript in my inbox and add what matters to the vault, with sources	wiki-ingest	held-out
+wiki-ingest	Batch ingest these three sources	wiki-ingest	tuning
+wiki-ingest	Add this article to my wiki and track its claims: https://example.org/battery-study	wiki-ingest	tuning
+wiki-ingest	Here is the text of a vendor report. Pull the claims into my knowledge base and flag anything that contradicts what is there	wiki-ingest	held-out
+wiki-ingest	There is a new file in the vault inbox, take it in	wiki-ingest	tuning
+wiki-ingest	Turn the interview notes I put in inbox/ into linked pages	wiki-ingest	held-out
+wiki-ingest	The report in .raw changed since last time, bring the wiki up to date with it	wiki-ingest	tuning
+wiki-ingest	Summarize this PDF for me, no need to keep it	none	tuning
+wiki-ingest	Build an ingestion pipeline from Kafka to Postgres	none	held-out
+wiki-ingest	Save the answer you just gave me	save	tuning
+wiki-ingest	Clean the ads and menus off this page so I can read it as Markdown	defuddle	held-out
+wiki-ingest	Find everything published on solid state batteries this year and write it up in my wiki	autoresearch	tuning
+wiki-ingest	Import this CSV into pandas and plot it	none	tuning
+wiki-ingest	Read README.md and tell me how to run the tests	none	held-out
+wiki-ingest	What sources do I already have in the vault on batteries?	wiki-query	tuning
+wiki-ingest	My ingest job in Airflow failed last night, look at the traceback	none	held-out
+wiki-ingest	Rebuild the search index after the new pages	wiki-retrieve	tuning
+wiki-query	What does my wiki say about cold brew ratios?	wiki-query	tuning
+wiki-query	query deep: which backup policy did we settle on?	wiki-query	held-out
+wiki-query	Based on the wiki, who owns the billing service?	wiki-query	tuning
+wiki-query	Search my vault for anything on tax deadlines and answer from that only	wiki-query	held-out
+wiki-query	Do my notes disagree with each other about the launch date?	wiki-query	tuning
+wiki-query	Summarize what the vault has on Project Heron	wiki-query	tuning
+wiki-query	Quick one from the wiki: which port does the relay use?	wiki-query	held-out
+wiki-query	According to my second brain, why did we drop Redis?	wiki-query	tuning
+wiki-query	Find the page in my wiki where I compared the two cameras and tell me which one won	wiki-query	held-out
+wiki-query	How sure are we about the 40 percent figure in my vault, and where did it come from?	wiki-query	tuning
+wiki-query	What is the capital of Mongolia?	none	tuning
+wiki-query	Write a SQL query that lists orders from last month	none	held-out
+wiki-query	Search the web for the newest Raspberry Pi price	none	tuning
+wiki-query	Find where the retry logic lives in this codebase	none	held-out
+wiki-query	Why does my BM25 index return no chunks for a page I know exists?	wiki-retrieve	tuning
+wiki-query	List the backlinks of one note through the Obsidian command line	wiki-cli	tuning
+wiki-query	What does Wikipedia say about the Peace of Westphalia?	none	held-out
+wiki-query	Explain how Obsidian block references are written	obsidian-markdown	tuning
+wiki-query	Which links in my wiki are broken?	wiki-lint	held-out
+wiki-query	Optimize this slow GraphQL query	none	tuning
+wiki-lint	Lint the wiki	wiki-lint	tuning
+wiki-lint	Find dead links in my vault	wiki-lint	held-out
+wiki-lint	Which notes are orphans?	wiki-lint	tuning
+wiki-lint	Give my vault a health check, do not change anything	wiki-lint	held-out
+wiki-lint	Are any pages missing their frontmatter?	wiki-lint	tuning
+wiki-lint	Audit the provenance ledgers in my wiki	wiki-lint	tuning
+wiki-lint	Is my index out of date compared with the pages that exist?	wiki-lint	held-out
+wiki-lint	Something feels off in my second brain, check the structure for problems	wiki-lint	tuning
+wiki-lint	Do I have empty sections or half finished pages in the vault?	wiki-lint	held-out
+wiki-lint	Check that every wikilink in my notes points to something	wiki-lint	tuning
+wiki-lint	Lint this TypeScript project and fix the errors	none	tuning
+wiki-lint	Check my website for broken links	none	held-out
+wiki-lint	Is it wise to merge my work and home vaults? Walk through the tradeoffs properly	think	tuning
+wiki-lint	Run ruff on the scripts folder	none	held-out
+wiki-lint	Is this Mermaid block valid inside an Obsidian note?	obsidian-markdown	tuning
+wiki-lint	Do a health check on the production server	none	tuning
+wiki-lint	Proofread this blog post for typos	none	held-out
+wiki-lint	Which boards in my vault have arrows that point at nothing?	canvas	tuning
+wiki-lint	Audit package.json for vulnerable packages	none	held-out
+wiki-lint	Measure how good my vault search is with a set of test queries	wiki-retrieve	tuning
+extensions	Research the history of tea trade routes and build a wiki section on it	autoresearch	tuning
+extensions	Go deep on heat pump efficiency, use the web, and give me a cited dossier	autoresearch	held-out
+extensions	/autoresearch zero knowledge proofs, two rounds at most	autoresearch	tuning
+extensions	Investigate why this unit test is flaky	none	held-out
+extensions	Put my three concept notes on a board with arrows between them	canvas	tuning
+extensions	Add this screenshot from the vault to my research canvas	canvas	tuning
+extensions	Draw a circle on an HTML canvas element with JavaScript	none	held-out
+extensions	Strip the clutter from this web page and give me clean Markdown	defuddle	tuning
+extensions	Use defuddle on this saved HTML file before I ingest it	defuddle	held-out
+extensions	Convert my Word file to Markdown	none	tuning
+extensions	Make a dynamic table in Obsidian of all books I have not finished	obsidian-bases	tuning
+extensions	Add a formula column for days overdue to tasks.base	obsidian-bases	held-out
+extensions	Design a Postgres table for tracking tasks	none	tuning
+extensions	How do I embed only one heading of another note in Obsidian?	obsidian-markdown	held-out
+extensions	Turn this paragraph into a foldable Obsidian warning callout	obsidian-markdown	tuning
+extensions	Fix the table formatting in this GitHub README	none	tuning
+extensions	/think should we split the wiki by client or by topic?	think	held-out
+extensions	Think through what we are assuming if the knowledge base drops raw source copies	think	tuning
+extensions	Review the architecture of our payment service	none	held-out
+extensions	Is the Obsidian CLI available here, and which transport will you use to read the vault?	wiki-cli	tuning
+extensions	Use the Obsidian command line to list tags in the vault	wiki-cli	tuning
+extensions	Write a small command line tool in Go that renames files	none	held-out
+extensions	Fold the log	wiki-fold	tuning
+extensions	My wiki log is getting long, compress the recent entries into a rollup and show me first	wiki-fold	held-out
+extensions	Rotate and compress the nginx access logs	none	tuning
+extensions	Switch my vault to Zettelkasten	wiki-mode	tuning
+extensions	Under my current vault method, where should a new note on sourdough go?	wiki-mode	held-out
+extensions	Turn on dark mode in VS Code	none	tuning
+extensions	Build the BM25 index for my vault	wiki-retrieve	held-out
+extensions	Turn on reranking for vault search and compare before and after	wiki-retrieve	tuning
+extensions	Research which of these two npm packages this repo already imports	none	tuning
+extensions	Paint me a picture of a lighthouse on a canvas	none	held-out
+extensions	Scrape every product price from this shop into a spreadsheet	none	tuning
+extensions	Which database should I use for a chat app?	none	held-out
+extensions	Write a README in Markdown for this repo	none	tuning
+extensions	Think step by step and solve this integral	none	tuning
+extensions	Show me the man page for grep	none	held-out
+extensions	Fold this long function into smaller helpers	none	tuning
+extensions	Put my laptop in airplane mode	none	held-out
+extensions	Rerank these five job candidates by experience	none	tuning
+hard	What did I write about sourdough last month?	wiki-query	tuning
+hard	Have I already got anything on Kubernetes ingress in my notes?	wiki-query	held-out
+hard	My notes are a mess, how do I get started with this wiki thing?	wiki	tuning
+hard	Jot this down for later: we go with Stripe, not Paddle	save	held-out
+hard	I just finished reading this, here it is: [2,000 words]. Get the good parts into my notes	wiki-ingest	tuning
+hard	Make me a visual overview of how my project notes connect	canvas	tuning
+hard	I want a page that lists every note tagged book and updates itself	obsidian-bases	held-out
+hard	Get me up to speed on CRISPR regulation with real sources, I want to keep the result	autoresearch	tuning
+hard	Sanity check my notes before I share the folder	wiki-lint	held-out
+hard	Where does a note about my car insurance belong?	wiki-mode	tuning
+hard	My vault search keeps missing notes that clearly have the word in them	wiki-retrieve	tuning
+hard	Condense the last month of my wiki history into one entry	wiki-fold	held-out
+hard	Is it a mistake to let agents write straight into my vault? Argue it out properly	think	tuning
+hard	Give me a kanban of my notes by status	obsidian-bases	held-out
+hard	How do I put a comment in a note so it does not show in reading view?	obsidian-markdown	tuning
+hard	Can you read my vault through the Obsidian app and not the files?	wiki-cli	tuning
+hard	This page is full of popups, get me just the article so I can ingest it later	defuddle	held-out
+hard	I moved some files around, did I break anything in my notes?	wiki-lint	tuning
+hard	I changed laptops. Point Claude at the vault in ~/Documents/brain	wiki	held-out
+hard	Someone sent me these minutes, they contradict what I have on file. Work them in	wiki-ingest	tuning
+hard	Save me from this merge conflict	none	tuning
+hard	Summarize this conversation	none	held-out
+hard	What is obsidian, the volcanic glass, made of?	none	tuning
+hard	Research shows coffee is good for you, right?	none	held-out
+hard	Which notes app should I buy for my iPad?	none	tuning
+hard	Lint my Markdown docs folder with markdownlint	none	tuning
+hard	Deep dive into this stack trace with me	none	held-out
+hard	Think about whether we should use microservices	none	tuning
+hard	What did we decide earlier in this chat about naming?	none	held-out
+hard	Make a table in this README that lists the endpoints	none	tuning
+hard	Make a mind map of this meeting as a PNG	none	tuning
+hard	Index the users table on email	none	held-out
+hard	Find everything in this repo that calls fetchUser	none	tuning
+hard	Investigate the failing GitHub Action	none	held-out
+hard	Keep an eye on the deploy and tell me when it is done	none	tuning
+hard	Ingest this log file into Elasticsearch	none	tuning
+hard	Write me notes on chapter 3 of this textbook, just here in chat	none	held-out
+hard	Clean up the HTML in this template	none	tuning
+hard	What tags does this Docker image have?	none	held-out
+hard	Set the mode of deploy.sh to executable	none	tuning
