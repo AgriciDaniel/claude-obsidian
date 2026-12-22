@@ -73,8 +73,8 @@ list entries for the selected model or its permitted alias. Another installed
 cloud model never receives the request and does not block a local model. An
 explicit tag matches exactly. An
 untagged embedding model matches only its exact name or `:latest`, preferring
-the exact name. `--allow-remote-ollama` approves the server endpoint only. It
-does not approve cloud delegation by that server.
+the exact name. `--allow-remote-ollama` only selects a server on another
+machine; a person approves the plan. Neither allows cloud delegation by that server.
 Every embedding GET and POST disables ambient proxies, refuses redirects,
 requires the final response URL to match the requested URL, and reads a bounded
 JSON response within the same per-request wall-clock deadline and strict

@@ -94,8 +94,8 @@ same endpoint and model stay in place, so a transient outage leaves an
 unchanged vault's chunks and BM25 index untouched. This requirement can exclude
 older Ollama servers.
 Reranking and tiling use the same local-only proof before query, page, chunk,
-or embedding cache work. `--allow-remote-ollama` approves the endpoint, not
-cloud delegation by the server.
+or embedding cache work. `--allow-remote-ollama` only selects the server; a
+person approves the plan. Neither allows cloud delegation by the server.
 See `$PRODUCT_ROOT/docs/prefix-providers.md` for the exact policy, the Ollama
 setting that turns cloud routing off, cloud model selection and verification
 limits. The reranker has its own model
