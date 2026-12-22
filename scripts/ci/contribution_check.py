@@ -27,6 +27,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
+sys.dont_write_bytecode = True  # python -I ignores the environment variable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from hidden_unicode import codes  # noqa: E402
