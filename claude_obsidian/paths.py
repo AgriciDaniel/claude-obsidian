@@ -320,10 +320,16 @@ def _read_workspace_config(path: Path) -> Path:
         raise VaultSelectionError(
             "INVALID_WORKSPACE_CONFIG", f"{path} has no non-empty 'vault' value"
         )
-    candidate = Path(configured).expanduser()
-    if not candidate.is_absolute():
-        candidate = path.parent / candidate
-    return canonical(candidate)
+    try:
+        candidate = Path(configured).expanduser()
+        if not candidate.is_absolute():
+            candidate = path.parent / candidate
+        return canonical(candidate)
+    except (OSError, RuntimeError, ValueError) as exc:
+        # An unknown user after "~", or a character no path may hold.
+        raise VaultSelectionError(
+            "INVALID_WORKSPACE_CONFIG", f"{path} has an unusable 'vault' value: {exc}"
+        ) from exc
 
 
 def _find_workspace_config(start: Path) -> tuple[Path, Path] | None:
@@ -470,6 +476,10 @@ def resolve_vault_root(
     source: str
     config: Path | None = None
     if explicit is not None:
+        if not os.fspath(explicit).strip():
+            raise VaultSelectionError(
+                "EMPTY_VAULT_PATH", "--vault is empty; is the variable that names the vault set?"
+            )
         candidate = canonical(explicit)
         source = "explicit"
     elif env.get("CLAUDE_OBSIDIAN_VAULT"):

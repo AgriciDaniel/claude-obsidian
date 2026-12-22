@@ -408,6 +408,30 @@ def test_core_command_names_a_script_that_exists() -> None:
     assert Path(words[1]).is_absolute() and Path(words[1]).is_file()
 
 
+def test_bad_selections_are_errors_and_not_another_folder() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()
+        (base / "vault/wiki").mkdir(parents=True)
+        (base / "vault/.vault-meta").mkdir()
+        # An unset shell variable in --vault "$VAULT" must not mean "this folder".
+        for empty in ("", "  "):
+            try:
+                resolve_vault_root(empty, start=base / "vault", environ={})
+            except VaultSelectionError as exc:
+                assert exc.code == "EMPTY_VAULT_PATH", exc.code
+            else:
+                raise AssertionError("an empty --vault selected a folder")
+        for value in ("~no-such-user-here/v", "bad\0name"):
+            (base / ".claude-obsidian.json").write_text(
+                json.dumps({"schema": "claude-obsidian.workspace.v1", "vault": value}), encoding="utf-8")
+            try:
+                resolve_vault_root(start=base, environ={})
+            except VaultSelectionError as exc:
+                assert exc.code == "INVALID_WORKSPACE_CONFIG", exc.code
+            else:
+                raise AssertionError(value)
+
+
 def main() -> None:
     test_precedence_and_config()
     test_plugin_root_rejected_implicitly_and_explicitly()
@@ -425,6 +449,7 @@ def main() -> None:
     test_fsync_directory_fd_ignores_unsupported_errnos_and_propagates_io_errors()
     test_only_a_named_vault_accepts_writes_outside_the_config_folder()
     test_core_command_names_a_script_that_exists()
+    test_bad_selections_are_errors_and_not_another_folder()
     print("All path tests passed.")
 
 
