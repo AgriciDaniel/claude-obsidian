@@ -16,6 +16,9 @@ retain elapsed time, memory, index size, cancellation outcome, and recovery time
 
 Canonical source and claim ledgers must fit the 16 MiB reader/writer limit.
 Transactions preflight them and reject growth with `LEDGER_CAPACITY_EXCEEDED`.
+`lint` reports an over-limit ledger as one `VAULT_FILE_TOO_LARGE` provenance
+error that points to the recovery steps below; an existing source ledger that
+cannot be read is not also reported as missing.
 Do not remove evidence, lower fidelity, or disable validation to get under the
 limit. A formatting-heavy legacy ledger may be compacted losslessly:
 

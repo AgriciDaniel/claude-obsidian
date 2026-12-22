@@ -1835,6 +1835,97 @@ def test_transaction_rejects_duplicate_provenance_json_keys() -> None:
         assert not (vault / source_path).exists()
 
 
+def test_transaction_treats_json_null_source_ledger_as_present() -> None:
+    source_path = "wiki/meta/ledgers/source-ledger.json"
+    claim_path = "wiki/meta/ledgers/claim-ledger.json"
+    claims = json.dumps(
+        {"schema": CLAIM_SCHEMA, "generated_at": "2026-07-11T00:00:00Z", "claims": {}}
+    )
+
+    def rejected(vault: Path, operation: dict) -> str:
+        try:
+            inspect_bundle(vault, operation)
+        except TransactionValidationError as exc:
+            assert exc.code == "INVALID_PROVENANCE_LEDGER", (exc.code, str(exc))
+            return str(exc)
+        raise AssertionError("a JSON null source ledger must be rejected")
+
+    # A source ledger on disk that parses to JSON null exists; it is not
+    # missing, so it gets the root-type error and never "required".
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        (vault / source_path).write_text("null", encoding="utf-8")
+        message = rejected(
+            vault,
+            {
+                "schema": BUNDLE_SCHEMA,
+                "operation_id": "null-source-on-disk",
+                "operation_type": "migration",
+                "expected_hashes": {claim_path: None},
+                "writes": [{"path": claim_path, "mode": "create", "content": claims}],
+            },
+        )
+        assert f"{source_path}: ledger root must be an object" in message, message
+        assert "required" not in message, message
+        assert not (vault / claim_path).exists()
+
+    # A planned source write whose content is JSON null is rejected too.
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        message = rejected(
+            vault,
+            {
+                "schema": BUNDLE_SCHEMA,
+                "operation_id": "null-source-write",
+                "operation_type": "migration",
+                "expected_hashes": {source_path: None},
+                "writes": [{"path": source_path, "mode": "create", "content": "null"}],
+            },
+        )
+        assert f"{source_path}: ledger root must be an object" in message, message
+        assert not (vault / source_path).exists()
+
+    # The claim ledger follows the same rule: JSON null is not "absent".
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        source = json.dumps(
+            {"schema": SOURCE_SCHEMA, "generated_at": "2026-07-11T00:00:00Z", "sources": {}}
+        )
+        message = rejected(
+            vault,
+            {
+                "schema": BUNDLE_SCHEMA,
+                "operation_id": "null-claim-write",
+                "operation_type": "migration",
+                "expected_hashes": {source_path: None, claim_path: None},
+                "writes": [
+                    {"path": source_path, "mode": "create", "content": source},
+                    {"path": claim_path, "mode": "create", "content": "null"},
+                ],
+            },
+        )
+        assert f"{claim_path}: ledger root must be an object" in message, message
+        assert not (vault / claim_path).exists()
+
+    # A source ledger that is genuinely absent is still reported as required.
+    with tempfile.TemporaryDirectory() as td:
+        vault = make_vault(Path(td) / "vault")
+        message = rejected(
+            vault,
+            {
+                "schema": BUNDLE_SCHEMA,
+                "operation_id": "absent-source",
+                "operation_type": "migration",
+                "expected_hashes": {claim_path: None},
+                "writes": [{"path": claim_path, "mode": "create", "content": claims}],
+            },
+        )
+        assert (
+            f"{source_path}: source ledger is required when a claim ledger exists"
+            in message
+        ), message
+
+
 def test_non_scalar_url_text_is_a_validation_error_not_a_crash() -> None:
     locator = json.loads('"https://example.com/\\ud800"')
     source_id = stable_source_id("url", locator, None)
@@ -2013,6 +2104,7 @@ def main() -> None:
     test_code_and_comment_examples_are_not_claim_anchors()
     test_transaction_rejects_invalid_provenance_pair()
     test_transaction_rejects_duplicate_provenance_json_keys()
+    test_transaction_treats_json_null_source_ledger_as_present()
     test_non_scalar_url_text_is_a_validation_error_not_a_crash()
     test_optional_provenance_fields_are_strictly_typed()
     test_datetime_audit_inputs_are_rejected_explicitly()

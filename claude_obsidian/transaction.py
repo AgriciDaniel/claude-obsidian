@@ -3851,7 +3851,11 @@ def _validate_provenance_writes(
     if SOURCE_PATH not in planned and CLAIM_PATH not in planned:
         return
 
-    def document(relative: str) -> Any | None:
+    # Distinguishes an absent ledger file from one that parses to JSON null,
+    # which exists and must fail the object-root check like any non-object.
+    absent = object()
+
+    def document(relative: str) -> Any:
         if relative in planned:
             data = planned[relative]
         else:
@@ -3864,7 +3868,7 @@ def _validate_provenance_writes(
                     meta_fd=meta_fd,
                 )
                 if loaded is None:
-                    return None
+                    return absent
                 digest, _ = _safe_file_state(
                     vault_root,
                     relative,
@@ -3908,14 +3912,14 @@ def _validate_provenance_writes(
             meta_fd=meta_fd,
         )
 
-    if claims is not None and source is None:
+    if claims is not absent and source is absent:
         errors.append(
             {
                 "path": SOURCE_PATH,
                 "message": "source ledger is required when a claim ledger exists",
             }
         )
-    if source is not None:
+    if source is not absent:
         if not isinstance(source, dict):
             errors.append(
                 {"path": SOURCE_PATH, "message": "ledger root must be an object"}
@@ -3939,7 +3943,7 @@ def _validate_provenance_writes(
                 )
             except VaultSelectionError as exc:
                 errors.append({"path": SOURCE_PATH, "message": str(exc)})
-    if claims is not None:
+    if claims is not absent:
         if not isinstance(claims, dict):
             errors.append(
                 {"path": CLAIM_PATH, "message": "ledger root must be an object"}
