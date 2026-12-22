@@ -218,15 +218,6 @@ def _matching_entries(model, models):
     return preferred
 
 
-def model_is_available(model, models):
-    """Return whether tags contain one exact permitted identity with valid proof."""
-    try:
-        _matching_entries(model, models)
-    except OllamaLocalProofError:
-        return False
-    return True
-
-
 def prove_local_model(model, get_json, post_json, *, require_explicit_tag=False):
     """Return resolved model identity and digest after local-only preflight."""
     _valid_model_name(model)

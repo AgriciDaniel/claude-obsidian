@@ -25,7 +25,6 @@ if str(ROOT) not in sys.path:
 from claude_obsidian.ollama import (
     OllamaLocalProofError,
     OllamaModelUnavailable,
-    model_is_available,
     prove_local_model,
     validate_model_response,
 )
@@ -262,8 +261,6 @@ class LocalModelProofTests(unittest.TestCase):
         self.assertEqual("fixture", proof["model"])
         self.assertEqual(DIGEST_A, proof["digest"])
         self.assertEqual(("post", "show", {"model": "fixture"}), events[-1])
-        self.assertTrue(model_is_available("fixture", models))
-        self.assertFalse(model_is_available("fixture:missing", models))
 
     def test_untagged_aliases_with_conflicting_digests_are_rejected(self):
         get_json, post_json, _events = proof_responses(models=[
@@ -356,7 +353,6 @@ class LocalModelProofTests(unittest.TestCase):
         get_json, post_json, _events = proof_responses(models=models)
         proof = prove_local_model("fixture", get_json, post_json)
         self.assertEqual({"model": "fixture", "digest": DIGEST_A}, proof)
-        self.assertTrue(model_is_available("fixture", models))
 
     def test_requested_remote_model_and_remote_list_still_fail_closed(self):
         get_json, post_json, events = proof_responses(models=[

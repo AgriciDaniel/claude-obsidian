@@ -178,7 +178,6 @@ MODEL_PREFIX_MAX_WORDS = 34
 # installed server guarantee. Missing capabilities use synthetic prefixes.
 # https://github.com/ollama/ollama/blob/d1ed3fd13ac73f60cff00bbead8af24a68c4200d/server/routes.go
 # https://github.com/ollama/ollama/blob/d1ed3fd13ac73f60cff00bbead8af24a68c4200d/api/types.go
-OLLAMA_SOURCE_REVISION = "d1ed3fd13ac73f60cff00bbead8af24a68c4200d"
 
 EXIT_OK = 0
 EXIT_USAGE = 2
