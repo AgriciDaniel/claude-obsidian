@@ -1014,6 +1014,192 @@ def test_group_checkpoint_resumes_after_an_interruption_at_every_write() -> None
     assert interruptions == 4, interruptions
 
 
+def interrupt_by_git_lock(root: Path, *args, **options) -> None:
+    """Leave a pending checkpoint behind that never reached the branch."""
+
+    lock = root / ".git" / (git(root, "symbolic-ref", "HEAD") + ".lock")
+    lock.write_text("", encoding="utf-8")
+    try:
+        stopped = refusal(lambda: checkpoint_operation(root, *args, **options))
+        assert stopped.code == "CHECKPOINT_REF_CHANGED", str(stopped)
+    finally:
+        lock.unlink()
+
+
+def pending_operations(root: Path) -> list[str]:
+    found = root.glob(".vault-meta/transactions/*/checkpoint.pending.json")
+    return sorted(path.parent.name for path in found)
+
+
+def commit_other_file(root: Path) -> None:
+    (root / "other.txt").write_text("x\n", encoding="utf-8")
+    git(root, "add", "other.txt")
+    git(root, "commit", "-qm", "other work")
+
+
+def test_interrupted_checkpoint_is_rebuilt_after_another_commit() -> None:
+    for request in ("a", "b", ["a", "b"]):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_repo(Path(td) / "vault")
+            save(root, "a", "A")
+            interrupt_by_git_lock(root, "a", message="mine", as_of="2026-07-11")
+            assert pending_operations(root) == ["a"]
+            commit_other_file(root)
+            other = git(root, "rev-parse", "HEAD")
+            if request == "a":
+                result = checkpoint_operation(root, "a")
+                assert git(root, "log", "-1", "--format=%s") == "mine"
+                # The lint of a new commit is not pinned to the older attempt.
+                assert result["lint_as_of"] != "2026-07-11"
+            else:
+                save(root, "b", "B")
+                if request == "b":
+                    stopped = refusal(lambda: checkpoint_operation(root, "b"))
+                    assert offered_command(str(stopped))[-2:] == ["a", "b"]
+                result = checkpoint_operation(root, ["a", "b"])
+            assert result["parent"] == other
+            assert git(root, "rev-parse", "HEAD") == result["commit"]
+            assert git(root, "rev-list", "--count", "HEAD") == "3"
+            assert "other.txt" not in committed_paths(root)
+            assert git(root, "status", "--porcelain", "wiki") == ""
+            assert pending_operations(root) == []
+
+
+def test_interrupted_checkpoint_is_rebuilt_when_git_removed_its_commit() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        interrupt_by_git_lock(root, "a", run_lint=False)
+        git(root, "prune", "--expire=now")
+        checkpoint_operation(root, "a", run_lint=False)
+        assert git(root, "rev-list", "--count", "HEAD") == "2"
+
+
+def test_rebuilt_checkpoint_keeps_the_normal_checks() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+        interrupt_by_git_lock(root, "a", run_lint=False)
+        edit(root / "wiki/A.md", "committed by the user")
+        git(root, "add", "wiki/A.md")
+        git(root, "commit", "-qm", "my edit")
+        head = git(root, "rev-parse", "HEAD")
+        expect_code(
+            "TRANSACTION_DRIFT", lambda: checkpoint_operation(root, "a", run_lint=False)
+        )
+        git(root, "add", "wiki")
+        git(root, "commit", "-qm", "the rest")
+        assert git(root, "rev-parse", "HEAD~1") == head
+        # What the user committed by hand no longer blocks the next save.
+        save(root, "b", "B")
+        result = checkpoint_operation(root, "b", run_lint=False)
+        assert sorted(result["paths"]) == ["wiki/B.md", "wiki/index.md"]
+        assert pending_operations(root) == []
+
+
+def test_published_checkpoint_is_finished_and_never_committed_twice() -> None:
+    original_write = checkpoint_module._CheckpointStore.write
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        save(root, "a", "A")
+
+        def fail_final(store, name, value):
+            if name == checkpoint_module.FINAL_NAME:
+                raise OSError("injected interruption")
+            return original_write(store, name, value)
+
+        checkpoint_module._CheckpointStore.write = fail_final
+        try:
+            checkpoint_operation(root, "a", run_lint=False)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("expected an interruption")
+        finally:
+            checkpoint_module._CheckpointStore.write = original_write
+        published = git(root, "rev-parse", "HEAD")
+        commit_other_file(root)
+        save(root, "b", "B")
+        stopped = refusal(lambda: checkpoint_operation(root, "b", run_lint=False))
+        assert stopped.code == "PENDING_CHECKPOINT_EXISTS"
+        assert pending_operations(root) == ["a"]
+        result = checkpoint_operation(root, "a", run_lint=False)
+        assert result["commit"] == published
+        assert git(root, "rev-list", "--count", "HEAD") == "3"
+        checkpoint_operation(root, "b", run_lint=False)
+        assert git(root, "rev-list", "--count", "HEAD") == "4"
+
+
+def test_unpublished_checkpoint_is_kept_while_its_branch_waits() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = make_repo(Path(td) / "vault")
+        branch = git(root, "symbolic-ref", "--short", "HEAD")
+        save(root, "a", "A")
+        interrupt_by_git_lock(root, "a", message="mine", run_lint=False)
+        git(root, "checkout", "-q", "-b", "side")
+        commit_other_file(root)
+        expect_code(
+            "CHECKPOINT_REF_CHANGED",
+            lambda: checkpoint_operation(root, "a", run_lint=False),
+        )
+        git(root, "checkout", "-q", branch)
+        checkpoint_operation(root, "a", run_lint=False)
+        assert git(root, "log", "-1", "--format=%s") == "mine"
+        assert git(root, "rev-list", "--count", "HEAD") == "2"
+
+
+def test_rebuild_survives_an_interruption_at_every_step() -> None:
+    """Stop the rebuild of a group before each record write or removal."""
+
+    store_class = checkpoint_module._CheckpointStore
+    originals = {name: getattr(store_class, name) for name in ("write", "unlink")}
+    steps = 0
+    for request in (["a", "b"], ["a", "b", "c"]):
+        for stop_at in range(1, 30):
+            with tempfile.TemporaryDirectory() as td:
+                root = make_repo(Path(td) / "vault")
+                save(root, "a", "A")
+                save(root, "b", "B")
+                interrupt_by_git_lock(root, ["a", "b"], message="mine", run_lint=False)
+                assert pending_operations(root) == ["a", "b"]
+                commit_other_file(root)
+                if "c" in request:
+                    save(root, "c", "C")
+                calls = 0
+
+                def stopping(name):
+                    def call(store, *args):
+                        nonlocal calls
+                        calls += 1
+                        if calls == stop_at:
+                            raise OSError("injected interruption")
+                        return originals[name](store, *args)
+
+                    return call
+
+                for name in originals:
+                    setattr(store_class, name, stopping(name))
+                try:
+                    checkpoint_operation(root, request, run_lint=False)
+                except OSError as exc:
+                    assert "injected interruption" in str(exc)
+                else:
+                    break
+                finally:
+                    for name, method in originals.items():
+                        setattr(store_class, name, method)
+                steps += 1
+                result = checkpoint_operation(root, request, run_lint=False)
+                assert result["operation_ids"] == request
+                assert git(root, "rev-list", "--count", "HEAD") == "3"
+                if "c" not in request:
+                    assert git(root, "log", "-1", "--format=%s") == "mine"
+                assert pending_operations(root) == []
+                assert git(root, "status", "--porcelain", "wiki") == ""
+    # Six per group of two; the group of three also drops two old records.
+    assert steps == 6 + 11, steps
+
+
 def test_history_committed_by_hand_needs_no_group() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = make_repo(Path(td) / "vault")
@@ -1251,6 +1437,12 @@ def main() -> None:
     test_group_checkpoint_names_an_unlisted_operation_between()
     test_group_checkpoint_keeps_the_exact_state_guarantees()
     test_group_checkpoint_resumes_after_an_interruption_at_every_write()
+    test_interrupted_checkpoint_is_rebuilt_after_another_commit()
+    test_interrupted_checkpoint_is_rebuilt_when_git_removed_its_commit()
+    test_rebuilt_checkpoint_keeps_the_normal_checks()
+    test_published_checkpoint_is_finished_and_never_committed_twice()
+    test_unpublished_checkpoint_is_kept_while_its_branch_waits()
+    test_rebuild_survives_an_interruption_at_every_step()
     test_history_committed_by_hand_needs_no_group()
     test_history_committed_by_hand_and_edited_since_needs_no_group()
     test_note_that_no_commit_holds_still_blocks_a_later_save()

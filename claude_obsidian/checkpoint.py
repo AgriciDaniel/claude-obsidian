@@ -979,6 +979,65 @@ def _resume_help(root: Path, document: Mapping[str, Any], operation_id: str) -> 
     )
 
 
+def _is_superseded(root: Path, pending: Mapping[str, Any]) -> bool:
+    """True when a pending commit was never published and no longer can be.
+
+    Its branch moved on without it, or Git already removed the commit. Such a
+    record changed nothing in Git, so it counts as no record at all.
+    """
+
+    ref = pending.get("head_ref") or "HEAD"
+    if (
+        pending.get("schema") != PENDING_SCHEMA
+        or not isinstance(ref, str)
+        or not (ref == "HEAD" or ref.startswith("refs/heads/"))
+    ):
+        return False
+    base = _oid(pending.get("base_commit"), field="base commit")
+    commit = _oid(pending.get("commit"), field="checkpoint commit")
+    if _git(root, ["cat-file", "-e", commit], check=False).returncode != 0:
+        return True
+    # Empty when the branch was renamed or deleted; HEAD alone decides then.
+    tip = _git(
+        root, ["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], check=False
+    ).stdout.strip()
+    if tip == base:
+        return False
+    return not any(
+        _is_ancestor(root, commit, value)
+        for value in {tip, _repository_head(root)}
+        if value
+    )
+
+
+def _drop_superseded(lock: MutationLock, root: Path, requested: Sequence[str]) -> None:
+    """Remove superseded pending records that would block this checkpoint.
+
+    The records of the requested operations themselves stay until the new
+    pending record replaces them, so an interruption never loses their message.
+    """
+
+    with _CheckpointStore(lock, root, requested[0]) as store:
+        names = store.operation_names()
+    for name in names:
+        try:
+            with _CheckpointStore(lock, root, name) as store:
+                if not store.exists(PENDING_NAME) or store.exists(FINAL_NAME):
+                    continue
+                document = store.read(
+                    PENDING_NAME,
+                    label=f"pending checkpoint {name}",
+                    code="CORRUPT_CHECKPOINT",
+                )
+                if set(_recorded_ids(document, name)) != set(
+                    requested
+                ) and _is_superseded(root, document):
+                    store.unlink(PENDING_NAME)
+        except CheckpointError:
+            # The checks below decide about a record that cannot be read.
+            continue
+
+
 def _recorded_group(
     lock: MutationLock,
     root: Path,
@@ -1966,6 +2025,10 @@ def _require_commit_message(message: Any) -> str:
     return message
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 def _stored_lint_date(store: _CheckpointStore) -> str:
     """Reuse a durable pending or final date; today only for a new checkpoint."""
 
@@ -1985,7 +2048,7 @@ def _stored_lint_date(store: _CheckpointStore) -> str:
                     "CORRUPT_CHECKPOINT",
                     "stored lint_as_of is not an ISO date",
                 ) from exc
-    return datetime.now(timezone.utc).date().isoformat()
+    return _today()
 
 
 def _require_clean_lint(root: Path, lint_as_of: str | None) -> None:
@@ -2083,6 +2146,7 @@ def _checkpoint_locked(
         )
 
     _repository_head(root)
+    _drop_superseded(lock, root, requested)
     ids = _recorded_group(lock, root, requested, command)
     records: list[_Record] = []
     for operation_id in ids:
@@ -2093,8 +2157,18 @@ def _checkpoint_locked(
     records = _ordered(records)
     primary, members = records[-1], records[:-1]
     with _open_record(lock, root, primary) as store:
+        pending = (
+            store.read(
+                PENDING_NAME,
+                label=f"pending checkpoint {primary.operation_id}",
+                code="CORRUPT_CHECKPOINT",
+            )
+            if store.exists(PENDING_NAME) and not store.exists(FINAL_NAME)
+            else None
+        )
+        superseded = pending is not None and _is_superseded(root, pending)
         if run_lint and lint_as_of is None:
-            lint_as_of = _stored_lint_date(store)
+            lint_as_of = _today() if superseded else _stored_lint_date(store)
         # The last listed operation that wrote a path owns its expected state.
         writers = _writers(records)
         paths = list(writers)
@@ -2141,15 +2215,6 @@ def _checkpoint_locked(
             _clear_pending(store, members)
             return checkpoint
 
-        pending = (
-            store.read(
-                PENDING_NAME,
-                label=f"pending checkpoint {primary.operation_id}",
-                code="CORRUPT_CHECKPOINT",
-            )
-            if store.exists(PENDING_NAME)
-            else None
-        )
         # Like the lint date, an unstated message comes from the pending record.
         commit_message = _require_commit_message(
             message
@@ -2159,7 +2224,7 @@ def _checkpoint_locked(
             else _default_message(records)
         )
 
-        if pending is None:
+        if pending is None or superseded:
             other = store.other_pending(ids)
             if other is not None:
                 with _CheckpointStore(lock, root, other) as blocked:

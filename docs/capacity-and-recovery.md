@@ -114,11 +114,13 @@ python3 "$CORE" checkpoint FIRST_ID SECOND_ID --vault "$VAULT"
 
 The order of the IDs does not matter. Each file must hold the bytes of the last
 listed operation that wrote it. An interrupted checkpoint is finished by running
-the same command again. Earlier work that is already in Git, by checkpoint or by
-your own commit, is not asked for, also when you edited a note before or after
-that commit. An edit you did not commit stays out of the checkpoint. A file
-counts as in Git when HEAD holds what the operation wrote, or other bytes first
-committed after it (by author date).
+the same command again. If its commit never reached the branch and you committed
+something else in the meantime, that attempt is dropped and the checkpoint is
+built again on your commit, with all the usual checks. Earlier work that is
+already in Git, by checkpoint or by your own commit, is not asked for, also when
+you edited a note before or after that commit. An edit you did not commit stays
+out of the checkpoint. A file counts as in Git when HEAD holds what the
+operation wrote, or other bytes first committed after it (by author date).
 
 `transaction prune` deletes the records this check reads. When an earlier change
 has no record left, the result carries a `history_note` that names the files.
