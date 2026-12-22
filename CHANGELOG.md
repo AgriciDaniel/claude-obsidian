@@ -9,8 +9,8 @@ implementation record for older releases.
 
 ## [4.0.0] - 2026-12-22
 
-A person now has to approve anything that costs money, sends your pages to
-another machine in bulk, deletes history or breaks a lock. This release also
+A person now has to approve anything that costs money, sends text from your
+notes to another machine, deletes history or breaks a lock. This release also
 fixes hooks in GitHub Copilot CLI and on Windows, search in Turkish, and
 checkpoints after several saves, and it brings outside facts up to date.
 
@@ -106,6 +106,11 @@ problems. We wrote the fixes ourselves.
   path of the command to run (#231).
 - Two saves in a row no longer leave the first one impossible to checkpoint, and a
   checkpoint no longer commits an index that links to notes Git does not have.
+- A checkpoint accepts an older save that you committed yourself, also when you
+  edited the note before or after. An interrupted checkpoint can be finished after
+  you committed something else.
+- An empty `--vault` is an error. Before, an unset variable selected the current
+  folder.
 - Local Ollama prefixes work with long pages and thinking models. One failed page
   no longer turns the rest of the run synthetic, and the end of a run says how many
   prefixes are synthetic and why.
