@@ -537,7 +537,7 @@ def _bounded_status(
     value = "CLAUDE_OBSIDIAN_STATUS: " + "; ".join(selected) + "."
     if recover_command:
         value += (
-            f" If no other session is writing, run `{recover_command}` for the "
+            f" If no other session is writing, run `{recover_command}` in the vault folder for the "
             "recognized recoverable journals before the next mutation."
         )
     encoded = value.encode("utf-8")

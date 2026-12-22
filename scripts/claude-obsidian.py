@@ -17,16 +17,16 @@ sys.path.insert(0, str(PLUGIN_ROOT))
 def _vault_history_nearby() -> bool:
     """Cheap look for a vault with write history, without importing anything."""
 
-    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    selected = os.environ.get("CLAUDE_OBSIDIAN_VAULT")
-    folders = [Path(selected)] if selected else [start, *start.parents]
     try:
+        start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        selected = os.environ.get("CLAUDE_OBSIDIAN_VAULT")
+        folders = [Path(selected).expanduser()] if selected else [start, *start.parents]
         return any(
             (folder / ".vault-meta/transactions").is_dir()
             or (folder / ".claude-obsidian.json").is_file()
             for folder in folders
         )
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         return False
 
 

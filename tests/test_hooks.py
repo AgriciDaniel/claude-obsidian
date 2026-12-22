@@ -205,6 +205,30 @@ def test_session_start_warns_about_an_interrupted_write_without_the_context_opt_
         assert "op-secret-name" not in payload["systemMessage"]
 
 
+def test_session_start_finds_a_home_vault_and_survives_a_deleted_folder() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()
+        operation = make_vault(base / "vault", "text\n") / ".vault-meta/transactions/op-1"
+        operation.mkdir(parents=True)
+        (operation / "journal.json").write_text('{"state": "applying"}', encoding="utf-8")
+        command = [sys.executable, str(ROOT / "scripts/claude-obsidian.py"), "hook", "session-start"]
+        env = {key: value for key, value in _hook_env(base / "vault").items()
+               if key not in ("CLAUDE_OBSIDIAN_SESSION_CONTEXT", "CLAUDE_PROJECT_DIR", "PWD")}
+        home = subprocess.run(
+            command, cwd=base, env={**env, "HOME": str(base), "CLAUDE_OBSIDIAN_VAULT": "~/vault"},
+            capture_output=True, encoding="utf-8", timeout=20,
+        )
+        assert "transaction recover" in home.stdout, (home.returncode, home.stdout, home.stderr)
+        assert "in the vault folder" in home.stdout, home.stdout
+        if os.name == "posix":
+            env.pop("CLAUDE_OBSIDIAN_VAULT", None)
+            gone = subprocess.run(
+                ["bash", "-c", 'mkdir gone && cd gone && rmdir ../gone && exec "$@"', "x", *command],
+                cwd=base, env=env, capture_output=True, encoding="utf-8", timeout=20,
+            )
+            assert (gone.returncode, gone.stdout, gone.stderr) == (0, "", ""), gone.stderr
+
+
 def test_stop_is_silent_while_background_work_runs() -> None:
     with tempfile.TemporaryDirectory() as directory:
         vault = make_vault(Path(directory) / "vault", "safe\n")
