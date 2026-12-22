@@ -2117,7 +2117,7 @@ def main():
     parser.add_argument("--ollama-url", default=os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL),
                         help="Ollama root HTTP(S) URL; defaults to local loopback.")
     parser.add_argument("--allow-remote-ollama", action="store_true",
-                        help="Select a remote Ollama server for page text. A person has to approve the plan "
+                        help="With --local-ollama: select a remote Ollama server for page text. A person has to approve the plan "
                         "that the first run prints.")
     approval_gate.add_plan_argument(parser)
     parser.add_argument(
@@ -2151,6 +2151,8 @@ def main():
         help="Maximum serialized UTF-8 request-body bytes per generation call (default: 1048576).",
     )
     args = parser.parse_args()
+    if args.allow_remote_ollama and not args.local_ollama:
+        parser.error("--allow-remote-ollama needs --local-ollama; without it no Ollama model is used")
     if args.local_ollama and not args.no_llm:
         try:
             validated = validate_ollama_config(args.ollama_url, args.ollama_model, allow_remote=args.allow_remote_ollama)

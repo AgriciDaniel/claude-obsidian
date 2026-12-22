@@ -27,11 +27,12 @@ problems. We wrote the fixes ourselves.
   `schema_version` 4. An older index is refused, and the message holds the full
   command. Chunks and notes stay as they are.
 - **Paid prefixes and remote Ollama servers need an approval.**
-  `contextual-prefix.py --allow-egress`, and `contextual-prefix.py`,
+  `contextual-prefix.py --allow-egress`, and `contextual-prefix.py --local-ollama`,
   `tiling-check.py`, `retrieve.py` and `rerank.py` with `--allow-remote-ollama`,
   print a plan with the highest cost and exit 3. The flags alone send nothing. Without a
   usable `ANTHROPIC_API_KEY`, `--allow-egress` now stops with exit 2; 3.1.1 went on
-  with synthetic prefixes. A server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
+  with synthetic prefixes. `contextual-prefix.py` refuses `--allow-remote-ollama`
+  without `--local-ollama`. A server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
   too. For a remote server, `rerank.py` reads candidates from a file, not stdin. `setup-retrieve.sh --apply` with
   one of these flags changes nothing and prints the commands to run in order.
 - **Paid prefixes stay.** A free refresh or a small budget no longer replaces a

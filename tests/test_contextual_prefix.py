@@ -2155,6 +2155,11 @@ def test_remote_ollama_run_needs_an_approved_plan():
         arguments = ("--vault", str(vault), "--all", "--local-ollama", "--ollama-model", "tiny:fixture",
                      "--ollama-url", url, "--allow-remote-ollama")
         before = tree_bytes(vault)
+        for extra in ((), ("--allow-egress",), ("--no-llm",), ("--peek",)):
+            refused = script.run(*(a for a in arguments if a != "--local-ollama"), *extra)
+            assert_eq(f"{extra}: the remote flag needs --local-ollama", 2, refused.returncode)
+            assert_true(f"{extra}: the message names the missing flag", "needs --local-ollama" in refused.stderr)
+            assert_eq(f"{extra}: vault unchanged", before, tree_bytes(vault))
         planned = script.run(*arguments)
         plan = json.loads(planned.stdout)
         assert_eq("remote server: exit 3", 3, planned.returncode)
