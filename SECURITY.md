@@ -98,6 +98,10 @@ agent that sets out to break it, because any program that runs with your rights 
 read the same key file. A hook or mod you installed yourself could answer prompts
 for you. Outside Claude Code, an agent whose shell has a real terminal could type the
 approval itself. And a yes without reading the plan is still a yes.
+The hook reads the text of a command, so it can also refuse one that has nothing to
+do with this plugin: any Bash command, in any project, that contains
+`skill-approvals` or `APPROVAL_TICKET=`, or `approval_gate` together with the word
+`approve`. Run such a command in your own terminal window.
 Do not put `python3` or `bash` as a whole on the allow list of your AI tool: its own
 question before a command is what stops a command that dodges the gate.
 
