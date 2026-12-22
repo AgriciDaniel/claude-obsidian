@@ -53,7 +53,6 @@
       "id": "cursor",
       "support_level": "compatible",
       "implementation_paths": [
-        ".cursor/rules/claude-obsidian.mdc",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]
@@ -79,7 +78,6 @@
       "id": "windsurf",
       "support_level": "compatible",
       "implementation_paths": [
-        ".windsurf/rules/claude-obsidian.md",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]

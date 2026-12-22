@@ -56,8 +56,6 @@
   ],
   "include_roots": [
     ".claude-plugin",
-    ".cursor",
-    ".windsurf",
     "agents",
     "assets",
     "claude_obsidian",
