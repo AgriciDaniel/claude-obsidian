@@ -89,7 +89,8 @@ class HiddenUnicodeTests(RepoTest):
         for name, char, code in (
             ("bidi", "\u202e", "U+202E"), ("isolate", "\u2066", "U+2066"),
             ("zero width", "\u200b", "U+200B"), ("tag", "\U000e0041", "U+E0041"),
-            ("variation selector", "\U000e0100", "U+E0100"),
+            ("variation selector", "\U000e0100", "U+E0100"), ("first selector", "\ufe00", "U+FE00"),
+            ("filler", "\u3164", "U+3164"), ("blank braille", "\u2800", "U+2800"),
         ):
             with self.subTest(name):
                 self.repo.write({"skills/x/SKILL.md": f"one\ntwo{char}\n"})

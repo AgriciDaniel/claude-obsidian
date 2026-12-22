@@ -2,8 +2,8 @@
 """Fail when a file holds invisible Unicode that can hide text from a reader.
 
 Reads every file Git tracks, plus new files Git does not ignore. It looks for
-bidirectional controls, zero-width characters, tag characters and variation
-selectors above U+E0000, in file names too.
+bidirectional controls, zero-width characters, blank letters, tag characters and
+variation selectors, in file names too. U+FE0F is allowed: emoji need it.
 
 Allow file: one "path U+XXXX" entry per line; lines that start with # are notes.
 
@@ -24,7 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ALLOW_FILE = Path(__file__).resolve().with_name("hidden_unicode_allow.txt")
 HIDDEN = re.compile(
-    "[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e0fff]"
+    "[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164"
+    "\ufe00-\ufe0e\ufeff\uffa0\U000e0000-\U000e0fff]"
 )
 TEXT_SUFFIXES = frozenset(
     ".base .canvas .cff .css .html .js .json .md .py .sh .svg .toml .txt .yaml .yml".split()
