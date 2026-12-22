@@ -3899,7 +3899,7 @@ def test_prune_transactions_skips_active_and_pending_checkpoints_and_unbricks_ca
             assert preview["pruned_count"] == 0
             assert preview["retained_count"] == 5
 
-            applied = prune_transactions(vault, keep_last=2, apply=True)
+            applied = prune_transactions(vault, keep_last=2, apply=True, approve=lambda names: None)
             assert applied["status"] == "pruned"
             assert applied["pruned_count"] == 10
             assert applied["retained_count"] == 5

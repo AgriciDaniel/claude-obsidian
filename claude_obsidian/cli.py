@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+from .approval import require_person, require_person_for_deletion
 from . import __version__
 from .capture import (
     CaptureBudget,
@@ -68,6 +69,7 @@ from .vault_ops import VaultOperationError, build_vault_bundle, scan_vault
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+MAX_PRUNE_NAMES_SHOWN = 50
 
 
 def _emit(value: Any, *, pretty: bool = True) -> None:
@@ -146,6 +148,14 @@ def _add_approval_argument(parser: argparse.ArgumentParser) -> None:
         "--approved-plan-sha256",
         metavar="SHA256",
         help="Exact canonical hash emitted by the reviewed dry-run",
+    )
+
+
+def _add_plan_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--plan",
+        metavar="ID",
+        help="Plan a person approved; without it the command only makes a plan",
     )
 
 
@@ -281,20 +291,63 @@ def command_transaction_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def _approved_lock_takeover(
+    args: argparse.Namespace, root: Path, lock: str, *, stale_after: float
+) -> bool:
+    """Say whether to force the lock; without a lock there is nothing to force."""
+
+    if not args.force_stale_lock or not os.path.lexists(root / lock):
+        return False
+    try:
+        owner = read_vault_regular(root, f"{lock}/owner.json", limit=64 * 1024) or b""
+    except TransactionError:
+        owner = b"unreadable"
+    require_person(
+        args.plan,
+        action="remove a write lock by force; if its owner still writes, the vault can be damaged",
+        vault=root,
+        items=1,
+        details=[f"lock: {lock}", f"recorded owner: {owner.decode('utf-8', 'replace') or 'none'}"],
+        params={"lock": lock, "stale_after": stale_after},
+        subject=owner,
+    )
+    return True
+
+
+def _emit_prune(result: dict[str, Any], selection: VaultSelection, field: str) -> None:
+    """Emit counts, the oldest names to be deleted, and the command that asks."""
+
+    names = result.get(field)
+    if names is not None:
+        result[field] = names[:MAX_PRUNE_NAMES_SHOWN]
+        if names and result["status"] == "dry-run":
+            result["next"] = (
+                "Repeat the command with --apply. It deletes nothing by itself: it "
+                "makes a plan that a person has to approve."
+            )
+    _emit_plan(result, selection)
+
+
 def command_transaction_recover(args: argparse.Namespace) -> int:
     selection = _selection(args, write=True)
+    forced = _approved_lock_takeover(
+        args,
+        selection.root,
+        ".vault-meta/mutation.lock",
+        stale_after=args.stale_after,
+    )
     with MutationLock(
         selection.root,
         timeout=args.timeout,
         stale_after=args.stale_after,
-        force_stale_lock=args.force_stale_lock,
+        force_stale_lock=forced,
     ) as mutation_lock:
         recovered = recover_incomplete(selection.root, mutation_lock=mutation_lock)
     _emit(
         {
             "schema": "claude-obsidian.transaction-recovery.v1",
             "recovered": recovered,
-            "forced_stale_lock": bool(args.force_stale_lock),
+            "forced_stale_lock": forced,
         }
     )
     return 0
@@ -308,16 +361,32 @@ def command_transaction_inspect(args: argparse.Namespace) -> int:
 
 def command_transaction_prune(args: argparse.Namespace) -> int:
     selection = _selection(args, write=args.apply)
-    _emit_plan(
-        prune_transactions(
-            selection.root,
+
+    def approve(names: Sequence[str]) -> None:
+        require_person_for_deletion(
+            args.plan,
+            kind="finished transaction records with their backups",
+            vault=selection.root,
+            names=names,
             keep_last=args.keep_last,
-            apply=args.apply,
-            timeout=args.timeout,
-            stale_after=args.stale_after,
-        ),
-        selection,
+        )
+
+    if args.apply and not args.plan:
+        # Plan from the read-only listing, so asking leaves no trace in the vault.
+        names = prune_transactions(selection.root, keep_last=args.keep_last).get(
+            "prunable_operations"
+        )
+        if names:
+            approve(names)
+    result = prune_transactions(
+        selection.root,
+        keep_last=args.keep_last,
+        apply=args.apply,
+        approve=approve,
+        timeout=args.timeout,
+        stale_after=args.stale_after,
     )
+    _emit_prune(result, selection, "prunable_operations")
     return 0
 
 
@@ -631,13 +700,13 @@ def command_capture_external_plan(args: argparse.Namespace) -> int:
 
 
 def _capture_queue(
-    args: argparse.Namespace, *, write: bool = True
+    args: argparse.Namespace, *, write: bool = True, forced: bool = False
 ) -> CaptureQueue:
     return CaptureQueue(
         _selection(args, write=write).root,
         timeout=args.timeout,
         stale_after=args.lock_stale_after,
-        force_stale_lock=bool(getattr(args, "force_stale_lock", False)),
+        force_stale_lock=forced,
     )
 
 
@@ -717,17 +786,35 @@ def command_capture_queue_resume(args: argparse.Namespace) -> int:
 
 
 def command_capture_queue_recover(args: argparse.Namespace) -> int:
-    _emit(_capture_queue(args).recover())
+    forced = _approved_lock_takeover(
+        args,
+        _selection(args, write=True).root,
+        ".vault-meta/capture/queue.lock",
+        stale_after=args.lock_stale_after,
+    )
+    _emit(_capture_queue(args, forced=forced).recover())
     return 0
 
 
 def command_capture_queue_prune(args: argparse.Namespace) -> int:
-    _emit_plan(
-        _capture_queue(args, write=args.apply).prune(
-            keep_last=args.keep_last, apply=args.apply
-        ),
-        _selection(args),
-    )
+    selection = _selection(args, write=args.apply)
+    queue = _capture_queue(args, write=args.apply)
+
+    def approve(names: Sequence[str]) -> None:
+        require_person_for_deletion(
+            args.plan,
+            kind="finished capture queue entries",
+            vault=selection.root,
+            names=names,
+            keep_last=args.keep_last,
+        )
+
+    if args.apply and not args.plan:
+        names = queue.prune(keep_last=args.keep_last)["prunable_entry_ids"]
+        if names:
+            approve(names)
+    result = queue.prune(keep_last=args.keep_last, apply=args.apply, approve=approve)
+    _emit_prune(result, selection, "prunable_entry_ids")
     return 0
 
 
@@ -1134,6 +1221,7 @@ def build_parser() -> argparse.ArgumentParser:
             "active"
         ),
     )
+    _add_plan_argument(recover)
     recover.set_defaults(handler=command_transaction_recover)
     inspect = transaction_commands.add_parser(
         "inspect", help="Validate a bundle without writing"
@@ -1150,6 +1238,7 @@ def build_parser() -> argparse.ArgumentParser:
     prune_tx.add_argument("--apply", action="store_true")
     prune_tx.add_argument("--timeout", type=float, default=10.0)
     prune_tx.add_argument("--stale-after", type=float, default=3600.0)
+    _add_plan_argument(prune_tx)
     prune_tx.set_defaults(handler=command_transaction_prune)
 
     workflow = subcommands.add_parser('workflow', help='Inspect named workflow completeness or apply its reviewed transaction')
@@ -1310,6 +1399,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_capture_queue_arguments(queue_prune)
     queue_prune.add_argument("--keep-last", type=int, default=256)
     queue_prune.add_argument("--apply", action="store_true")
+    _add_plan_argument(queue_prune)
     queue_prune.set_defaults(handler=command_capture_queue_prune)
     queue_enqueue = queue_commands.add_parser("enqueue")
     _add_capture_queue_arguments(queue_enqueue)
@@ -1360,6 +1450,7 @@ def build_parser() -> argparse.ArgumentParser:
             "no queue worker is active"
         ),
     )
+    _add_plan_argument(queue_recover)
     queue_recover.set_defaults(handler=command_capture_queue_recover)
 
     mode = subcommands.add_parser(

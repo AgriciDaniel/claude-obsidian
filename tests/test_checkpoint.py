@@ -985,7 +985,7 @@ def test_group_checkpoint_resumes_after_an_interruption_at_every_write() -> None
 
             if stop_at > 2:
                 # Pruning everything it may must not strand the checkpoint.
-                prune_transactions(root, keep_last=0, apply=True)
+                prune_transactions(root, keep_last=0, apply=True, approve=lambda names: None)
             if stop_at > 1:
                 save(root, "c", "C")
                 blocked = refusal(lambda: checkpoint_operation(root, "c"))
@@ -1031,7 +1031,7 @@ def test_pruned_history_is_reported_and_does_not_block() -> None:
         root = make_repo(Path(td) / "vault")
         save(root, "a", "A")
         save(root, "b", "B")
-        prune_transactions(root, keep_last=1, apply=True)
+        prune_transactions(root, keep_last=1, apply=True, approve=lambda names: None)
         assert not (root / ".vault-meta/transactions/a").exists()
         result = checkpoint_operation(root, "b", run_lint=False)
         assert "wiki/index.md" in result["history_note"]

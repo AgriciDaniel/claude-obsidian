@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Iterator, Mapping, Sequence, cast
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from .fs_confined import fsync_directory_fd
@@ -1973,8 +1973,18 @@ class CaptureQueue:
         ]
         return cast(list[dict[str, Any]], json.loads(json.dumps(values)))
 
-    def prune(self, *, keep_last: int = 256, apply: bool = False) -> dict[str, Any]:
-        """Prune oldest terminal (completed/failed) queue entries while preserving active items."""
+    def prune(
+        self,
+        *,
+        keep_last: int = 256,
+        apply: bool = False,
+        approve: Callable[[Sequence[str]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Prune oldest terminal (completed/failed) queue entries while preserving active items.
+
+        ``approve`` receives the exact entry ids, under the lock and before the
+        deletion; it returns only when a person approved them.
+        """
 
         if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
             raise CaptureValidationError(
@@ -1990,6 +2000,7 @@ class CaptureQueue:
                 "prunable_count": len(to_drop),
                 "pruned_count": 0,
                 "retained_count": len(entries) - len(to_drop),
+                "prunable_entry_ids": [entry["id"] for entry in to_drop],
             }
         with self._locked_runtime() as runtime_fd:
             document = self._load_locked(runtime_fd, recover=True)
@@ -2007,7 +2018,15 @@ class CaptureQueue:
                     "prunable_count": 0,
                     "pruned_count": 0,
                     "retained_count": len(entries),
+                    "prunable_entry_ids": [],
                 }
+            if approve is None:
+                raise CaptureValidationError(
+                    "PRUNE_APPROVAL_REQUIRED",
+                    "deleting queue entries needs a person's approval",
+                )
+            dropped = [entries[idx]["id"] for idx in sorted(drop_indices)]
+            approve(dropped)
             document["entries"] = [
                 entry for idx, entry in enumerate(entries) if idx not in drop_indices
             ]
@@ -2019,6 +2038,7 @@ class CaptureQueue:
                 "prunable_count": len(drop_indices),
                 "pruned_count": len(drop_indices),
                 "retained_count": len(document["entries"]),
+                "prunable_entry_ids": dropped,
             }
 
     def enqueue(

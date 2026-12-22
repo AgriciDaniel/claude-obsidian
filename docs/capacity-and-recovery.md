@@ -77,10 +77,29 @@ recovery leaves it absent, retains the journal as `rollback-failed`, and returns
 `ROLLBACK_FAILED`. Review the external deletion and retained backup before
 authorizing a separate restoration; recovery does not silently recreate it.
 Use `--force-stale-lock` only after independently establishing that no writer
-is active. The capture queue has a separate explicit recovery interface; it is
+is active. A person has to approve it, see below. The capture queue has a separate explicit recovery interface; it is
 not a way to bypass the transaction lock. See
 [coordination.md](../skills/wiki/references/coordination.md) for external edits
 and multi-machine limits.
+
+## Commands that a person has to approve
+
+`transaction prune --apply` and `capture queue prune --apply` delete records for
+good. `--force-stale-lock` can remove the lock of a writer that is still active.
+These commands never act on their own word. The first run changes nothing: it
+prints a plan with the exact records or lock and exits 3. Then either
+
+* in Claude Code with the plugin, the agent runs the printed
+  `approval_gate.py run PLAN_ID` command and Claude Code asks you, or
+* you open your own terminal window, run the printed
+  `approval_gate.py approve PLAN_ID` command, and type the name of the vault
+  folder. A `!` command inside Claude Code has no terminal and is refused.
+
+A plan works once and for 15 minutes. If a record or the lock changed in the
+meantime, it is refused and you make a new one. Without `--apply`, prune only
+lists what it would delete and asks nobody. When there is nothing to delete or no
+lock to remove, nobody is asked either. A scheduled job cannot approve itself, so
+prune by hand. Plans and tickets are kept in `~/.local/state/skill-approvals`.
 
 ## Checkpoint operations that share files
 

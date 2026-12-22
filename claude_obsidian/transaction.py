@@ -4819,13 +4819,16 @@ def prune_transactions(
     *,
     keep_last: int = 64,
     apply: bool = False,
+    approve: Callable[[Sequence[str]], None] | None = None,
     timeout: float = 10.0,
     stale_after: float = 3600.0,
 ) -> dict[str, Any]:
     """Prune oldest completed or rolled-back transaction dirs without hitting the 4,096 cap.
 
     Never removes active/incomplete journals or any operation with a pending Git
-    checkpoint (``checkpoint.pending.json``).
+    checkpoint (``checkpoint.pending.json``). ``approve`` receives the exact
+    operations, under the lock and before the first deletion; it returns only
+    when a person approved them.
     """
 
     if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
@@ -4849,6 +4852,7 @@ def prune_transactions(
                 "prunable_count": 0,
                 "pruned_count": 0,
                 "retained_count": 0,
+                "prunable_operations": [],
             }
         active_ids_ro: set[str] = set()
         try:
@@ -4946,6 +4950,7 @@ def prune_transactions(
             "prunable_count": len(to_prune_ro),
             "pruned_count": 0,
             "retained_count": len(entries_ro) - len(to_prune_ro),
+            "prunable_operations": to_prune_ro,
         }
     _require_write_platform()
     with MutationLock(vault, timeout=timeout, stale_after=stale_after) as lock:
@@ -4958,6 +4963,7 @@ def prune_transactions(
                     "prunable_count": 0,
                     "pruned_count": 0,
                     "retained_count": 0,
+                    "prunable_operations": [],
                 }
             # Stream directly through a fresh descriptor without MAX_TRANSACTION_RUNTIME_ENTRIES
             # so vaults that already passed 4,096 legacy operations can unbrick.
@@ -5036,6 +5042,13 @@ def prune_transactions(
                     prunable_ops[:-keep_last] if keep_last > 0 else prunable_ops
                 )
             ]
+            if to_prune:
+                if approve is None:
+                    raise TransactionValidationError(
+                        "PRUNE_APPROVAL_REQUIRED",
+                        "deleting transaction records needs a person's approval",
+                    )
+                approve(to_prune)
             pruned = 0
             for name in to_prune:
                 op = runtime.open_operation(name, create=False)
@@ -5051,6 +5064,7 @@ def prune_transactions(
                 "prunable_count": len(to_prune),
                 "pruned_count": pruned,
                 "retained_count": len(entries_info) - pruned,
+                "prunable_operations": to_prune,
             }
 
 

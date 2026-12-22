@@ -268,20 +268,7 @@ class CliApprovalTests(unittest.TestCase):
             self.assertEqual(75, blocked.returncode)
             self.assertTrue(lock.is_dir())
 
-            recovered = self.invoke(
-                "transaction",
-                "recover",
-                "--vault",
-                str(vault),
-                "--timeout",
-                "0",
-                "--stale-after",
-                "0",
-                "--force-stale-lock",
-            )
-            self.assertEqual(0, recovered.returncode, recovered.stderr)
-            self.assertTrue(json.loads(recovered.stdout)["forced_stale_lock"])
-            self.assertFalse(lock.exists())
+            # --force-stale-lock needs a person: tests/test_approval_paths.py.
 
     def test_transaction_apply_is_bound_to_inspected_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -405,19 +392,7 @@ class CliApprovalTests(unittest.TestCase):
             self.assertEqual(0, preview_payload["pruned_count"])
             self.assertEqual(5, len([p for p in tx.iterdir() if p.is_dir()]))
 
-            applied = self.invoke(
-                "transaction",
-                "prune",
-                "--vault",
-                str(vault),
-                "--keep-last",
-                "2",
-                "--apply",
-            )
-            self.assertEqual(0, applied.returncode, applied.stderr)
-            applied_payload = json.loads(applied.stdout)
-            self.assertEqual(3, applied_payload["pruned_count"])
-            self.assertEqual(2, len([p for p in tx.iterdir() if p.is_dir()]))
+            # --apply needs a person: tests/test_approval_paths.py.
 
             q_preview = self.invoke(
                 "capture", "queue", "prune", "--vault", str(vault), "--keep-last", "2"
