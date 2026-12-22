@@ -50,6 +50,10 @@ Usage:
 Exit codes:
   0: success
   2: usage error
+  3: stdout holds JSON with "status": "approval_required": a person has to
+     approve this search on a remote Ollama server first
+  4: stdout holds JSON with "status": "refused": the plan is unknown, expired,
+     used, not needed, or does not match this search any more
   10: feature unavailable (missing/outdated/corrupt index or no chunks); caller falls
        back to the standard vault query path and may rebuild derived caches
 """
@@ -73,6 +77,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.approval import refuse_unneeded_plan
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
@@ -306,10 +311,15 @@ def main(argv=None):
     parser.add_argument("--explain", action="store_true",
                         help="Include per-stage diagnostics in output")
     parser.add_argument("--allow-remote-ollama", action="store_true",
-                        help="Forwarded to rerank.py")
+                        help="Accept a server on another machine; each search needs an approved plan")
+    parser.add_argument("--ollama-url",
+                        help="Ollama base URL; defaults to OLLAMA_URL, then to this machine")
+    parser.add_argument("--plan", metavar="ID", help="Run one approved plan")
     args = parser.parse_args(argv)
     if not configure_vault(args.vault):
         return EXIT_USAGE
+    if args.no_rerank:
+        refuse_unneeded_plan(args.plan)
 
     reranker = import_sibling("rerank", "rerank.py")
     try:
@@ -335,6 +345,7 @@ def main(argv=None):
     if not reranker.configure_vault(str(VAULT_ROOT)):
         return EXIT_NOT_PROVISIONED
     reranker.SAVE_CACHE = SAVE_CACHE
+    reranker.SERVER_URL = args.ollama_url
 
     try:
         bm25_hits = bm25.query(args.query, top_k=args.bm25_top)
@@ -408,6 +419,7 @@ def main(argv=None):
             c["rerank_score"] = c["bm25_score"]
             c["rerank_source"] = "skipped"
     elif not candidates:
+        refuse_unneeded_plan(args.plan)
         final = []
         strategy = "bm25+noop-rerank:no-current-candidates"
     else:
@@ -415,6 +427,7 @@ def main(argv=None):
             args.query, candidates, top_k=len(candidates),
             allow_remote=args.allow_remote_ollama,
             model=selected_model,
+            plan_id=args.plan,
         )
         # Derive strategy from first candidate's rerank_source
         first_src = (final[0].get("rerank_source") if final else "unknown")

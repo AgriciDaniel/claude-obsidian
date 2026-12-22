@@ -73,10 +73,9 @@ tier or ambient subprocess fallback.
    user's own terminal window; a `!` command does not work.
 5. After the approved run, rebuild the index with `bm25-index.py build`.
 
-The reranker accepts localhost only unless `--allow-remote-ollama` is given. It
-sends the query and its candidate passages to that server for one search, at no
-cost and without this approval step, so use the flag only when the user asked
-for that server.
+The reranker accepts localhost only unless `--allow-remote-ollama` is given. The
+query and its passages then go to that server, so each such search takes the same
+steps 1 to 4. Use the flag only when the user asked for that server.
 
 Local model prefixes are a separate explicit option. Use an already installed
 exact `name:tag`; no server is started and no model is installed or pulled:

@@ -50,7 +50,12 @@ bm25 = import_script("bm25", BM25)
 
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
-from test_ollama import FakeOllamaServer, SlowDripServer  # noqa: E402
+from test_ollama import (  # noqa: E402
+    FakeOllamaServer,
+    GatedScript,
+    SlowDripServer,
+    tree_bytes,
+)
 
 PROOF_DIGEST = "sha256:" + "a" * 64
 
@@ -458,6 +463,65 @@ def test_rerank_malformed_candidate_and_chunk_files_are_controlled():
                 result = rerank.rerank("query", candidates, top_k=1)
             assert_eq("non-text chunk keeps whole-set fallback", "noop-missing-chunk", result[0]["rerank_source"])
             assert_eq("non-text chunk keeps BM25 score", 2.0, result[0]["rerank_score"])
+
+
+# ─── a server on another machine ─────────────────────────────────────────────
+def test_remote_rerank_needs_one_approved_plan():
+    """Both entry points: no text leaves before a person approved this search."""
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", FAKE_MODEL) as server, FakeOllamaServer("good", FAKE_MODEL) as other):
+        vault = Path(directory).resolve()
+        (vault / "wiki").mkdir()
+        for index in range(3):
+            (vault / f"wiki/P{index}.md").write_text(
+                f"---\ntype: concept\ntitle: P{index}\n---\n\nsecret widget text {index}\n", encoding="utf-8")
+        for script, arguments in (("contextual-prefix.py", ()), ("bm25-index.py", ("build",))):
+            subprocess.run([sys.executable, str(ROOT / "scripts" / script), "--vault", str(vault), *arguments],
+                           check=True, capture_output=True, timeout=60)
+        remote = server.url.replace("127.0.0.1", "0.0.0.0")
+        (Path(folder) / "a").mkdir()
+        (Path(folder) / "b").mkdir()
+        search = GatedScript(Path(folder) / "a", "retrieve.py")
+        direct = GatedScript(Path(folder) / "b", "rerank.py")
+        listed = json.loads(search.run("--vault", str(vault), "widget", "--no-rerank").stdout)
+        passages = [{key: item[key] for key in ("chunk_id", "path")} | {"score": 1.0}
+                    for item in listed["candidates"]]
+        (vault / "candidates.json").write_text(json.dumps(passages), encoding="utf-8")
+        common = ("--vault", str(vault), "--model", "m1", "--allow-remote-ollama", "widget")
+        for label, script, arguments in (
+            ("retrieve", search, common),
+            ("rerank", direct, (*common, "--candidates", str(vault / "candidates.json"))),
+        ):
+            (vault / ".vault-meta/embed-cache.json").unlink(missing_ok=True)
+            server.requests.clear()
+            script.env["OLLAMA_URL"] = remote
+            before = tree_bytes(vault)
+            planned = script.run(*arguments)
+            assert_eq(f"{label}: no approval, exit 3", 3, planned.returncode)
+            plan = json.loads(planned.stdout)
+            assert_eq(f"{label}: no approval, zero requests", [], server.requests)
+            assert_eq(f"{label}: three passages in the plan", 3, plan["plan"]["items"])
+            assert_eq(f"{label}: the plan names the server", remote[7:], plan["plan"]["target"])
+            assert_true(f"{label}: no passage text in the plan", "secret widget" not in planned.stdout)
+            script.approve(plan["plan_id"])
+            another = [word if word != "widget" else "secret" for word in arguments]
+            assert_eq(f"{label}: another search is refused", 4,
+                      script.run(*another, "--plan", plan["plan_id"]).returncode)
+            script.env["OLLAMA_URL"] = other.url
+            assert_eq(f"{label}: a local server refuses the plan", 4,
+                      script.run(*arguments, "--plan", plan["plan_id"]).returncode)
+            assert_eq(f"{label}: nothing was written or sent", (before, [], []),
+                      (tree_bytes(vault), server.requests, other.requests))
+            done = script.run_plan(plan["plan_id"])
+            assert_eq(f"{label}: approved run, exit 0", 0, done.returncode)
+            assert_true(f"{label}: approved run reranked", "cosine:" in done.stdout)
+            assert_eq(f"{label}: query and passages sent once", 4, server.count("POST", "/api/embed"))
+            assert_eq(f"{label}: used plan, exit 4", 4, script.run_plan(plan["plan_id"]).returncode)
+            script.env["OLLAMA_URL"] = remote
+        assert_eq("candidates from stdin cannot be planned", 2,
+                  direct.run(*common, "--candidates", "-").returncode)
+        assert_eq("a search without rerank refuses a plan", 4,
+                  search.run(*common, "--no-rerank", "--plan", "0" * 24).returncode)
 
 
 # ─── rerank.rerank() no-op fallback ──────────────────────────────────────────
@@ -1104,7 +1168,7 @@ def test_retrieve_validates_and_forwards_explicit_model():
                 return True
 
             @staticmethod
-            def rerank(query, candidates, top_k, allow_remote, model):
+            def rerank(query, candidates, top_k, allow_remote, model, plan_id):
                 received.update(
                     {
                         "query": query,
@@ -1292,8 +1356,8 @@ def test_rerank_console_streams_are_utf8_under_a_legacy_code_page():
 
 def test_help_documents_exit_codes():
     for script, codes in (
-        ("retrieve.py", (0, 2, 10)),
-        ("rerank.py", (0, 2, 3)),
+        ("retrieve.py", (0, 2, 3, 4, 10)),
+        ("rerank.py", (0, 2, 3, 4)),
         ("evaluate-retrieval.py", (0, 2, 10)),
         ("evaluate-prompts.py", (0, 1, 2)),
     ):
@@ -2279,6 +2343,7 @@ def test_retrieve_reports_top_level_stale_count_and_sanitizes_output():
 
 def main():
     print("=== test_retrieve.py ===")
+    test_remote_rerank_needs_one_approved_plan()
     test_rerank_save_cache_evicts_oldest_entries_under_byte_cap()
     test_rerank_candidates_rejects_symlinks_and_duplicate_keys()
     test_rerank_embed_errors_are_sanitized_and_narrowed()

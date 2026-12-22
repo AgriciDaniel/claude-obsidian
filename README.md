@@ -263,7 +263,7 @@ Claude itself, the web tools of your AI tool, and extras you install, such as De
 | Rule | Enforced by |
 |---|---|
 | **Spend.** No paid request without your yes | `scripts/approval_gate.py`, called by `scripts/contextual-prefix.py` |
-| **Send.** Your pages go to an Ollama server on another machine in bulk only after your yes | `scripts/approval_gate.py`, called by `scripts/contextual-prefix.py` and `scripts/tiling-check.py` |
+| **Send.** Text from your notes goes to an Ollama server on another machine only after your yes | `scripts/approval_gate.py`, called by `scripts/contextual-prefix.py`, `scripts/tiling-check.py` and `scripts/rerank.py` |
 | **Delete.** Deleting old history or forcing a lock open needs your yes. Changes to notes can create and replace, never delete | `scripts/approval_gate.py` and `claude_obsidian/transaction.py` |
 | **Publish.** Nothing here pushes or publishes. A Git checkpoint is a local commit you ask for | `claude_obsidian/checkpoint.py` |
 | **Secrets.** Links that carry a password or key are refused, and so is a release archive that contains one | `claude_obsidian/url_safety.py` and `claude_obsidian/release.py` |

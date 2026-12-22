@@ -27,9 +27,11 @@ problems. We wrote the fixes ourselves.
   `schema_version` 4. An older index is refused, and the message holds the full
   command. Chunks and notes stay as they are.
 - **Paid prefixes and remote Ollama servers need an approval.**
-  `contextual-prefix.py --allow-egress`, and `contextual-prefix.py` and
-  `tiling-check.py` with `--allow-remote-ollama`, print a plan with the highest
-  cost and exit 3. The flags alone send nothing. `setup-retrieve.sh --apply` with
+  `contextual-prefix.py --allow-egress`, and `contextual-prefix.py`,
+  `tiling-check.py`, `retrieve.py` and `rerank.py` with `--allow-remote-ollama`,
+  print a plan with the highest cost and exit 3. The flags alone send nothing. A
+  server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
+  too. For a remote server, `rerank.py` reads candidates from a file, not stdin. `setup-retrieve.sh --apply` with
   one of these flags changes nothing and prints the commands to run in order.
 - **Pruning and forced locks need an approval.** `transaction prune --apply`,
   `capture queue prune --apply` and `--force-stale-lock` do the same. A scheduled
@@ -57,7 +59,12 @@ problems. We wrote the fixes ourselves.
   window. SECURITY.md says what it does not stop.
 - Web pages are read by a new agent, `source-reader`, that has web tools only. The
   `verifier` agent has no shell any more.
-- Titles and web addresses from sources no longer go into a shell command.
+- Titles and web addresses from sources no longer go into a shell command. The
+  file names the router suggests leave out `$`, backticks, `;`, `&`, quotes and
+  round brackets. Pages you already have keep their names; the router says when a
+  title already has a page under the older name.
+- Every script that writes derived data now refuses a vault that a project config
+  selects outside that project, as the main command already did.
 - SECURITY.md lists the places where one session still reads outside text while it
   can also run commands.
 

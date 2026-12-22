@@ -80,7 +80,7 @@ around it:
 | Action | Command |
 |---|---|
 | Paid Anthropic requests | `contextual-prefix.py --allow-egress` |
-| Page text to an Ollama server on another machine, in bulk | `contextual-prefix.py` and `tiling-check.py` with `--allow-remote-ollama` |
+| Page text to an Ollama server on another machine | `contextual-prefix.py`, `tiling-check.py`, `retrieve.py` and `rerank.py` with `--allow-remote-ollama` |
 | Deleting old history | `transaction prune --apply`, `capture queue prune --apply` |
 | Removing a write lock by force | `--force-stale-lock` of `transaction recover` and `capture queue recover` |
 
@@ -98,10 +98,9 @@ agent that sets out to break it, because any program that runs with your rights 
 read the same key file. A hook or mod you installed yourself could answer prompts
 for you. And a yes without reading the plan is still a yes.
 
-`rerank.py` and `retrieve.py` with `--allow-remote-ollama` are not behind the gate.
-They send one search and its candidate passages, at no cost, to a server you named,
-so asking each time would only teach you to click yes. Without the flag they accept
-only a server on this machine.
+Every search that is reranked on a server on another machine needs its own approval.
+A plan holds the address of the server, so an approved run cannot reach another one.
+Without `--allow-remote-ollama` all four scripts accept only a server on this machine.
 
 A plan hash is not an approval. `approval_sha256` proves that a vault plan did not
 change between inspection and apply; the agent that prints it can also pass it

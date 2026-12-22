@@ -194,14 +194,18 @@ checked 2026-12-22, and stand in one table in `scripts/contextual-prefix.py`.
 The script does not repeat a failed paid request.
 
 Plans and approvals are kept in `~/.local/state/skill-approvals` for up to two
-days. They hold the vault path, options and hashes, but no page text and no key.
+days. They hold the vault path, options and hashes, for a search also the query,
+but no page text and no key.
 A process with your user rights can read that folder, so this protects against a
 mistaken agent, not against malware.
 
 `setup-retrieve.sh --apply` does not run such a build, because the approval comes
 in the middle. It exits 2 and prints the commands in order: the prefix script,
 the approved run, and `bm25-index.py build`. Semantic tiling
-(`tiling-check.py --allow-remote-ollama`) uses the same approval.
+(`tiling-check.py --allow-remote-ollama`) uses the same approval, and so does a
+search that is reranked on a remote server (`retrieve.py` or `rerank.py` with
+`--allow-remote-ollama`). Each search needs its own plan. The plan names the
+server, the model, the number of passages and their size.
 
 Generation request bodies have three configurable operation guards. Defaults
 are 128 requests, 16,777,216 serialized request-body bytes for the complete

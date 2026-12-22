@@ -41,7 +41,8 @@ boundary:
   [Use one vault on several devices](docs/multiple-devices.md).
 - Contextual-prefix generation may send page text to a configured model only
   with its explicit egress flag; local/BM25 fallbacks remain available.
-- Remote Ollama endpoints are refused unless the remote opt-in is supplied.
+- Remote Ollama endpoints are refused unless the remote opt-in is supplied. Each
+  run that sends text there, a reranked search included, needs your approval.
 - External capture actions are inert argv plans. A separately configured runner
   must revalidate HTTPS redirects and public network addresses before use.
 
