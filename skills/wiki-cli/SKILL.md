@@ -1,6 +1,6 @@
 ---
 name: wiki-cli
-description: "Detect and use the official Obsidian command-line interface as a read-only vault transport; use for wiki-cli, Obsidian CLI, Obsidian read, Obsidian search, vault transport, which transport, transport detection, backlinks, tags, or Obsidian command line. Route general vault Q&A to wiki-query and BM25 indexing or reranking to wiki-retrieve. Mutations always go through the claude-obsidian transaction core."
+description: "Detect and use the official Obsidian command line as a read-only way into the vault. Use for Obsidian CLI, which transport, or reading, searching, backlinks and tags through the CLI. For vault questions use wiki-query."
 ---
 
 # Obsidian CLI read transport

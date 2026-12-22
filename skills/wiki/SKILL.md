@@ -1,6 +1,6 @@
 ---
 name: wiki
-description: "Initialize, adopt, and route work for a separate Obsidian knowledge vault through the portable claude-obsidian core. Use for vault setup, scaffolding, workspace selection, cross-project configuration, or choosing the correct wiki sub-skill. Triggers: /wiki, set up wiki, scaffold vault, create knowledge base, adopt this vault, Obsidian vault, second brain setup, persistent wiki."
+description: "Set up, adopt, and route work for an Obsidian knowledge vault. Use when the user types /wiki, wants a new vault, second brain or knowledge base, wants an existing vault adopted, or needs vault selection or cross-project configuration, or when no narrower wiki skill clearly fits."
 ---
 
 # Wiki orchestration

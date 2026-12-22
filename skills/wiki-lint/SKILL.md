@@ -1,6 +1,6 @@
 ---
 name: wiki-lint
-description: "Run a deterministic, read-only health check on an Obsidian wiki. Use for lint, vault health check, audit wiki health, find orphans, find dead links, frontmatter audit, provenance audit, or wiki audit. Reports graph, link, frontmatter, provenance-ledger, empty-section, and stale-index findings; it does not reason broadly or repair files."
+description: "Run a read-only health check on an Obsidian vault. Use for lint the wiki, vault health check, dead links, orphan pages, missing frontmatter, provenance audit, or a stale index. Not for linting code, and it does not repair files."
 ---
 
 # Lint the wiki

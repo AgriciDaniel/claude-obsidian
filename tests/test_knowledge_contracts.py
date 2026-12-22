@@ -98,12 +98,14 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertNotIn("add this to the wiki", descriptions["save"])
         self.assertNotIn("add this to the wiki", descriptions["wiki-ingest"])
         self.assertIn("specific conversation content", descriptions["save"])
-        self.assertIn("source material", descriptions["wiki-ingest"])
-        self.assertIn("explicitly vault-scoped", descriptions["wiki-query"])
+        self.assertIn("not for saving an assistant answer", descriptions["wiki-ingest"])
+        self.assertIn("not for general knowledge questions", descriptions["wiki-query"])
         self.assertIn("not for general markdown", descriptions["obsidian-markdown"])
-        self.assertIn("not a deterministic vault health check", descriptions["think"])
-        self.assertIn("does not save content", descriptions["wiki-mode"])
-        self.assertIn("does not reason broadly or repair", descriptions["wiki-lint"])
+        self.assertIn("not for coding decisions or a vault health check", descriptions["think"])
+        self.assertIn("does not write or move notes", descriptions["wiki-mode"])
+        self.assertIn("does not repair files", descriptions["wiki-lint"])
+        total = sum(len(_description(path)) for path in (ROOT / "skills").glob("*/SKILL.md"))
+        self.assertLessEqual(total, 4000, "all skill descriptions together")
 
     def test_methodology_templates_include_required_page_properties(self) -> None:
         required = {"type", "methodology_role", "title", "status", "created", "updated", "tags"}

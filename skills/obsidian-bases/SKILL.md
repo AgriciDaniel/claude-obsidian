@@ -1,6 +1,6 @@
 ---
 name: obsidian-bases
-description: Explain, draft, and validate Obsidian Bases .base files with filters, formulas, properties, summaries, and table, card, list, or version-gated kanban views. Use for Obsidian Bases, database-like vault views, dynamic tables, reading lists, task trackers, filters, formulas, summaries, and .base file edits.
+description: "Explain, write and check Obsidian Bases .base files: views, filters, formulas, properties, sorting and summaries. Use for a database-like table, reading list, tracker or card view of vault notes."
 ---
 
 # Obsidian Bases

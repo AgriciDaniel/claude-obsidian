@@ -1,6 +1,6 @@
 ---
 name: canvas
-description: Create, inspect, and update Obsidian JSON Canvas boards with text, file, link, group, and edge nodes. Use for canvas status, canvas lists, visual maps, zones, spatial layouts, adding vault notes or media to a .canvas file, and requests such as create canvas, add to canvas, or put this on the canvas.
+description: "Create, inspect and edit Obsidian Canvas boards. Use for a visual map, or adding notes, images, links, groups or zones to a .canvas file: create a canvas, add this to the canvas, list canvases."
 ---
 
 # Canvas

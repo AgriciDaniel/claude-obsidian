@@ -1,6 +1,6 @@
 ---
 name: defuddle
-description: Plan optional Defuddle extraction and retain already available local source files through reviewed filesystem capture. Use for defuddle, clean this URL, strip page clutter, readable Markdown from a web page, or preparing a web source for later wiki ingestion. Network extraction remains unavailable until an enforcing adapter is verified.
+description: "Plan a clean capture of a web page for the vault and store text the user already has. Use for defuddle, strip page clutter, or prepare a web page for ingest. It does not download pages itself."
 ---
 
 # Defuddle

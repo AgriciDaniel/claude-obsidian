@@ -1,6 +1,6 @@
 ---
 name: autoresearch
-description: "Run a bounded, source-grounded research loop, draft a cited dossier, and optionally propose a separately reviewed canonical vault merge. Use when the user wants autonomous or deep research that may access the public web. Triggers: /autoresearch, autoresearch, research this topic, deep dive into, investigate, find everything about, research and file, go research, build a wiki on."
+description: "Research a topic on the public web within an agreed budget and draft a cited dossier for the vault. Use for /autoresearch, research this topic for the wiki, deep dive into, or build a wiki on. Not for a quick question, debugging, or sources already supplied (wiki-ingest)."
 ---
 
 # Bounded autoresearch

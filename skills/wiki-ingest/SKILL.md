@@ -1,6 +1,6 @@
 ---
 name: wiki-ingest
-description: "Ingest supplied source material into an Obsidian vault with provenance and claim tracking: pasted text, files staged in the selected vault's inbox or .raw archive, or explicitly approved URLs. Use for a single source or bounded batch, not for saving an assistant answer. Triggers: ingest, ingest this file, ingest this URL, process this source, read and file this source, batch ingest, ingest these sources."
+description: "Turn supplied sources into cited, linked vault notes: pasted text, files in the vault's inbox or .raw, or approved URLs. Use for ingest this file, process this source, or batch ingest. Not for saving an assistant answer (save) or open web research (autoresearch)."
 ---
 
 # Ingest sources
