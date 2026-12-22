@@ -91,6 +91,7 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
                     for marker in (
                         "from claude_obsidian",
                         "import claude_obsidian",
+                        "import approval_gate",
                         "spec.loader.exec_module",
                     )
                     if (position := source.find(marker)) >= 0

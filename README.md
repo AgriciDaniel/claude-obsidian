@@ -2,7 +2,7 @@
   claude-obsidian: a free, open-source AI second brain for Obsidian and Claude Code, by Agrici Daniel.
   Drop in sources and Claude reads, links and files them into a connected knowledge graph of plain Markdown you own.
   Personal knowledge management (PKM), AI note-taking and a local-first wiki, based on Andrej Karpathy's LLM Wiki pattern.
-  15 skills and 3 agents. Works in Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor and Windsurf. MIT licensed.
+  Skills and read-only agents. For Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, GitHub Copilot, ZCode, Grok Build (was Cursor) and Devin Desktop (was Windsurf). MIT licensed.
 -->
 
 <img src="assets/readme/hero.svg" width="1200" height="420" alt="claude-obsidian, an AI second brain for Obsidian: files from inbox/, a pasted note and approved web research become linked notes in one safe transaction, a constellation of knowledge grows, and an answer is saved as a new note." />
@@ -17,16 +17,17 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#see-the-vault">See the vault</a> ·
-  <a href="#15-skills-one-system">Skills</a> ·
+  <a href="#many-skills-one-system">Skills</a> ·
   <a href="#meet-the-crew">Agents</a> ·
   <a href="#nothing-gets-lost">Safety</a> ·
+  <a href="#what-it-runs-and-what-it-reaches">What it runs</a> ·
   <a href="#shape-the-vault-to-the-way-you-think">Modes</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/AgriciDaniel/claude-obsidian/actions/workflows/test.yml"><img src="https://github.com/AgriciDaniel/claude-obsidian/actions/workflows/test.yml/badge.svg" alt="Tests" /></a>
-  <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-7c3aed" alt="Claude Code plugin" /></a>
+  <a href="https://code.claude.com/docs/en/plugins/overview"><img src="https://img.shields.io/badge/Claude%20Code-plugin-7c3aed" alt="Claude Code plugin" /></a>
   <a href="https://agentskills.io"><img src="https://img.shields.io/badge/Agent%20Skills-compatible-2563eb" alt="Agent Skills compatible" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v3.1.1-d97745" alt="Release v3.1.1" /></a>
@@ -66,13 +67,19 @@ The result is a normal Obsidian vault that stays useful with or without an AI: b
 
 ## Install
 
-<img src="assets/readme/install.svg" width="1200" height="420" alt="Installing claude-obsidian: a terminal adds the marketplace and installs the plugin, an inventory fills with all 15 skills and the 3 agents march in. /claude-obsidian:wiki previews the new vault first and creates it only after you approve. PRESS START." />
+<img src="assets/readme/install.svg" width="1200" height="420" alt="Installing claude-obsidian: a terminal adds the marketplace and installs the plugin, an inventory fills with the skills and the agents march in. /claude-obsidian:wiki previews the new vault first and creates it only after you approve. PRESS START." />
 
-You need [Claude Code](https://claude.com/product/claude-code), Python 3.11 or newer and, for the visual side, [Obsidian](https://obsidian.md). Install the plugin with two commands:
+You need [Claude Code](https://claude.com/product/claude-code) 2.1.295 or newer, Python 3.11 or newer and, for the visual side, [Obsidian](https://obsidian.md). Install the plugin with two commands:
 
 ```bash
 claude plugin marketplace add AgriciDaniel/claude-obsidian
 claude plugin install claude-obsidian@agricidaniel-claude-obsidian
+```
+
+Or do both at once (Claude Code 2.1.292 or newer):
+
+```bash
+claude plugin install claude-obsidian --marketplace AgriciDaniel/claude-obsidian
 ```
 
 Then open the folder you want as your vault and start Claude Code there:
@@ -92,7 +99,7 @@ Open the same folder in Obsidian with **Open folder as vault** to browse your no
 Already have an Obsidian vault? `/claude-obsidian:wiki` can adopt it without moving your notes. The [installation guide](docs/install-guide.md#adopt-an-existing-vault) walks through it.
 
 <details>
-<summary><b>Other AI tools: Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor and Windsurf</b></summary>
+<summary><b>Other AI tools: Codex, OpenCode, Antigravity, Gemini CLI, GitHub Copilot, Grok Build (was Cursor), Devin Desktop (was Windsurf) and ZCode</b></summary>
 <br />
 
 claude-obsidian is a set of [Agent Skills](https://agentskills.io), so it also runs in other hosts. From a copy of this repo, preview the setup, then apply it:
@@ -100,11 +107,15 @@ claude-obsidian is a set of [Agent Skills](https://agentskills.io), so it also r
 ```bash
 git clone https://github.com/AgriciDaniel/claude-obsidian.git
 cd claude-obsidian
-bash scripts/setup-multi-agent.sh --host codex            # preview, writes nothing
-bash scripts/setup-multi-agent.sh --host codex --apply    # link the skills
+bash scripts/setup-multi-agent.sh            # preview, writes nothing
+bash scripts/setup-multi-agent.sh --apply    # link the skills
 ```
 
-Codex and Gemini CLI share `~/.agents/skills/` (the installer deduplicates by resolved destination root so skills are not linked twice). Use `--host opencode`, `--host gemini`, `--host antigravity` (`~/.gemini/config/skills/` at user scope, or `<workspace>/.agents/skills/` with `--workspace <folder>`), or `--host zcode`. Cursor and Windsurf need a workspace: `--host cursor --host windsurf --workspace <folder> --apply`. Every host is covered in the [installation guide](docs/install-guide.md).
+This links the skills once, in `~/.agents/skills/`. All the tools above read that folder, except two: ZCode has its own (`--host zcode`), and so does the standalone Antigravity IDE (`--host antigravity-ide`).
+
+Using a Google plan? Choose Antigravity. Gemini CLI is now for enterprise licenses and paid API keys.
+
+To take the links out again, run `bash scripts/setup-multi-agent.sh --uninstall`. It shows a preview first and removes only links that lead to this copy of the repo. Single projects and every host are covered in the [installation guide](docs/install-guide.md#portable-agent-skills-hosts).
 
 </details>
 
@@ -129,7 +140,7 @@ claude plugin update claude-obsidian@agricidaniel-claude-obsidian
 
 Version 3.0.0 alone used the plugin name `agricidaniel-obsidian`. If you installed that one, run the marketplace update, then `claude plugin install claude-obsidian@agricidaniel-claude-obsidian`, and restart Claude Code. See the [namespace migration](docs/namespace-migration.md).
 
-Non-Claude hosts (Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor, Windsurf):
+Other AI tools:
 
 ```bash
 git pull
@@ -139,18 +150,18 @@ bash scripts/setup-multi-agent.sh --apply
 
 Pass the same `--host` and `--workspace` flags used during install.
 
-Gemini CLI links now live in `~/.agents/skills/` (shared with Codex). Earlier versions linked them into `~/.gemini/skills/`, and the upgrade leaves those links in place, so remove the old per-skill links there that point at this repo to avoid loading the same skills twice.
+Earlier versions made a second set of links for OpenCode, Antigravity and Gemini CLI. The script reports them and prints the command that removes them. It never deletes them on its own.
 
 </details>
 
-## 15 skills, one system
+## Many skills, one system
 
-<img src="assets/readme/skills.svg" width="1200" height="420" alt="The 15 claude-obsidian skills as planets orbiting the vault crystal: 5 core workflows, 7 extensions and 3 reference skills. The crew visits each one by saucer while the skill log ticks to 15 of 15." />
+<img src="assets/readme/skills.svg" width="1200" height="420" alt="The claude-obsidian skills as planets orbiting the vault crystal: core workflows, extensions and reference skills. The crew visits each one by saucer while the skill log fills up." />
 
 Talk to it in plain words, or call any skill by name with `/claude-obsidian:<skill>`. Open a group to see what is inside.
 
 <details open>
-<summary><b>Build and use the wiki</b> (5)</summary>
+<summary><b>Build and use the wiki</b></summary>
 <br />
 
 | Skill | What it does |
@@ -164,7 +175,7 @@ Talk to it in plain words, or call any skill by name with `/claude-obsidian:<ski
 </details>
 
 <details>
-<summary><b>Extend the workflow</b> (7)</summary>
+<summary><b>Extend the workflow</b></summary>
 <br />
 
 | Skill | What it does |
@@ -180,7 +191,7 @@ Talk to it in plain words, or call any skill by name with `/claude-obsidian:<ski
 </details>
 
 <details>
-<summary><b>Reference</b> (3)</summary>
+<summary><b>Reference</b></summary>
 <br />
 
 | Skill | What it does |
@@ -193,15 +204,16 @@ Talk to it in plain words, or call any skill by name with `/claude-obsidian:<ski
 
 ## Meet the crew
 
-<img src="assets/readme/crew.svg" width="1200" height="420" alt="Meet the crew: the three read-only agents on a turntable. wiki-ingest reads one source and drafts pages, wiki-lint reviews parent-supplied linter JSON and returns a health report, and the verifier tests a proposed change. Only the transaction core writes to the vault." />
+<img src="assets/readme/crew.svg" width="1200" height="420" alt="Meet the crew: read-only agents on a turntable. wiki-ingest reads one source and drafts pages, wiki-lint reviews the linter result and returns a health report, and the verifier checks a proposed change. Only the transaction core writes to the vault." />
 
-Behind the skills, three agents do the heavy reading and checking. All three are **read-only**: they hand back drafts and reports, and only one place, the transaction core, ever writes to your vault.
+Behind the skills, agents do the heavy reading and checking. All of them are **read-only**: none can run a command or change a file. They hand back drafts and reports, and only one place, the transaction core, ever writes your notes.
 
 | Agent | What it does |
 |---|---|
-| `wiki-ingest` | Reads one captured source (no Bash) and hands back page drafts, with the hash it expects each target to have |
-| `wiki-lint` | Reviews parent-supplied deterministic linter JSON (no Bash), double checks surprising findings, and returns a health report |
-| `verifier` | Runs safe tests on a proposed change or release and ranks what it finds |
+| `wiki-ingest` | Reads one captured source and hands back page drafts, with the hash it expects each target to have |
+| `source-reader` | Reads web pages you approved for research and hands back quotes and claims. It never sees your vault |
+| `wiki-lint` | Reviews the linter result it is given, double checks surprising findings, and returns a health report |
+| `verifier` | Reads a proposed change and its test results, and ranks what it finds |
 
 **Built for:**
 
@@ -229,6 +241,58 @@ Web research, Git checkpoints and anything that sends data off your machine are 
 The plugin never treats its own folder or cache as your vault. A vault is picked explicitly: through `CLAUDE_OBSIDIAN_VAULT`, the nearest `.claude-obsidian.json`, or one clear initialized parent folder. If it is not sure, it exits without writing.
 
 The lock coordinates local writers that cooperate with it. Other devices and external editors do not share it, so keep backups, especially when you sync Canvas or Base files. Read the [transaction contract](skills/wiki/references/operation-transactions.md), the [provenance contract](skills/wiki/references/provenance.md) and the [Compound Vault guide](docs/compound-vault-guide.md) for the full detail.
+
+</details>
+
+## What it runs and what it reaches
+
+The plugin has no server, no background process and no telemetry. This is everything it runs and contacts on its own:
+
+| | What | When |
+|---|---|---|
+| **Hook** `SessionStart` | Tells you when an earlier write was interrupted. Can also load your recent context | The warning: only inside a vault. The context: only if you set `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1` |
+| **Hook** `Stop` | Tells you when a write needs recovery | Only when there is something to say |
+| **Hook** `PreToolUse` | Shows you the question before a paid, remote or deleting action of this plugin | Only for commands that belong to such an action |
+| **Host** `api.anthropic.com` | Writes short context lines that improve search. **Costs money** | Only with `--allow-egress`, your own `ANTHROPIC_API_KEY`, and your yes to a plan that names the highest cost |
+| **Host** your Ollama server | The same context lines, reranking and duplicate checks, free | Only when you turn it on. A server on another machine needs its own flag |
+
+Claude itself, the web tools of your AI tool, and extras you install, such as Defuddle, make their own connections. [hooks/README.md](hooks/README.md) describes the hooks, and [PRIVACY.md](PRIVACY.md) what stays on your machine.
+
+**The rules are in code, not only in the instructions to the AI:**
+
+| Rule | Enforced by |
+|---|---|
+| **Spend.** No paid request without your yes | `scripts/approval_gate.py`, called by `scripts/contextual-prefix.py` |
+| **Send.** Your pages go to an Ollama server on another machine in bulk only after your yes | `scripts/approval_gate.py`, called by `scripts/contextual-prefix.py` and `scripts/tiling-check.py` |
+| **Delete.** Deleting old history or forcing a lock open needs your yes. Changes to notes can create and replace, never delete | `scripts/approval_gate.py` and `claude_obsidian/transaction.py` |
+| **Publish.** Nothing here pushes or publishes. A Git checkpoint is a local commit you ask for | `claude_obsidian/checkpoint.py` |
+| **Secrets.** Links that carry a password or key are refused, and so is a release archive that contains one | `claude_obsidian/url_safety.py` and `claude_obsidian/release.py` |
+
+Your yes counts for one plan, once, for 15 minutes. You give it in Claude Code's own prompt, or with an `approve` command in your own terminal window. Open plans are kept in `~/.local/state/skill-approvals`. The gate stops an AI that is mistaken or misled. It cannot stop malware that already runs as you. [SECURITY.md](SECURITY.md) has the limits.
+
+**Updates.** Claude Code does not update plugins from this marketplace on its own unless you turn that on. To update, run:
+
+```bash
+claude plugin marketplace update agricidaniel-claude-obsidian
+claude plugin update claude-obsidian@agricidaniel-claude-obsidian
+```
+
+<details>
+<summary><b>What is tested for this release</b></summary>
+<br />
+
+<!-- Release step: fill in the date and version of the final runs. -->
+
+| Where | Status |
+|---|---|
+| Claude Code on Linux | Tested |
+| Command line on Linux and macOS, Python 3.11 to 3.14 | Tested: the full test suite runs in CI |
+| Command line on native Windows | Partly tested: CI runs the read-only parts and the hooks. Writing needs WSL |
+| Claude Code on macOS | Untested |
+| Claude Code on Windows, and WSL | Untested |
+| Codex, OpenCode, Antigravity, Gemini CLI, GitHub Copilot, Grok Build (was Cursor), Devin Desktop (was Windsurf), ZCode | Untested. The skill folders follow each tool's own documentation, and the script that links them is tested on Linux and macOS |
+
+If something breaks on an untested system, please [open an issue](https://github.com/AgriciDaniel/claude-obsidian/issues).
 
 </details>
 
@@ -268,6 +332,7 @@ The idea follows [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/ka
 | OCR | Needs an external tool you configure |
 | Search (BM25) | Local and deterministic |
 | Reranking or remote models | Optional, and only with your explicit consent |
+| [DragonScale memory helpers](docs/dragonscale-guide.md) | Optional extra for large vaults: stable page addresses and duplicate checks |
 | Obsidian CLI | Optional for reading and search |
 
 </details>
@@ -351,10 +416,10 @@ Most AI note tools save text and stop. claude-obsidian keeps the original source
 </details>
 
 <details>
-<summary><b>Does it work with Codex, Gemini CLI, Antigravity or Cursor?</b></summary>
+<summary><b>Does it work with Codex, Antigravity, Cursor or Windsurf?</b></summary>
 <br />
 
-Yes. The skills follow the open Agent Skills format. Claude Code gets the full plugin; Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor and Windsurf link the same skills with one setup script. See [Install](#install).
+It is made to. The skills follow the open Agent Skills format. Claude Code gets the full plugin. Codex, OpenCode, Antigravity, Gemini CLI, GitHub Copilot, ZCode, Cursor (now Grok Build) and Windsurf (now Devin Desktop) link the same skills with one setup script. We only test Claude Code ourselves, see [what is tested](#what-it-runs-and-what-it-reaches). To start, see [Install](#install).
 
 </details>
 
@@ -362,17 +427,19 @@ Yes. The skills follow the open Agent Skills format. Claude Code gets the full p
 <summary><b>Good to know: requirements, limits and uninstall</b></summary>
 <br />
 
-**Requirements.** Python 3.11 or newer, a current Claude Code release for the plugin (or another Agent Skills host), Obsidian for the visual side, and Bash for the setup scripts. Git is only needed for development or checkpoints.
+**Requirements.** Python 3.11 or newer, Claude Code 2.1.295 or newer for the plugin and its hooks (or another Agent Skills host), Obsidian for the visual side, and Bash for the setup scripts. Git is only needed for development or checkpoints.
 
 **Limits.** It is not an automatic transcript recorder, a cloud sync service or a fact checker, and it does not replace backups. PDFs and web pages need extra tools for full text.
 
-**Uninstall.** Removing the plugin never removes your vault. Your notes, sources and Obsidian settings stay yours: `claude plugin uninstall claude-obsidian@agricidaniel-claude-obsidian`.
+**Several computers.** Use one writer machine at a time. The lock that protects a write works on one computer only, so two computers that write at once can create conflicts. See [using a vault on several devices](docs/multiple-devices.md).
+
+**Uninstall.** Removing the plugin never removes your vault. Your notes, sources and Obsidian settings stay yours: `claude plugin uninstall claude-obsidian@agricidaniel-claude-obsidian`. For other AI tools, run `bash scripts/setup-multi-agent.sh --uninstall` first and delete your copy of the repo after that.
 
 </details>
 
 ## License and contributing
 
-MIT License, see [LICENSE](LICENSE). The design follows [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) and uses [kepano/obsidian-skills](https://github.com/kepano/obsidian-skills) as the reference for Obsidian Markdown, Bases and Canvas syntax. See [ATTRIBUTION.md](ATTRIBUTION.md) and [CITATION.cff](CITATION.cff).
+MIT License, see [LICENSE](LICENSE). The design follows [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) and uses [obsidianmd/obsidian-skills](https://github.com/obsidianmd/obsidian-skills) as the reference for Obsidian Markdown, Bases and Canvas syntax. See [ATTRIBUTION.md](ATTRIBUTION.md) and [CITATION.cff](CITATION.cff).
 
 Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first and run `make test` before you open a pull request. Report security problems as described in [SECURITY.md](SECURITY.md), and read [PRIVACY.md](PRIVACY.md) for what stays on your machine. Release notes live in the [changelog](CHANGELOG.md), and the [code of conduct](CODE_OF_CONDUCT.md) applies everywhere. AI coding agents working on this repo start at [AGENTS.md](AGENTS.md).
 

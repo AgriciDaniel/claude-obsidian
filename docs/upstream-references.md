@@ -16,7 +16,7 @@ local text needs reconciliation; it is not permission to restore old text.
 Compare a proposed upstream revision against the pinned revision using an
 explicitly requested network read. Review behavior, source authority, license
 changes and application compatibility before moving a pin. Never download and
-replace skills automatically. Keep the 15-skill interface and transactional
+replace skills automatically. Keep the skill interface and transactional
 vault boundary unless a separately reviewed design changes them.
 
 When updating a reference, record the candidate SHA, exact inspected paths,

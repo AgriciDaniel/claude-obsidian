@@ -24,5 +24,10 @@
     "pkm",
     "canvas",
     "visual"
-  ]
+  ],
+  "network": {
+    "hosts": [
+      "api.anthropic.com"
+    ]
+  }
 }

@@ -3,11 +3,13 @@
 Read `AGENTS.md` as the canonical host-neutral contract. Skills live in
 `skills/<name>/SKILL.md` and the portable core lives in `claude_obsidian/`.
 
-Install skill links with `scripts/setup-multi-agent.sh`:
+Antigravity and Gemini CLI both read `~/.agents/skills/`. Use Antigravity with a
+free, AI Pro or AI Ultra account; Gemini CLI is for enterprise licenses and paid
+API keys. Link the skills with `scripts/setup-multi-agent.sh`:
 
 ```bash
-bash scripts/setup-multi-agent.sh --host gemini --apply
-bash scripts/setup-multi-agent.sh --host antigravity --apply
+bash scripts/setup-multi-agent.sh --apply                               # both
+bash scripts/setup-multi-agent.sh --host antigravity-ide --apply        # standalone Antigravity IDE
 bash scripts/setup-multi-agent.sh --host antigravity --workspace PATH --apply
 ```
 
