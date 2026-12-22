@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
 import shutil
@@ -32,6 +33,7 @@ SHELL_LAUNCHERS = tuple(
         or "python3" in path.read_text(encoding="utf-8")
     )
 )
+SHARED_GATE = "approval_gate.py"
 PRODUCT_DIRS = (
     ".claude-plugin",
     "agents",
@@ -78,6 +80,8 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
     def test_every_python_launcher_disables_bytecode_before_local_imports(self) -> None:
         self.assertTrue(PYTHON_LAUNCHERS)
         for launcher in PYTHON_LAUNCHERS:
+            if launcher.name == SHARED_GATE:
+                continue
             with self.subTest(launcher=launcher.name):
                 source = launcher.read_text(encoding="utf-8")
                 guard = source.find("sys.dont_write_bytecode = True")
@@ -95,6 +99,20 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
                     local_imports, f"no local import surface found in {launcher}"
                 )
                 self.assertLess(guard, min(local_imports))
+
+    def test_shared_gate_needs_no_guard_because_it_imports_no_local_module(self) -> None:
+        # The gate is the same file in several plugins, so it cannot carry our
+        # guard. It writes no bytecode here as long as every import is standard.
+        source = (ROOT / "scripts" / SHARED_GATE).read_text(encoding="utf-8")
+        self.assertNotIn("exec_module", source)
+        modules = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                modules.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                self.assertEqual(node.level, 0)
+                modules.add((node.module or "").split(".")[0])
+        self.assertEqual(modules - set(sys.stdlib_module_names), set())
 
     def test_shell_launchers_export_the_bytecode_policy(self) -> None:
         self.assertTrue(SHELL_LAUNCHERS)

@@ -97,9 +97,10 @@ def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_i
         # when a PreToolUse hook exits non-zero. So: one string, always exit 0.
         assert set(handler) == {"type", "if", "command", "timeout", "onFailure"}
         assert handler["onFailure"] == "continue"
-        assert handler["command"] == handlers[0]["command"]
-        assert handler["command"].endswith("hook; exit 0")
-        assert not set("$`%\\!\n") & set(handler["command"])
+        # The shared form, the same in every plugin that ships the gate.
+        assert handler["command"] == (
+            'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py" hook; exit 0'
+        )
     command = _hook_command("PreToolUse")
     gate = ROOT / "scripts/approval_gate.py"
 
@@ -109,6 +110,9 @@ def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_i
             env["CLAUDE_PLUGIN_ROOT"] = root
         event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default",
                  "cwd": str(ROOT), "tool_input": {"command": tool_command, "run_in_background": False}}
+        if "-Command" in shell:
+            # Claude Code rewrites its placeholders to this form for PowerShell.
+            line = line.replace("${CLAUDE_PLUGIN_ROOT}", "${env:CLAUDE_PLUGIN_ROOT}")
         result = subprocess.run([*shell, line], env=env, input=json.dumps(event).encode(), capture_output=True, timeout=30)
         assert result.returncode == 0, (shell, tool_command, result.stderr)
         return result.stdout.decode("utf-8")

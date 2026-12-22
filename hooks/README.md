@@ -18,10 +18,12 @@ for native Windows setup.
 All are `command` hooks (timeouts of 10 or 15 seconds) written as one command string,
 because Copilot CLI ignores a separate argument list next to `command` and
 denies a tool call when a `PreToolUse` hook crashes. The
-string holds no shell characters, so it reads the same in `sh`, Git Bash and
-PowerShell. Python takes the plugin folder from the `CLAUDE_PLUGIN_ROOT`
-environment variable, so a path with spaces or quotes never reaches a shell.
-Tested in `sh` on Linux; CI runs it in Git Bash and PowerShell. Copilot CLI and
+two status hooks hold no shell characters, so they read the same in `sh`, Git
+Bash and PowerShell, and Python takes the plugin folder from the
+`CLAUDE_PLUGIN_ROOT` environment variable. The approval hook uses the form
+shared by all our plugins and always ends with exit 0.
+Tested in `sh` on Linux; the Windows CI job runs all three in Git Bash and
+PowerShell. Copilot CLI and
 Codex as plugin hosts are untested. The hooks do not use the plugin cache as a
 vault.
 

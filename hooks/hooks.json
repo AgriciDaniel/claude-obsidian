@@ -31,21 +31,21 @@
           {
             "type": "command",
             "if": "Bash(*approval_gate.py*)",
-            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','approval_gate.py'),run_name='__main__')\" hook; exit 0",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
             "timeout": 10,
             "onFailure": "continue"
           },
           {
             "type": "command",
             "if": "Bash(*--plan*)",
-            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','approval_gate.py'),run_name='__main__')\" hook; exit 0",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
             "timeout": 10,
             "onFailure": "continue"
           },
           {
             "type": "command",
             "if": "Bash(*APPROVAL_TICKET=*)",
-            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','approval_gate.py'),run_name='__main__')\" hook; exit 0",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
             "timeout": 10,
             "onFailure": "continue"
           }
