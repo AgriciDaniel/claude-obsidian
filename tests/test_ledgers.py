@@ -790,6 +790,11 @@ def test_source_validation_and_staleness() -> None:
         "https://example.com/object?X-Amz-Credential=AKIAEXAMPLE",
         "https://example.com/object?X-Amz-Security-Token=secret",
         "https://example.com/object?AWSAccessKeyId=AKIAEXAMPLE",
+        "https://example.com/object?passwd=x",
+        "https://example.com/object?user_pwd=x",
+        "https://example.com/object?jwt=x",
+        "https://example.com/object?sessionid=x",
+        "https://example.com/object?code_verifier=x&bearer=x",
     ):
         source["origin"]["locator"] = locator
         errors = validate_source_ledger(ledger)
