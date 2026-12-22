@@ -62,7 +62,8 @@ problems. We wrote the fixes ourselves.
 ### Security
 
 - One gate for paid, remote and deleting actions (`scripts/approval_gate.py`). An
-  approval covers one exact plan, works once and lasts 15 minutes. It comes from
+  approval covers one exact plan, works once and ends 15 minutes after the plan
+  was made. It comes from
   Claude Code's own prompt or from an `approve` command in your own terminal
   window. SECURITY.md says what it does not stop.
 - Web pages are read by a new agent, `source-reader`, that has web tools only. The

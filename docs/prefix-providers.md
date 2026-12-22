@@ -176,7 +176,8 @@ A run with `--allow-egress`, or with a remote Ollama server, takes two steps:
    unchanged. The plan names the server, the model, the vault folder, the number
    of requests and the highest cost. When no page needs a request, there is no
    plan and the run finishes.
-2. Within 15 minutes, a person approves the plan and it runs once:
+2. Within 15 minutes of the time the plan was made, a person approves it and it
+   runs once:
    - In Claude Code with the plugin, the agent runs the printed
      `approval_gate.py run <plan id>` command alone and unchanged. Claude Code
      then asks the person.

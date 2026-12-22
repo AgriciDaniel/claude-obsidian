@@ -88,8 +88,8 @@ The first run changes and sends nothing, prints the plan and exits 3. In Claude
 Code the plugin's `PreToolUse` hook then shows you the permission prompt. In bypass
 mode, in `dontAsk` mode, with `claude -p` and in other AI tools you run the printed
 `approve` command in your own terminal window. A flag, an environment variable or
-an answer in chat does not count. An approval works once, for 15 minutes, and not
-when the pages, the price limit, the records or the lock changed.
+an answer in chat does not count. An approval works once, ends 15 minutes after
+the plan was made, and does not count when the pages, the price limit, the records or the lock changed.
 `scripts/approval_gate.py` does this, and keeps its key, plans and tickets in
 `~/.local/state/skill-approvals`.
 

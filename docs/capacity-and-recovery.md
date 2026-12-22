@@ -98,7 +98,7 @@ gives the total and the oldest 50 names. Then either
   `approval_gate.py approve PLAN_ID` command, and type the name of the vault
   folder. A `!` command inside Claude Code has no terminal and is refused.
 
-A plan works once and for 15 minutes. If a record or the lock changed in the
+A plan works once and ends 15 minutes after it was made, however late you approve it. If a record or the lock changed in the
 meantime, it is refused and you make a new one. Without `--apply`, prune only
 lists what it would delete and asks nobody. When there is nothing to delete or no
 lock to remove, nobody is asked either. A scheduled job cannot approve itself, so

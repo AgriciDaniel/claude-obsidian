@@ -268,7 +268,7 @@ Claude itself, the web tools of your AI tool, and extras you install, such as De
 | **Publish.** Nothing here pushes or publishes. A Git checkpoint is a local commit you ask for | `claude_obsidian/checkpoint.py` |
 | **Secrets.** Links with a known password or key field are refused, and so is a release archive that contains one | `claude_obsidian/url_safety.py` and `claude_obsidian/release.py` |
 
-Your yes counts for one plan, once, for 15 minutes. You give it in Claude Code's own prompt, or with an `approve` command in your own terminal window. Open plans are kept in `~/.local/state/skill-approvals`. The gate stops an AI that is mistaken or misled. It cannot stop malware that already runs as you. [SECURITY.md](SECURITY.md) has the limits.
+Your yes counts for one plan, once, and ends 15 minutes after the plan was made. You give it in Claude Code's own prompt, or with an `approve` command in your own terminal window. Open plans are kept in `~/.local/state/skill-approvals`. The gate stops an AI that is mistaken or misled. It cannot stop malware that already runs as you. [SECURITY.md](SECURITY.md) has the limits.
 
 **Updates.** Claude Code does not update plugins from this marketplace on its own unless you turn that on. To update, run:
 
