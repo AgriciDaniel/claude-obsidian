@@ -32,6 +32,30 @@ def _gate() -> Any:
     return module
 
 
+def refuse_unneeded_plan(plan_id: str | None) -> None:
+    """Stop a run that got a plan but would act without an approval.
+
+    It is not the run the person approved: the server, for one, is another.
+    """
+
+    if plan_id:
+        error = (
+            "this run needs no approval, so it is not the run of that plan. "
+            "Nothing was done. Leave out --plan, or repeat the command of the plan"
+        )
+        print(json.dumps({"status": "refused", "done": False, "error": error}, indent=2))
+        raise SystemExit(4)
+
+
+def keep_server_in_plan(url: str) -> None:
+    """Add the resolved address to the arguments that the plan will run again.
+
+    It may come from OLLAMA_URL, which the approved run does not have.
+    """
+
+    sys.argv[1:1] = ["--ollama-url", url]
+
+
 def require_person(
     plan_id: str | None,
     *,

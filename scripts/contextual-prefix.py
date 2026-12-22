@@ -101,6 +101,7 @@ if str(PLUGIN_ROOT / "scripts") not in sys.path:
     sys.path.append(str(PLUGIN_ROOT / "scripts"))
 
 import approval_gate
+from claude_obsidian.approval import keep_server_in_plan, refuse_unneeded_plan
 from claude_obsidian.errors import TerminationRequested
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
@@ -1542,6 +1543,7 @@ def authorize_provider_run(args, pages):
     vault write. A run that needs no request needs no approval.
     """
     if not provider_needs_approval(args):
+        refuse_unneeded_plan(args.plan)
         return None
     paid = not args.local_ollama
     tier = "anthropic-api" if paid else "ollama-local"
@@ -1599,6 +1601,7 @@ def authorize_provider_run(args, pages):
         hashes.extend(f"{page.page_rel}\t{item}" for item in page_hashes)
         log(f"  in the plan: {page.page_rel}  requests={len(sizes)}  bytes={page_bytes}")
     if not budget.requests:
+        refuse_unneeded_plan(args.plan)
         log("No page needs a model request, so nothing has to be approved.")
         return approval
 
@@ -1621,6 +1624,8 @@ def authorize_provider_run(args, pages):
         details.append("at most one request is repeated, if the server rejects the think option")
         if url.startswith("http://"):
             details.append("connection: http, not encrypted")
+        if not args.plan:
+            keep_server_in_plan(url)
     approval_gate.gate_or_exit(
         args.plan,
         app="claude-obsidian",
@@ -2161,6 +2166,7 @@ def main():
             log(f"ERR: {args.path} is not a readable file.")
             return EXIT_PAGE_MISSING
     if args.peek:
+        refuse_unneeded_plan(args.plan)
         return process_selection(args, pages)
 
     # Reject a known address collision before creating runtime lock state. The

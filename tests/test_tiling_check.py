@@ -1111,6 +1111,33 @@ def test_remote_run_stops_when_the_model_changed_after_the_plan():
         assert_eq("other model build: cache kept", before, cache.read_bytes())
 
 
+def test_approved_plan_runs_against_the_approved_server_only():
+    """The printed run command has no OLLAMA_URL, so the plan must hold it."""
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", FAKE_MODEL) as approved, FakeOllamaServer("good", FAKE_MODEL) as other):
+        vault, _cache = _fake_server_vault(directory, pages=2)
+        script = GatedScript(folder, "tiling-check.py")
+        arguments = ("--vault", str(vault), "--model", FAKE_MODEL, "--allow-remote-ollama")
+        script.env["OLLAMA_URL"] = _remote_url(approved)
+        plan = json.loads(script.run(*arguments).stdout)["plan_id"]
+        script.approve(plan)
+        for url in (other.url, _remote_url(other)):
+            script.env["OLLAMA_URL"] = url
+            before = tree_bytes(vault)
+            wrong = script.run(*arguments, "--plan", plan)
+            assert_eq(f"{url}: the plan is for another server", 4, wrong.returncode)
+            assert_eq(f"{url}: refusal is JSON", "refused", json.loads(wrong.stdout)["status"])
+            assert_eq(f"{url}: nothing changed", before, tree_bytes(vault))
+        done = script.run_plan(plan)
+        assert_eq("approved run succeeds", 0, done.returncode)
+        assert_eq("the approved server got the pages", 2, approved.count("POST", "/api/embed"))
+        assert_eq("the other server got nothing", [], other.requests)
+        for extra in (("--peek",), ()):  # --peek and an all cached run send no page text
+            script.env["OLLAMA_URL"] = _remote_url(approved)
+            assert_eq(f"{extra}: a plan that is not needed is refused", 4,
+                      script.run(*arguments, *extra, "--plan", plan).returncode)
+
+
 def test_help_lists_exit_codes():
     result = subprocess.run([sys.executable, str(HELPER), "--help"],
                             capture_output=True, text=True, timeout=20, check=False)
@@ -1366,6 +1393,7 @@ if __name__ == "__main__":
         test_page_over_the_context_window_is_reported_and_the_rest_is_kept()
         test_remote_run_needs_one_approved_plan()
         test_remote_run_stops_when_the_model_changed_after_the_plan()
+        test_approved_plan_runs_against_the_approved_server_only()
         test_help_lists_exit_codes()
         test_duplicate_remote_status_keys_block_every_page_body()
         test_malformed_http_status_uses_documented_exits()

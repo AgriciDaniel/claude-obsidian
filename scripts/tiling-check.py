@@ -64,6 +64,7 @@ if str(PLUGIN_ROOT / "scripts") not in sys.path:
     sys.path.append(str(PLUGIN_ROOT / "scripts"))
 
 import approval_gate
+from claude_obsidian.approval import keep_server_in_plan, refuse_unneeded_plan
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
@@ -614,7 +615,10 @@ def authorize_remote_run(
         to_send[rel] = body_hash(body, "")
         size += len(body.encode("utf-8"))
     if not to_send:
+        refuse_unneeded_plan(plan_id)
         return to_send, identity
+    if not plan_id:
+        keep_server_in_plan(ollama_url)
     for rel in to_send:
         log(f"  in the plan: {rel}")
     details = [
@@ -700,6 +704,8 @@ def run_check(
         approved, cached_identity = authorize_remote_run(
             candidates, rebuild, ollama_url, model, plan_id
         )
+    else:
+        refuse_unneeded_plan(plan_id)
     if approved is not None and not approved:
         # Nothing to send: compare the cached vectors without a request.
         log("no page needs a new embedding; the remote server was not contacted")
@@ -963,8 +969,10 @@ def main(argv: list[str]) -> int:
     )
     p.add_argument("--rebuild-cache", action="store_true")
     p.add_argument("--peek", action="store_true")
+    p.add_argument("--ollama-url", default=os.environ.get("OLLAMA_URL") or DEFAULT_OLLAMA_URL,
+                   help="Ollama base URL; defaults to OLLAMA_URL, then to this machine")
     p.add_argument("--allow-remote-ollama", action="store_true",
-                   help="allow OLLAMA_URL to point outside localhost; a person has to "
+                   help="allow a server outside localhost; a person has to "
                    "approve the plan that the first run prints")
     approval_gate.add_plan_argument(p)
     p.add_argument("--model", default=DEFAULT_MODEL)
@@ -978,12 +986,11 @@ def main(argv: list[str]) -> int:
         log(f"ERR: invalid --model: {exc}")
         return EXIT_USAGE
 
-    env_url = os.environ.get("OLLAMA_URL")
-    raw_url = env_url or DEFAULT_OLLAMA_URL
+    raw_url = args.ollama_url
     parsed_url = _validate_ollama_base_url(raw_url)
     if parsed_url is None:
         log(
-            "ERR: OLLAMA_URL must be a credential-free http(s) base URL "
+            "ERR: the Ollama URL must be a credential-free http(s) base URL "
             "without a query or fragment."
         )
         return EXIT_USAGE
@@ -995,13 +1002,14 @@ def main(argv: list[str]) -> int:
         )
     except ValueError:
         log(
-            f"ERR: OLLAMA_URL={raw_url!r} is not localhost. "
+            f"ERR: the Ollama URL {raw_url!r} is not localhost. "
             "Vault content would be POSTed to a non-local host. "
             "Pass --allow-remote-ollama to plan such a run for approval."
         )
         return EXIT_USAGE
 
     if args.peek:
+        refuse_unneeded_plan(args.plan)
         return cmd_peek(ollama_url, args.model)
     return run_check(
         rebuild=args.rebuild_cache,

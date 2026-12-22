@@ -2138,6 +2138,29 @@ def test_remote_ollama_run_needs_an_approved_plan():
         assert_eq("a local server needs no approval", 0, local.returncode)
 
 
+def test_approved_prefix_plan_runs_against_the_approved_server_only():
+    """The address can come from OLLAMA_URL, which the printed run command lacks."""
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", "tiny:fixture") as approved, FakeOllamaServer("good", "tiny:fixture") as other):
+        vault = _pages_vault(directory, [("A", "A", "Alpha."), ("B", "B", "Beta.")])
+        script = GatedScript(folder, "contextual-prefix.py")
+        arguments = ("--vault", str(vault), "--all", "--local-ollama", "--ollama-model", "tiny:fixture",
+                     "--allow-remote-ollama")
+        remote = approved.url.replace("127.0.0.1", "0.0.0.0")
+        script.env["OLLAMA_URL"] = remote
+        plan = json.loads(script.run(*arguments).stdout)["plan_id"]
+        script.approve(plan)
+        script.env["OLLAMA_URL"] = other.url
+        before = tree_bytes(vault)
+        for extra in ((), ("--peek",), ("--no-llm",)):
+            refused = script.run(*arguments, *extra, "--plan", plan)
+            assert_eq(f"{extra}: this run needs no approval, so the plan is refused", 4, refused.returncode)
+            assert_eq(f"{extra}: nothing changed", before, tree_bytes(vault))
+        assert_eq("approved run succeeds", 0, script.run_plan(plan).returncode)
+        assert_eq("the approved server got the pages", 2, len(_generate_requests(approved)))
+        assert_eq("the other server got nothing", [], other.requests)
+
+
 def test_page_changed_after_the_approval_is_not_sent():
     with (tempfile.TemporaryDirectory() as directory, FakeAnthropicServer() as server):
         vault = _pages_vault(directory, [("A", "A", "Alpha."), ("B", "B", "Beta.")])
@@ -2487,6 +2510,7 @@ def main():
     test_paid_run_needs_one_approved_plan()
     test_paid_run_refuses_early_and_respects_budgets()
     test_remote_ollama_run_needs_an_approved_plan()
+    test_approved_prefix_plan_runs_against_the_approved_server_only()
     test_page_changed_after_the_approval_is_not_sent()
     print("\nAll contextual-prefix tests passed.")
 
