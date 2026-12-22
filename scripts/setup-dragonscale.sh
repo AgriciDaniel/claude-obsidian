@@ -26,6 +26,9 @@ replaced. This does not install, probe, or download Ollama or any model.
 Pin --generated-at for the preview, then repeat that exact value (and
 --operation-id when supplied) with the reviewed --approved-plan-sha256 when
 applying the plan.
+
+Exit codes: 0 done, 2 wrong arguments. Any other code comes from
+claude-obsidian.py, whose --help lists them.
 EOF
 }
 

@@ -72,6 +72,19 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 MAX_PRUNE_NAMES_SHOWN = 50
 
 
+EXIT_CODES = """exit codes:
+  0    done, or a preview was printed
+  1    the command ran and its report is not clean, or the capture failed
+  2    wrong arguments, or the request, plan or data was refused
+  3    a person has to approve first: the plan is on stdout. Or an interrupted
+       write needs recovery: the ERR line on stderr says so
+  4    a checkpoint was refused, or a plan or approval does not match any more
+  10   the search index is missing or outdated
+  75   another process holds the lock, or a file changed since the plan
+  143  stopped by a termination signal
+"""
+
+
 def _emit(value: Any, *, pretty: bool = True) -> None:
     if isinstance(value, str):
         print(value)
@@ -1178,7 +1191,11 @@ def command_checkpoint(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="claude-obsidian.py")
+    parser = argparse.ArgumentParser(
+        prog="claude-obsidian.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=EXIT_CODES,
+    )
     parser.add_argument("--version", action="version", version=__version__)
     subcommands = parser.add_subparsers(dest="command", required=True)
 

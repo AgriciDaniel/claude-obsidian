@@ -70,6 +70,7 @@ problems. We wrote the fixes ourselves.
 - A guide for one vault on several devices, `docs/multiple-devices.md`. Obsidian
   Sync does not carry your source files.
 - A `SessionStart` message when an earlier write was interrupted.
+- `--help` lists the exit codes, for the main command and the setup scripts.
 - `evals/`: 15 cases for `claude plugin eval`, four of them with hostile text.
 - For contributors: an automatic list of new addresses, imports, hooks and skill
   text in a pull request, issue forms, a check for hidden characters, and a weekly

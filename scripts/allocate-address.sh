@@ -10,6 +10,9 @@
 #   scripts/allocate-address.sh [--vault PATH] [--peek]
 #
 # Legacy `allocate` and `--rebuild` modes fail closed with migration guidance.
+#
+# Exit codes: 0 done, 2 wrong arguments, a retired mode or no usable vault,
+# 3 the stored counter is damaged.
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -29,7 +32,7 @@ while [ "$#" -gt 0 ]; do
     --peek) MODE="peek" ;;
     allocate|--rebuild) MODE="disabled" ;;
     -h|--help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "ERR: unknown argument: $1" >&2; exit 2 ;;
