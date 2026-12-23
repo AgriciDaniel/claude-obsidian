@@ -287,7 +287,8 @@ claude plugin update claude-obsidian@agricidaniel-claude-obsidian
 | Where | Status |
 |---|---|
 | Claude Code 2.1.355 on Linux | Tested on 2026-12-22: 15 sessions with the plugin, four of them with hostile text |
-| Command line on Linux and macOS, Python 3.11 to 3.15 | Tested: the full test suite runs in CI |
+| Command line on Linux and macOS, Python 3.11 to 3.14 | Tested: the full test suite runs in CI |
+| The same on Python 3.15 | Tested by hand on Linux on 2026-12-23. CI is set up for it |
 | Command line on native Windows | Partly tested: CI runs the read-only parts and the hooks. Writing needs WSL |
 | Claude Code on macOS | Untested |
 | Claude Code on Windows, and WSL | Untested |
