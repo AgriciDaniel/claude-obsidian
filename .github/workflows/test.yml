@@ -156,11 +156,13 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Run portable validators
+        if: success() || failure()
         run: |
           python scripts/claude-obsidian.py package validate
           python scripts/claude-obsidian.py contracts --check-only
 
       - name: Prove tests did not mutate or create product files
+        if: success() || failure()
         run: |
           git diff --exit-code
           test -z "$(git status --porcelain=v1 --untracked-files=all)"

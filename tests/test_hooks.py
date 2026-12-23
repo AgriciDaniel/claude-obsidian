@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -162,7 +163,7 @@ def _hook_command(event: str) -> str:
 
 def test_one_string_hooks_run_in_every_shell_and_with_awkward_plugin_paths() -> None:
     with tempfile.TemporaryDirectory() as directory:
-        base = Path(directory)
+        base = Path(directory).resolve()  # the message shows the resolved path; TEMP can be a short name
         plugin = base / "plugin dir's & (copy)"
         for name in ("claude_obsidian", "scripts"):
             shutil.copytree(ROOT / name, plugin / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -170,7 +171,8 @@ def test_one_string_hooks_run_in_every_shell_and_with_awkward_plugin_paths() -> 
         operation = vault / ".vault-meta/transactions/op-1"
         operation.mkdir(parents=True)
         (operation / "journal.json").write_text('{"state": "applying"}', encoding="utf-8")
-        for shell in _hook_shells():
+
+        def check(shell: list[str]) -> None:
             for event in ("SessionStart", "Stop"):
                 result = subprocess.run(
                     [*shell, _hook_command(event)],
@@ -184,7 +186,7 @@ def test_one_string_hooks_run_in_every_shell_and_with_awkward_plugin_paths() -> 
                 assert result.returncode == 0, label
                 payload = json.loads(result.stdout.decode("utf-8"))
                 assert "applying=1" in payload["systemMessage"], label
-                assert str(plugin / "scripts") in payload["systemMessage"], label
+                assert str(plugin / "scripts") in payload["systemMessage"], (label, payload["systemMessage"])
                 if event == "SessionStart":
                     context = payload["hookSpecificOutput"]["additionalContext"]
                     assert "SHELL_SENTINEL caf\u00e9" in context, label
@@ -195,6 +197,14 @@ def test_one_string_hooks_run_in_every_shell_and_with_awkward_plugin_paths() -> 
                 input=b"{}", capture_output=True, timeout=30,
             )
             assert (silent.returncode, silent.stdout) == (0, b""), silent.stderr
+
+        failed = []
+        for shell in _hook_shells():
+            try:
+                check(shell)
+            except Exception:  # one shell must not hide the next
+                failed.append(f"{shell[0]}:\n{traceback.format_exc()}")
+        assert not failed, "\n".join(failed)
 
 
 def test_session_start_warns_about_an_interrupted_write_without_the_context_opt_in() -> None:
@@ -959,8 +969,15 @@ def test_stop_status_enforces_consent_and_flags_dangling_transactions_symlink() 
 
 def main() -> None:
     tests = [value for name, value in globals().items() if name.startswith("test_")]
+    failed = []
     for test in tests:
-        test()
+        try:
+            test()
+        except Exception:  # go on, so that one run shows every failure
+            failed.append(test.__name__)
+            traceback.print_exc()
+    if failed:
+        sys.exit(f"{len(failed)} of {len(tests)} hook tests failed: {', '.join(failed)}")
     print(f"All {len(tests)} hook tests passed.")
 
 
