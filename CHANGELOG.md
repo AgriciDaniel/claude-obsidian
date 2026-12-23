@@ -15,10 +15,11 @@ implementation record for older releases.
   snapshot, and how to switch that off. We read this in the Claude Code
   documentation and have not checked it in a live session.
 - Error messages show a vault path on one line, with line breaks, terminal codes
-  and invisible characters escaped. A path over 300 characters loses its middle and
-  keeps its end, so the note is still named. The path can come
-  from the config file of a downloaded project. A `vault` value with a control
-  character, or one longer than 4,096 bytes, is refused.
+  and hidden characters escaped. A path over 300 characters loses its middle and
+  keeps its end, so the note is still named. The path can come from the config file
+  of a downloaded project. A `vault` value with a control character, or one longer
+  than 4,096 bytes, is refused. A command to copy holds the whole path, also for
+  names with joined emoji or with the spaces and joiners of Persian and Japanese.
 
 ### Changed
 

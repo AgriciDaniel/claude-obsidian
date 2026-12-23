@@ -22,18 +22,27 @@ MAX_SHOWN_PATH_CHARACTERS = 300
 SHOWN_PATH_END = 256  # "/" and the longest name a file can have
 
 
-def _printable(text: str) -> str:
-    """Escape line breaks, terminal codes and invisible characters."""
+def _is_shown(character: str) -> bool:
+    """Not a line break, terminal code, direction mark or other hidden character.
 
-    return "".join(
-        character if character.isprintable() else character.encode("unicode_escape").decode("ascii")
-        for character in text
+    Python calls some characters of ordinary names unprintable: every space but
+    the ASCII one, and the two joiners of Persian, Indic scripts and emoji.
+    """
+
+    return (
+        character.isprintable()
+        or character in "\u200c\u200d"
+        or unicodedata.category(character) == "Zs"
     )
 
 
-def _is_plain_path(path: Path) -> bool:
-    text = str(path)
-    return text.isprintable() and len(text) <= MAX_SHOWN_PATH_CHARACTERS
+def _printable(text: str) -> str:
+    """Escape line breaks, terminal codes and hidden characters."""
+
+    return "".join(
+        character if _is_shown(character) else character.encode("unicode_escape").decode("ascii")
+        for character in text
+    )
 
 
 def shown_path(path: Path | str) -> str:
@@ -53,11 +62,22 @@ def shown_path(path: Path | str) -> str:
 
 
 def vault_option(path: Path) -> str:
-    """``--vault PATH`` for a command to copy; no path that needs escaping or cutting."""
+    """``--vault PATH`` for a command to copy: the whole path, on one line.
 
-    if _is_plain_path(path):
-        return f"--vault {shlex.quote(str(path))}"
-    return "--vault and the folder that the user names"
+    Hidden characters are written as octal bytes in ``$'...'``, which bash and zsh
+    turn back into the real name.
+    """
+
+    text = str(path)
+    if all(map(_is_shown, text)):
+        return f"--vault {shlex.quote(text)}"
+    quoted = "".join(
+        f"\\{character}" if character in "\\'"
+        else character if _is_shown(character)
+        else "".join(f"\\{byte:03o}" for byte in os.fsencode(character))
+        for character in text
+    )
+    return f"--vault $'{quoted}'"
 
 
 class VaultSelectionError(RuntimeError):
@@ -111,13 +131,17 @@ def selection_fields(selection: VaultSelection) -> dict[str, str]:
 
 
 def _outside_workspace_message(selection: VaultSelection) -> str:
-
+    choice = (
+        vault_option(selection.root)
+        if len(str(selection.root)) <= MAX_SHOWN_PATH_CHARACTERS
+        else "--vault and the folder that the user names"
+    )
     return (
         f"{shown_path(selection.config or Path())} selects a vault outside its own project "
         f"folder: {shown_path(selection.root)}. A project config may not choose it, not even "
         "for reading, because a downloaded project could name your private notes. Only the user can "
         "decide this: set CLAUDE_OBSIDIAN_VAULT for good, or repeat the command with "
-        f"{vault_option(selection.root)}"
+        f"{choice}"
     )
 
 

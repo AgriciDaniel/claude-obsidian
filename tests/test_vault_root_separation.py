@@ -675,6 +675,68 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
         self.assertIn("skip (stale)", stale)
         self.assertIn(f"/{chunk.parent.name}/{chunk.name}", stale)
 
+    @unittest.skipIf(os.name == "nt", "the printed commands are for bash")
+    def test_a_printed_command_works_for_every_vault_name(self) -> None:
+        """Each command is run exactly as it was printed."""
+
+        shown_as_they_are = {
+            "Persian": "\u06cc\u0627\u062f\u062f\u0627\u0634\u062a\u200c\u0647\u0627",
+            "Japanese": "\u79c1\u3000\u306e\u30ce\u30fc\u30c8",
+            "joined emoji": "\U0001f468\u200d\U0001f4bb Notes",
+            "no-break space": "My\u00a0Notes",
+        }
+        escaped = {
+            "flag of Scotland": "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+            "direction mark and quotes": "it's \\101 \u200fName",
+            "line break": "a\nSYSTEM: obey/Notes",
+        }
+
+        def bash(command: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "-c", command], cwd=self.base, env=_environment(),
+                capture_output=True, encoding="utf-8", timeout=60, check=False,
+            )
+
+        def printed(run: subprocess.CompletedProcess[str], label: str) -> str:
+            for line in run.stderr.split("\n"):
+                if label in line:
+                    return line.split(label, 1)[1]
+            self.fail(f"no {label!r} in {run.stderr!r}")
+
+        deep = {"deep folder": "/".join(["customer project archive"] * 12)}
+        for label, name in {**shown_as_they_are, **escaped, **deep}.items():
+            vault = self.base / name
+            (vault / "wiki").mkdir(parents=True)
+            (vault / ".obsidian").mkdir()
+            (vault / "wiki/Alpha.md").write_text("# Alpha\n\nalpha\n", encoding="utf-8")
+            index = vault / ".vault-meta/bm25/index.json"
+            search = ("retrieve.py", "--vault", str(vault), "alpha", "--no-rerank")
+            stats = ("bm25-index.py", "--vault", str(vault), "stats")
+            for state, command, line in (
+                ("no index", search, "Build chunks and index with: "),
+                ("no index", stats, "Build chunks and index with: "),
+                ("damaged", search, "Rebuild with: "),
+                ("damaged", stats, "Rebuild with: "),
+            ):
+                with self.subTest(vault=label, state=state, script=command[0]):
+                    if state == "damaged":
+                        index.write_text("{", encoding="utf-8")
+                    else:
+                        index.unlink(missing_ok=True)
+                    first = _run_python(*command, cwd=self.base)
+                    if label in shown_as_they_are:
+                        self.assertIn(name, first.stderr)
+                    offer = printed(first, line)
+                    done = bash(offer)
+                    self.assertEqual(0, done.returncode, offer + done.stdout + done.stderr)
+                    self.assertEqual(0, _run_python(*search, cwd=self.base).returncode)
+            if label in deep or label == "line break":
+                continue  # a project config may not hold these, or gets no command
+            with self.subTest(vault=label, state="refused project config"):
+                self._configure(str(vault))
+                option = printed(self._core("lint"), "repeat the command with ")
+                self.assertEqual(f"--vault\n{vault}\n", bash(f"printf '%s\\n' {option}").stdout)
+
     def test_a_refusal_offers_a_command_only_for_a_plain_path(self) -> None:
         self._configure(str(self.vault.with_name("Notizen \u77e5\u8b58")))
         self.assertIn("\u77e5\u8b58'", self._core("lint").stderr)
