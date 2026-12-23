@@ -22,6 +22,7 @@ from .paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    shown_path,
 )
 
 STALE_AFTER_DAYS = 7
@@ -467,7 +468,7 @@ def detect_transport_main(
         print(f"ERR: cannot identify vault root: {exc}", file=sys.stderr)
         return 2
     if not stat.S_ISDIR(initial_stat.st_mode):
-        print(f"ERR: vault root is not a directory: {vault_str}", file=sys.stderr)
+        print(f"ERR: vault root is not a directory: {shown_path(vault_path)}", file=sys.stderr)
         return 2
     expected_identity = (initial_stat.st_dev, initial_stat.st_ino)
 
@@ -475,11 +476,11 @@ def detect_transport_main(
     output_file = meta_dir / "transport.json"
 
     if meta_dir.is_symlink() or (meta_dir.exists() and not meta_dir.is_dir()):
-        print(f"ERR: .vault-meta is not a safe directory: {meta_dir}", file=sys.stderr)
+        print(f"ERR: .vault-meta is not a safe directory: {shown_path(meta_dir)}", file=sys.stderr)
         return 2
     if output_file.is_symlink() or (output_file.exists() and not output_file.is_file()):
         print(
-            f"ERR: transport snapshot is not a safe regular file: {output_file}",
+            f"ERR: transport snapshot is not a safe regular file: {shown_path(output_file)}",
             file=sys.stderr,
         )
         return 2

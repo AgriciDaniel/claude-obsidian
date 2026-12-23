@@ -79,6 +79,8 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    shown_path,
+    vault_option,
 )
 from claude_obsidian.transaction import (
     MutationLock,
@@ -245,7 +247,7 @@ def _pinned_chunk_documents(meta_fd):
     try:
         chunks_fd = _open_runtime_directory(meta_fd, "chunks")
     except FileNotFoundError:
-        log(f"ERR: no chunks directory at {CHUNKS_DIR}")
+        log(f"ERR: no chunks directory at {shown_path(CHUNKS_DIR)}")
         raise SystemExit(EXIT_NO_CHUNKS)
     except OSError as exc:
         raise TransactionError(
@@ -261,7 +263,7 @@ def _pinned_chunk_documents(meta_fd):
             try:
                 address_fd = _open_runtime_directory(chunks_fd, address)
             except OSError:
-                log(f"  skip (unsafe runtime directory): {CHUNKS_DIR / address}")
+                log(f"  skip (unsafe runtime directory): {shown_path(CHUNKS_DIR / address)}")
                 continue
             try:
                 with os.scandir(address_fd) as entries:
@@ -285,7 +287,7 @@ def _pinned_chunk_documents(meta_fd):
                         assert raw is not None
                         data = json.loads(raw.decode("utf-8"))
                     except (UnicodeDecodeError, json.JSONDecodeError, OSError, TransactionError) as exc:
-                        log(f"  skip (unreadable): {CHUNKS_DIR / address / name} - {exc}")
+                        log(f"  skip (unreadable): {shown_path(CHUNKS_DIR / address / name)} - {exc}")
                         continue
                     yield address, name, data
             finally:
@@ -493,22 +495,22 @@ def discover_chunks(*, meta_fd=None, vault_root_fd=None):
     source_hashes: dict[str, str | None] = {}
     if meta_fd is None:
         if not CHUNKS_DIR.is_dir():
-            log(f"ERR: no chunks directory at {CHUNKS_DIR}")
+            log(f"ERR: no chunks directory at {shown_path(CHUNKS_DIR)}")
             sys.exit(EXIT_NO_CHUNKS)
         candidates = []
         for chunk_file in sorted(CHUNKS_DIR.glob("*/chunk-*.json")):
             if chunk_file.is_symlink():
-                log(f"  skip (unsafe symlink): {chunk_file}")
+                log(f"  skip (unsafe symlink): {shown_path(chunk_file)}")
                 continue
             try:
                 chunk_file.resolve(strict=True).relative_to(CHUNKS_DIR.resolve())
             except (OSError, ValueError):
-                log(f"  skip (path escape): {chunk_file}")
+                log(f"  skip (path escape): {shown_path(chunk_file)}")
                 continue
             try:
                 data = json.loads(chunk_file.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError) as e:
-                log(f"  skip (unreadable): {chunk_file} - {e}")
+                log(f"  skip (unreadable): {shown_path(chunk_file)} - {e}")
                 continue
             candidates.append((chunk_file.parent.name, chunk_file.name, data))
     else:
@@ -528,7 +530,7 @@ def discover_chunks(*, meta_fd=None, vault_root_fd=None):
             vault_root_fd=vault_root_fd,
         )
         if not current:
-            log(f"  skip (stale): {chunk_file} - {reason}")
+            log(f"  skip (stale): {shown_path(chunk_file)} - {reason}")
             continue
         chunk_id = f"{address}:{idx}"
         rel_path = chunk_file.relative_to(rel_root).as_posix()
@@ -773,18 +775,18 @@ def corrupt_index(reason):
     log(f"ERR BM25_INDEX_CORRUPT: {reason}")
     log(
         f"  Rebuild with: python3 {shlex.quote(str(Path(__file__).resolve()))} "
-        f"--vault {shlex.quote(str(VAULT_ROOT))} build"
+        f"{vault_option(VAULT_ROOT)} build"
     )
     sys.exit(EXIT_INDEX_MISSING)
 
 
 def load_index():
     if not INDEX_PATH.exists() and not INDEX_PATH.is_symlink():
-        log(f"ERR: no index at {INDEX_PATH}.")
+        log(f"ERR: no index at {shown_path(INDEX_PATH)}.")
         log(
             "  Build chunks and index with: bash "
             f"{shlex.quote(str(PLUGIN_ROOT / 'scripts' / 'setup-retrieve.sh'))} "
-            f"--vault {shlex.quote(str(VAULT_ROOT))} --apply"
+            f"{vault_option(VAULT_ROOT)} --apply"
         )
         sys.exit(EXIT_INDEX_MISSING)
     try:
@@ -917,7 +919,7 @@ def main():
                 finally:
                     os.close(meta_fd)
                     os.close(root_fd)
-                log(f"Wrote {INDEX_PATH}  docs={index['doc_count']}  vocab={len(index['vocab'])}  avg_dl={index['avg_dl']:.1f}")
+                log(f"Wrote {shown_path(INDEX_PATH)}  docs={index['doc_count']}  vocab={len(index['vocab'])}  avg_dl={index['avg_dl']:.1f}")
         except TransactionError as exc:
             log(f"ERR {exc.code}: {exc}")
             return EXIT_LOCK

@@ -123,6 +123,7 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    shown_path,
 )
 from claude_obsidian.url_safety import url_credential_issue
 from claude_obsidian.transaction import (
@@ -359,10 +360,10 @@ def invalidate_bm25_index(*, meta_fd=None):
         if digest is None:
             return False
         _confined_vault_unlink(base, relative, expected_sha256=digest, root_fd=meta_fd)
-        log(f"   invalidated stale BM25 index: {BM25_INDEX_PATH}")
+        log(f"   invalidated stale BM25 index: {shown_path(BM25_INDEX_PATH)}")
         return True
     except (OSError, TransactionError) as e:
-        log(f"ERR: cannot invalidate stale BM25 index {BM25_INDEX_PATH}: {e}")
+        log(f"ERR: cannot invalidate stale BM25 index {shown_path(BM25_INDEX_PATH)}: {e}")
         raise SystemExit(EXIT_CHUNK_DIR)
 
 
@@ -610,7 +611,7 @@ def remove_stale_chunks(paths, peek=False, *, meta_fd=None):
             )
             removed += 1
         except (OSError, TransactionError) as e:
-            log(f"ERR: cannot remove stale chunk {path}: {e}")
+            log(f"ERR: cannot remove stale chunk {shown_path(path)}: {e}")
             raise SystemExit(EXIT_CHUNK_DIR)
     return removed
 
@@ -671,7 +672,7 @@ def read_page(path, *, root_fd=None):
             existing=True,
         )
     except (ValueError, TransactionError) as exc:
-        log(f"ERR: cannot read pinned page {path}: {exc}")
+        log(f"ERR: cannot read pinned page {shown_path(path)}: {exc}")
         raise SystemExit(EXIT_PAGE_MISSING) from exc
     assert raw is not None
     return _decode_page_utf8(raw, path)
@@ -681,7 +682,7 @@ def _decode_page_utf8(raw, path):
     try:
         return raw.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
-        log(f"ERR: page is not valid UTF-8: {path} (byte {exc.start})")
+        log(f"ERR: page is not valid UTF-8: {shown_path(path)} (byte {exc.start})")
         raise SystemExit(EXIT_PAGE_MISSING) from exc
 
 
@@ -2187,7 +2188,8 @@ def main():
         target = pages[0].resolve()
         if not target.is_relative_to(WIKI_DIR.resolve()):
             log(
-                f"ERR: {args.path} must resolve inside the wiki directory ({WIKI_DIR})."
+                f"ERR: {shown_path(args.path)} must resolve inside the wiki directory "
+                f"({shown_path(WIKI_DIR)})."
             )
             return EXIT_USAGE
         try:
@@ -2196,7 +2198,7 @@ def main():
             log(f"ERR: explicit page path may not traverse symlinks: {exc}")
             return EXIT_USAGE
         if not target.is_file():
-            log(f"ERR: {args.path} is not a readable file.")
+            log(f"ERR: {shown_path(args.path)} is not a readable file.")
             return EXIT_PAGE_MISSING
     if args.peek:
         refuse_unneeded_plan(args.plan)

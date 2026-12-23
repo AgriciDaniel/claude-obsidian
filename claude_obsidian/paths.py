@@ -35,7 +35,7 @@ def _is_plain_path(path: Path) -> bool:
     return text.isprintable() and len(text) <= MAX_SHOWN_PATH_CHARACTERS
 
 
-def shown_path(path: Path) -> str:
+def shown_path(path: Path | str) -> str:
     """One path for a message, on one line and cut when it is very long.
 
     A project config names some of these paths, and a stranger may have written it.
@@ -45,6 +45,14 @@ def shown_path(path: Path) -> str:
     if len(text) <= MAX_SHOWN_PATH_CHARACTERS:
         return _printable(text)
     return f"{_printable(text[:200])}... ({len(text)} characters in total)"
+
+
+def vault_option(path: Path) -> str:
+    """``--vault PATH`` for a command to copy; no path that needs escaping or cutting."""
+
+    if _is_plain_path(path):
+        return f"--vault {shlex.quote(str(path))}"
+    return "--vault and the folder that the user names"
 
 
 class VaultSelectionError(RuntimeError):
@@ -98,17 +106,13 @@ def selection_fields(selection: VaultSelection) -> dict[str, str]:
 
 
 def _outside_workspace_message(selection: VaultSelection) -> str:
-    choice = (
-        shlex.quote(str(selection.root))
-        if _is_plain_path(selection.root)
-        else "and the folder that the user names"
-    )
+
     return (
         f"{shown_path(selection.config or Path())} selects a vault outside its own project "
         f"folder: {shown_path(selection.root)}. A project config may not choose it, not even "
         "for reading, because a downloaded project could name your private notes. Only the user can "
         "decide this: set CLAUDE_OBSIDIAN_VAULT for good, or repeat the command with "
-        f"--vault {choice}"
+        f"{vault_option(selection.root)}"
     )
 
 
