@@ -35,7 +35,7 @@ from .extensions import dragonscale_bundle
 from .gates import evaluate_release_gates
 from .hook_adapter import emit_session_start, emit_stop_status, force_utf8_stdio
 from .ledgers import LedgerValidationError, migration_bundle, strict_json_loads
-from .lint_engine import lint_vault, render_markdown
+from .lint_engine import limit_report, lint_vault, render_markdown
 from .mode_config import (
     DEFAULT_MODE_CONFIG,
     VALID_MODES as MODE_NAMES,
@@ -147,6 +147,13 @@ def _require_approved_operation(
     args: argparse.Namespace, vault_root: Path, operation: dict[str, Any]
 ) -> str:
     return str(_require_approved_plan(args, vault_root, operation)["approval_sha256"])
+
+
+def _nonnegative_count(value: str) -> int:
+    count = int(value)  # argparse turns a ValueError into its usual message
+    if count < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return count
 
 
 def _add_vault_argument(parser: argparse.ArgumentParser) -> None:
@@ -483,6 +490,8 @@ def command_lint(args: argparse.Namespace) -> int:
     selection = _selection(args)
     report = lint_vault(selection.root, as_of=args.as_of, exclude=args.exclude,
                         frontmatter_policy=args.frontmatter_policy)
+    if args.limit is not None:
+        report = limit_report(report, args.limit)
     if args.format == "markdown":
         sys.stdout.write(render_markdown(report))
     else:
@@ -1305,6 +1314,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_vault_argument(lint)
     lint.add_argument("--format", choices=("json", "markdown"), default="json")
+    lint.add_argument(
+        "--limit",
+        type=_nonnegative_count,
+        metavar="N",
+        help="Show at most N findings of each kind; the counts stay complete",
+    )
     lint.add_argument("--as-of", help="ISO YYYY-MM-DD provenance freshness date")
     lint.add_argument('--frontmatter-policy', choices=('presence', 'generated'), default=None,
                       help='Generated-page value checks are opt-in; default follows vault lint configuration')

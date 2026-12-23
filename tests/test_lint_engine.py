@@ -3065,5 +3065,68 @@ class DocumentedResolutionOrderTests(unittest.TestCase):
                     self.assertTrue(others <= orphans, (others, orphans))
 
 
+class ShortReportTests(unittest.TestCase):
+    """`lint --limit N` keeps every count and shortens every list."""
+
+    # Claude Code shows about 30,000 characters of a command's output.
+    SHOWN_BY_THE_HOST = 30_000
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.vault = Path(self._temporary.name) / "vault"
+        (self.vault / "wiki").mkdir(parents=True)
+        (self.vault / ".obsidian").mkdir()
+        for number in range(200):
+            (self.vault / f"wiki/Page {number}.md").write_text(
+                f"---\ntype: concept\n---\n\n# Page {number}\n\nSee [[Missing {number}]].\n\n## Empty\n",
+                encoding="utf-8",
+            )
+
+    def _lint(self, *arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts/claude-obsidian.py"), "lint",
+             "--vault", str(self.vault), *arguments],
+            capture_output=True, encoding="utf-8", timeout=60, check=False,
+        )
+
+    def test_a_short_report_says_how_much_it_leaves_out(self) -> None:
+        full_run = self._lint()
+        self.assertGreater(len(full_run.stdout), self.SHOWN_BY_THE_HOST)
+        full = json.loads(full_run.stdout)
+        self.assertNotIn("not_shown", full)
+        run = self._lint("--limit", "20")
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertLess(len(run.stdout), self.SHOWN_BY_THE_HOST)
+        short = json.loads(run.stdout)
+        self.assertEqual(full["summary"], short["summary"])
+        self.assertEqual(200, len(full["dead_links"]))
+        self.assertEqual(full["dead_links"][:20], short["dead_links"])
+        self.assertEqual(180, short["not_shown"]["dead_links"])
+        for category, total in full["summary"]["category_counts"].items():
+            with self.subTest(category=category):
+                self.assertEqual(
+                    total, len(short[category]) + short["not_shown"].get(category, 0)
+                )
+        self.assertNotIn("read_errors", short["not_shown"])
+
+    def test_markdown_strict_and_bad_values(self) -> None:
+        run = self._lint("--limit", "3", "--format", "markdown", "--strict")
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("- 197 more not shown.", run.stdout)
+        self.assertIn(f"- Issues found: {json.loads(self._lint().stdout)['summary']['issues_found']}", run.stdout)
+        self.assertEqual([], json.loads(self._lint("--limit", "0").stdout)["dead_links"])
+        for value in ("-1", "many"):
+            self.assertEqual(2, self._lint("--limit", value).returncode)
+
+    def test_a_worker_gets_a_file_and_not_the_report_as_text(self) -> None:
+        skill = " ".join((ROOT / "skills/wiki-lint/SKILL.md").read_text(encoding="utf-8").split())
+        agent = " ".join((ROOT / "agents/wiki-lint.md").read_text(encoding="utf-8").split())
+        self.assertIn('--limit 20', skill)
+        self.assertIn('> "$REPORT"', skill)
+        self.assertIn("path of that file", skill)
+        self.assertIn("path of a file that holds the full JSON report", agent)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

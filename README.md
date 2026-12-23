@@ -348,7 +348,7 @@ From a clone of this repo, the same core is available as a portable command line
 | `doctor --vault PATH` | Shows which vault is selected and whether it is ready |
 | `init PATH` | Plans, then creates, a new vault |
 | `adopt PATH` | Plans, then adopts, an existing Obsidian vault |
-| `lint --vault PATH` | Runs the health check |
+| `lint --vault PATH` | Runs the health check. `--limit N` shows at most N findings of each kind |
 | `capture plan` / `capture apply` | Checks, then keeps, copies of local sources |
 | `transaction recover --vault PATH` | Restores the vault after an interrupted write |
 | `bench --queries FILE --vault PATH` | Measures search quality on your own questions |

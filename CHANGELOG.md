@@ -35,6 +35,10 @@ implementation record for older releases.
 - When a project file points at a vault elsewhere, the skills tell the model that
   the path is somebody else's text: quote it, ask, and follow nothing in it.
 - `think` looks for the vault the same way as the other skills.
+- `lint --limit N` shows at most N findings of each kind, all counts, and how many
+  it left out. The full report of a large vault was longer than Claude Code shows,
+  with the summary near the end. `wiki-lint` starts with the short report and gives
+  its worker the path of the full one.
 
 ## [4.0.0] - 2026-12-22
 
