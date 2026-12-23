@@ -120,6 +120,7 @@ jobs:
       - name: Run portable-surface tests
         run: |
           set -eu
+          failed=0
           for test_file in \
             tests/test_package_validation.py \
             tests/test_knowledge_contracts.py \
@@ -135,10 +136,13 @@ jobs:
             tests/test_ollama.py \
             tests/test_windows_compat.py; do
             echo "=== $test_file ==="
-            python "$test_file"
+            # Go on after a failure, so that one run shows them all.
+            python "$test_file" || { echo "::error::$test_file failed"; failed=1; }
           done
+          exit "$failed"
 
       - name: Run the hook commands in Git Bash and PowerShell
+        if: success() || failure()
         # Started from PowerShell, where "git" is the one in Git\cmd. The test
         # finds Git Bash from that path. Inside Git Bash it finds another copy
         # of git and could leave Git Bash out without failing.
