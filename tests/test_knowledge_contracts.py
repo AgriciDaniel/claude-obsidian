@@ -17,6 +17,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
+# The one Claude Code floor. README, install guide and plugin.json are compared with it.
+CLAUDE_CODE_FLOOR = "2.1.336"
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from claude_obsidian import __version__, workflow
@@ -323,7 +325,7 @@ class KnowledgeContractTests(unittest.TestCase):
     def test_one_claude_code_version_is_asked_for_and_its_reasons_are_recorded(self) -> None:
         """The approval question depends on hook repairs up to this version."""
 
-        floor = "2.1.336"
+        floor = CLAUDE_CODE_FLOOR
         documents = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
         named = {}
         for path in documents:
@@ -340,6 +342,41 @@ class KnowledgeContractTests(unittest.TestCase):
         for version in ("2.1.211", "2.1.314", "2.1.321", "2.1.326", floor):
             with self.subTest(version=version):
                 self.assertTrue(any(quote.startswith(f"{version} (") for quote in quotes))
+
+    def test_plugin_manifest_names_a_claude_code_range(self) -> None:
+        """Claude Code 2.1.323 or later refuses the plugin outside this range."""
+
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertIn("engines", plugin)
+        self.assertEqual(["claude-code"], list(plugin["engines"]))
+        # In a marketplace entry the field makes old versions refuse the whole catalog,
+        # and it would be a second place for the number.
+        for name in (".claude-plugin/marketplace.json", "config/public-marketplace.json"):
+            path = ROOT / name
+            if path.exists():
+                for entry in json.loads(path.read_text(encoding="utf-8"))["plugins"]:
+                    self.assertNotIn("engines", entry, name)
+
+    def test_manifest_range_and_text_floor_are_the_same(self) -> None:
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        manifest = plugin.get("engines", {}).get("claude-code")
+        for name in ("README.md", "docs/install-guide.md"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            versions = re.findall(r"Claude Code(?:\]\([^)]*\))? (\d+\.\d+\.\d+) or newer", text)
+            with self.subTest(document=name):
+                self.assertEqual({manifest}, {f">={version}" for version in versions})
+        guide = " ".join((ROOT / "docs/install-guide.md").read_text(encoding="utf-8").split())
+        self.assertTrue(f"needs Claude Code {manifest}," in guide, "the message in Troubleshooting")
+
+    def test_manifest_range_is_not_weakened(self) -> None:
+        """`claude plugin validate --strict` accepts `*`, so the range is checked here."""
+
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        manifest = str(plugin.get("engines", {}).get("claude-code"))
+        match = re.fullmatch(r">=(\d+)\.(\d+)\.(\d+)", manifest)
+        self.assertIsNotNone(match, f"not a plain lower limit: {manifest}")
+        floor = tuple(int(part) for part in CLAUDE_CODE_FLOOR.split("."))
+        self.assertGreaterEqual(tuple(int(part) for part in match.groups()), floor)
 
     def test_canvas_discloses_render_time_network_egress(self) -> None:
         skill = (ROOT / "skills/canvas/SKILL.md").read_text(encoding="utf-8")

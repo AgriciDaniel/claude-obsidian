@@ -780,6 +780,56 @@
       ]
     },
     {
+      "url": "https://code.claude.com/docs/en/plugins/manifest-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "engines: The Claude Code versions that the plugin works on, as a semver range under the claude-code key, such as \"engines\": { \"claude-code\": \">=2.1.400\" }. Requires Claude Code v2.1.323 or later. To keep the plugin working on v2.0.15 through v2.1.75, omit engines. Those versions reject the manifest with an Unrecognized key error when it has the field",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".claude-plugin/plugin.json",
+            "docs/install-guide.md",
+            "CHANGELOG.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/marketplace-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "engines: [...] To keep the marketplace working on v2.0.15 through v2.1.75, omit engines from every entry. Those versions reject the whole marketplace.json when any entry has the field",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "config/public-marketplace.json"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/publish",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Leave engines out of the entry: set the range in plugin.json.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "config/public-marketplace.json"
+          ]
+        }
+      ]
+    },
+    {
       "url": "https://code.claude.com/docs/en/settings-reference",
       "checked_on": "2026-12-23",
       "recheck_by": "2027-03-23",
@@ -991,6 +1041,15 @@
           "used_in": [
             "README.md",
             "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.323 (2026-11-12): Added `engines[\"claude-code\"]` to `plugin.json`: plugins outside their stated Claude Code version range are not installed, updated or loaded, and install and update pick the newest version that fits",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".claude-plugin/plugin.json",
+            "docs/install-guide.md",
+            "CHANGELOG.md"
           ]
         },
         {

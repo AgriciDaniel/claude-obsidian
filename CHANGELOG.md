@@ -26,7 +26,9 @@ implementation record for older releases.
 - **Claude Code 2.1.336 or newer** is needed now, before 2.1.295. The plugin asks for
   your approval through a hook, and Claude Code repaired cases where such a question
   or its answer got lost in 2.1.211, 2.1.314, 2.1.321, 2.1.326 and 2.1.336. Update
-  with `claude update`.
+  with `claude update`. `plugin.json` names this range now: Claude Code 2.1.323 to
+  2.1.335 refuses to install or load the plugin, 2.1.76 to 2.1.322 does not check it,
+  and 2.0.15 to 2.1.75 cannot load a plugin that names a range.
 - `source-reader`, `wiki-ingest` and `wiki-lint` run at medium effort, the default of
   their model, also when your session uses a higher level.
 

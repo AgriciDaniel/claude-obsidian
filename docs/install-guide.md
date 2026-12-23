@@ -392,6 +392,7 @@ plugins by the same author; it is safe to delete when none of them is in use.
 
 | Symptom | Check |
 |---|---|
+| Install or update says that the plugin `needs Claude Code >=2.1.336, this is` an older version | Run `claude update`, restart Claude Code and repeat the command; until then a new install is refused and an update keeps the version you have. Only Claude Code 2.1.323 and later check this: 2.1.76 to 2.1.322 install the plugin without a word, so compare `claude --version` yourself, and 2.0.15 to 2.1.75 cannot load it and report `Unrecognized key` ([manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#fields), read 2026-12-23). A plugin read from a local folder loads anyway, with a note. |
 | Skill is not discovered | Confirm `<host-skill-root>/<name>/SKILL.md` resolves to the matching product skill; rerun installer `--check`. |
 | Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. If you have no vault yet, use the `wiki` skill to create one. |
 | `VAULT_OUTSIDE_WORKSPACE` | A project config points to a vault outside its own folder. If you mean that vault, repeat the command with `--vault <path>`, or set `CLAUDE_OBSIDIAN_VAULT` to use it from every project. |
