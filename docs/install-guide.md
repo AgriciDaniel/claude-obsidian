@@ -14,7 +14,9 @@ for development, but a normal user vault should be a separate directory.
 - an Agent Skills compatible host, or Claude Code 2.1.295 or newer for the
   plugin. Its hooks use a field that arrived in 2.1.295 (2026-10-08); the
   session types they name arrived by 2.1.214 (2026-07-18), see the
-  [Claude Code changelog](https://code.claude.com/docs/en/changelog)
+  [Claude Code changelog](https://code.claude.com/docs/en/changelog). In VS Code
+  use 2.1.327 or newer: before it, the question that asks for your approval did not
+  show the reason, and that is where the plan and the cost stand
 - Obsidian when you want its visual editor
 - Bash for installer and optional legacy-extension scripts
 - Git only for source development, release builds, or explicit checkpoints
@@ -84,7 +86,7 @@ bash scripts/setup-multi-agent.sh --check
 ```
 
 Where each host looks for skills in your home folder, from its own documentation,
-opened on 2026-12-22:
+opened on 2026-12-22 (Codex, ZCode and Grok Build again on 2026-12-23):
 
 | Host | Folder | `--host` value | Source |
 |---|---|---|---|
@@ -98,14 +100,26 @@ opened on 2026-12-22:
 | OpenCode | `~/.agents/skills/` | `opencode` | [Skills](https://opencode.ai/docs/skills/) |
 | ZCode | `~/.zcode/skills/` | `zcode` | [Skills](https://zcode.z.ai/en/docs/skill) |
 
-These hosts are not tested by us. ZCode and the Antigravity IDE need their own
-`--host` value, for example:
+These hosts are not tested by us. The Antigravity IDE needs its own `--host` value.
+The page of ZCode says that it "also supports the .agents/skills folder", without
+saying at which level, so add its own folder only when it does not show the skills:
 
 ```bash
 bash scripts/setup-multi-agent.sh --host zcode --apply
 ```
 
 `--host all` covers every folder in the table.
+
+**Codex.** Since Codex CLI 0.176.0 the model sees only names and folders of skills at
+the start, not their descriptions, so it may not pick one by itself. Name the skill
+(`$wiki-ingest`), or set `omit_skill_descriptions = false` under `[features]` in
+`~/.codex/config.toml` and restart Codex
+([Build skills](https://learn.chatgpt.com/docs/build-skills)).
+
+**Grok Build.** Its terminal app "automatically reads Claude Code marketplaces,
+plugins, skills, MCPs, agents, hooks". When you use both, it may already have this
+plugin, hooks included, so look there before you link the skills
+([compatibility](https://docs.grok.com/build/features/skills-plugins-marketplaces)).
 
 **Google plans.** Since 2026-06-18 free, AI Pro and AI Ultra accounts use
 Antigravity. Gemini CLI remains for Gemini Code Assist Standard and Enterprise
@@ -128,8 +142,10 @@ bash scripts/setup-multi-agent.sh --host antigravity --workspace <workspace> --a
 With `--workspace`, `antigravity`, `copilot`, `devin` and `grok-build` use
 `<workspace>/.agents/skills/`. `cursor` and `windsurf` use the folders of earlier
 versions, `<workspace>/.cursor/skills/` and `<workspace>/.windsurf/skills/`, which
-Grok Build and Devin Desktop still read. The Grok Build terminal app reads none
-of these project folders, so use the shared folder for it.
+Grok Build and Devin Desktop still read. The Grok Build terminal app scans
+`.cursor/` by default (`GROK_CURSOR_SKILLS_ENABLED`,
+[settings](https://docs.grok.com/build/settings/reference)). Its page names the shared
+folder `~/.agents/skills/`, so that is the safe choice for it.
 
 ## Create a new vault
 
@@ -305,7 +321,9 @@ links for new skills.
 Earlier versions linked the skills a second time for OpenCode
 (`~/.config/opencode/skills/`), Antigravity (`~/.gemini/config/skills/`) and
 Gemini CLI (`~/.gemini/skills/`). These links still work, but a host that reads
-both folders finds every skill twice. The installer reports such a folder as
+both folders uses only one copy of each skill, and that can be the old one. OpenCode
+takes the source registered later, Antigravity prefers `~/.gemini/config/skills/`, and
+Gemini CLI prefers `~/.agents/skills/`. The installer reports such a folder as
 `OLD LINKS` and prints the command that cleans it, for example:
 
 ```bash

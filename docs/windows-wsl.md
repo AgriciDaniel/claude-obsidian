@@ -38,7 +38,9 @@ WSL and most Linux and macOS Python installs have a `python3` command, so hooks
 work there without extra setup. On native Windows:
 
 - **Use the [Python install manager](https://docs.python.org/3/using/windows.html)**,
-  from python.org or the Microsoft Store. It includes a `python3` command.
+  from python.org or the Microsoft Store. It includes a `python3` command. That page
+  calls it a catch for accidental uses, "not meant to be widely used or recommended";
+  our hooks do need it, so check `python3 --version` after an update of Python.
 - The older full installer from python.org gives you `python.exe` only. It is
   deprecated since Python 3.14, and there will be none for Python 3.16.
 - If `python3` opens the Store or is not found, check **Manage app execution

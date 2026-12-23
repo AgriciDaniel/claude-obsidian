@@ -10,7 +10,9 @@ claude plugin eval . --scaffold --allow-tools Bash Write Edit \
 
 * `--scaffold` runs each case's `fixture.sh`. It makes a fresh vault in an empty
   temporary folder with the real `init` command and copies `files/` next to it.
-* Shell commands of the model run in Claude Code's sandbox. Linux and macOS only.
+* Shell commands of the model run in Claude Code's sandbox: macOS, Linux (install
+  `bubblewrap` and `socat` first) or WSL2. Native Windows has none, and every such run
+  fails ([plugin evals](https://code.claude.com/docs/en/plugin-evals), read 2026-12-23).
 * `--ablation none --runs 1` is one run per case. Leave both out before a release:
   three runs per case, with and without the plugin.
 * Add `--tag hostile` for the injection cases only.

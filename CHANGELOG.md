@@ -44,6 +44,11 @@ implementation record for older releases.
   plugin work without the key. Obsidian Headless older than 0.0.13 could delete
   remote files. The Obsidian command line also needs installer 1.12.7, and its first
   command can open the app. A changed Sync setting applies after a restart.
+- Facts about other tools, read again on 2026-12-23: Codex CLI 0.176.0 and newer
+  shows the model only skill names, so type `$wiki-ingest`. ZCode also reads
+  `.agents/skills`. Grok Build may already load this plugin from Claude Code. In VS
+  Code, Claude Code 2.1.327 is the first version that shows the plan and the cost in
+  the approval question.
 
 ## [4.0.0] - 2026-12-22
 

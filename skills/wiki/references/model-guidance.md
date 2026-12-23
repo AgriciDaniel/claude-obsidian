@@ -13,8 +13,8 @@ adapter's configuration, not in a skill:
 
 - Claude: [release notes](https://platform.claude.com/docs/en/release-notes/overview)
   and [effort](https://platform.claude.com/docs/en/build-with-claude/effort)
-- Gemini: [deprecations](https://ai.google.dev/gemini-api/docs/deprecations)
-  and [embeddings](https://ai.google.dev/gemini-api/docs/embeddings)
+- Gemini: [deprecations](https://aistudio.google.com/docs/deprecations)
+  and [embeddings](https://aistudio.google.com/docs/embeddings)
 
 Two facts from those pages, opened 2026-12-22, matter for any adapter:
 

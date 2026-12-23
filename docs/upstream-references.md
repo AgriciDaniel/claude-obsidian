@@ -50,8 +50,8 @@ specification and host documentation verified on 2026-11-27:
   [GEMINI.md](https://geminicli.com/docs/cli/gemini-md/)
 - Antigravity documentation: [antigravity.google/docs](https://antigravity.google/docs)
 - Gemini API models and embeddings:
-  [models](https://ai.google.dev/gemini-api/docs/models),
-  [embeddings](https://ai.google.dev/gemini-api/docs/embeddings)
+  [models](https://aistudio.google.com/docs/models),
+  [embeddings](https://aistudio.google.com/docs/embeddings)
 - Obsidian CLI and Bases functions:
   [CLI](https://obsidian.md/help/cli),
   [Bases functions](https://obsidian.md/help/bases/functions)

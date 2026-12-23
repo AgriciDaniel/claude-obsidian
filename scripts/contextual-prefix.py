@@ -2,7 +2,7 @@
 """contextual-prefix.py  -  chunk wiki pages and generate per-chunk contextual prefixes.
 
 Implements the ingest-side of Anthropic's Sept 2024 Contextual Retrieval pattern
-(https://www.anthropic.com/news/contextual-retrieval). For each chunk of a wiki
+(https://www.anthropic.com/research/contextual-retrieval). For each chunk of a wiki
 page, generates a 1-2 sentence prefix situating the chunk in its source. The
 prefixed text is what gets BM25-indexed and embedded. Anthropic reported a
 35-49% retrieval-failure reduction in its upstream experiments; this local

@@ -483,14 +483,14 @@
       "native_versions_tested": []
     },
     {
-      "url": "https://ai.google.dev/gemini-api/docs/models",
+      "url": "https://aistudio.google.com/docs/models",
       "checked_on": "2026-11-27",
       "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
-      "url": "https://ai.google.dev/gemini-api/docs/embeddings",
+      "url": "https://aistudio.google.com/docs/embeddings",
       "checked_on": "2026-11-27",
       "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
@@ -846,6 +846,154 @@
           ]
         }
       ]
+    },
+    {
+      "url": "https://learn.chatgpt.com/docs/build-skills",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Starting in 0.176.0, the default list includes only names and locations. [...] To include descriptions in the initial list again, set omit_skill_descriptions = false under [features] in ~/.codex/config.toml and restart Codex.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://zcode.z.ai/en/docs/skill",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "ZCode also supports the .agents/skills folder.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md",
+            "ZCODE.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://docs.grok.com/build/features/skills-plugins-marketplaces",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Grok automatically reads Claude Code marketplaces, plugins, skills, MCPs, agents, hooks, and instruction files",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://docs.grok.com/build/settings/reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "skills / rules / agents / mcps / hooks [compat.cursor] / [compat.claude] true / false (default true) Scan .cursor/ or Claude harness directories.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://opencode.ai/docs/skills/",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "If two sources define git-release, the source registered later supplies the skill that OpenCode loads",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/changelog",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "[VSCode] Fixed the permission prompt not showing the reason that a PreToolUse hook gives when it asks for confirmation (2.1.327)",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/hooks",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Leading VAR=value assignments are stripped before matching. [...] Because the if filter is best-effort, use the permission system rather than a hook to enforce an allow or deny.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "hooks/README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugin-evals",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Native Windows has no backend, so run shell-granting suites under WSL2; on Linux, install bubblewrap and socat first.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "evals/README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://docs.python.org/3/using/windows.html",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "A python3 command is also included that mimics the python command. It is intended to catch accidental uses of the typical POSIX command on Windows, but is not meant to be widely used or recommended.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/windows-wsl.md"
+          ]
+        }
+      ]
     }
   ],
   "local_fallbacks": [
@@ -855,7 +1003,7 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "24c1919ed68463c8b0d4dea3ee20d0e82b1538cdfc316d5dbfe028dec6c5cd79"
+      "sha256": "bf2389a1fb8601ff0eafc8389511784bc6614380f299ec23c1fd0273a06aa18f"
     },
     {
       "path": "skills/defuddle/SKILL.md",
