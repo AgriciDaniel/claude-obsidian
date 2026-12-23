@@ -19,6 +19,7 @@ VAULT_SCHEMA = "claude-obsidian.workspace.v1"
 MAX_WORKSPACE_CONFIG_BYTES = 64 * 1024
 MAX_CONFIGURED_PATH_BYTES = 4096
 MAX_SHOWN_PATH_CHARACTERS = 300
+SHOWN_PATH_END = 256  # "/" and the longest name a file can have
 
 
 def _printable(text: str) -> str:
@@ -36,15 +37,19 @@ def _is_plain_path(path: Path) -> bool:
 
 
 def shown_path(path: Path | str) -> str:
-    """One path for a message, on one line and cut when it is very long.
+    """One path for a message, on one line, its middle cut when it is very long.
 
     A project config names some of these paths, and a stranger may have written it.
+    The end stays, because it names the note.
     """
 
     text = str(path)
     if len(text) <= MAX_SHOWN_PATH_CHARACTERS:
         return _printable(text)
-    return f"{_printable(text[:200])}... ({len(text)} characters in total)"
+    return (
+        f"{_printable(text[:40])}... [middle cut, {len(text)} characters in total] "
+        f"...{_printable(text[-SHOWN_PATH_END:])}"
+    )
 
 
 def vault_option(path: Path) -> str:

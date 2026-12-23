@@ -641,6 +641,40 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
         outside = f"contextual-prefix.py {CORE_CLI}"
         check("damaged", search, stats, prefix, outside, *others)
 
+    def _deep_vault(self) -> Path:
+        vault = self.base.joinpath(*["customer project archive"] * 12, "Vault")
+        (vault / "wiki").mkdir(parents=True)
+        (vault / ".obsidian").mkdir()
+        return vault
+
+    @unittest.skipIf(os.name == "nt", "Windows limits the length of a path")
+    def test_an_error_in_a_deep_vault_still_names_the_note(self) -> None:
+        vault = self._deep_vault()
+        self.assertGreater(len(str(vault)), 300)
+
+        def run(script: str, *words: str) -> str:
+            done = _run_python(script, "--vault", str(vault), *words, cwd=self.base)
+            return done.stdout + done.stderr
+
+        longest = "n" * 252 + ".md"  # 255 bytes, the longest name a file can have
+        for name in ("Bad.md", longest):
+            note = vault / "wiki" / name
+            note.write_bytes(b"# Bad\n\n\xff\xfe\n")
+            with self.subTest(note=name[:10]):
+                error = run("contextual-prefix.py", "--all")
+                self.assertIn("page is not valid UTF-8", error)
+                self.assertIn(f"/{name} (byte", error)
+                self.assertRegex(error, r"\[middle cut, \d+ characters in total\]")
+                self.assertNotIn(str(vault), error)
+            note.unlink()
+        (vault / "wiki/Alpha.md").write_text("# Alpha\n\nalpha\n", encoding="utf-8")
+        run("contextual-prefix.py", "--all")
+        (vault / "wiki/Alpha.md").write_text("# Alpha\n\nchanged\n", encoding="utf-8")
+        chunk = next((vault / ".vault-meta/chunks").glob("*/chunk-*.json"))
+        stale = run("bm25-index.py", "build")
+        self.assertIn("skip (stale)", stale)
+        self.assertIn(f"/{chunk.parent.name}/{chunk.name}", stale)
+
     def test_a_refusal_offers_a_command_only_for_a_plain_path(self) -> None:
         self._configure(str(self.vault.with_name("Notizen \u77e5\u8b58")))
         self.assertIn("\u77e5\u8b58'", self._core("lint").stderr)
