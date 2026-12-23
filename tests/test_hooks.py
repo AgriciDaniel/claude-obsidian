@@ -63,6 +63,17 @@ def test_hook_schema_uses_supported_session_start_shape() -> None:
     assert "matcher" not in hooks["Stop"][0]
 
 
+def find_bash() -> str | None:
+    """Bash by its path. On Windows the bare name can start the one of WSL in System32."""
+
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    # Git for Windows has several git.exe files at different depths.
+    parents = Path(git).resolve().parents if git else ()
+    return next((str(p / "bin/bash.exe") for p in parents if (p / "bin/bash.exe").is_file()), None)
+
+
 def _hook_shells() -> list[list[str]]:
     """Every shell a host may use for a one-string hook on this system."""
 
@@ -72,12 +83,9 @@ def _hook_shells() -> list[list[str]]:
             found.append(["pwsh", "-NoProfile", "-Command"])
         return found
     found = []
-    git = shutil.which("git")
-    # Git for Windows has several git.exe files at different depths.
-    parents = Path(git).resolve().parents if git else ()
-    bash = next((p / "bin/bash.exe" for p in parents if (p / "bin/bash.exe").is_file()), None)
-    if bash and bash.is_file():
-        found.append([str(bash), "-c"])
+    bash = find_bash()
+    if bash:
+        found.append([bash, "-c"])
     for name in ("powershell", "pwsh"):
         if shutil.which(name):
             found.append([name, "-NoProfile", "-Command"])
@@ -229,7 +237,8 @@ def test_session_start_finds_a_home_vault_and_survives_a_deleted_folder() -> Non
         env = {key: value for key, value in _hook_env(base / "vault").items()
                if key not in ("CLAUDE_OBSIDIAN_SESSION_CONTEXT", "CLAUDE_PROJECT_DIR", "PWD")}
         home = subprocess.run(
-            command, cwd=base, env={**env, "HOME": str(base), "CLAUDE_OBSIDIAN_VAULT": "~/vault"},
+            command, cwd=base,  # Windows takes "~" from USERPROFILE
+            env={**env, "HOME": str(base), "USERPROFILE": str(base), "CLAUDE_OBSIDIAN_VAULT": "~/vault"},
             capture_output=True, encoding="utf-8", timeout=20,
         )
         assert "transaction recover" in home.stdout, (home.returncode, home.stdout, home.stderr)

@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from claude_obsidian import __version__, workflow
 from claude_obsidian.ledgers import (
@@ -32,6 +32,7 @@ from claude_obsidian.page_schema import PAGE_TYPES
 from claude_obsidian.transaction import BUNDLE_SCHEMA, apply_bundle, inspect_bundle
 from claude_obsidian.vault_ops import build_vault_bundle
 from claude_obsidian.workflow import apply_workflow, inspect_workflow
+from test_hooks import find_bash
 
 
 def _frontmatter(path: Path) -> str:
@@ -565,8 +566,8 @@ class MainSkillTextTests(unittest.TestCase):
             for folder in (".obsidian", ".raw", "wiki", "inbox"):
                 (vault / folder).mkdir(parents=True)
             for folder in ("wiki", "inbox"):
-                (vault / folder / name).write_text("text\n", encoding="utf-8")
-            (base / "path.txt").write_text(f"inbox/{name}\n", encoding="utf-8")
+                (vault / folder / name).write_bytes(b"text\n")
+            (base / "path.txt").write_bytes(f"inbox/{name}\n".encode())
             (base / "bundle.json").write_text(json.dumps({
                 "expected_hashes": {f"wiki/{name}": None, "wiki/New $(touch canary).md": None},
                 "writes": [],
@@ -577,14 +578,18 @@ class MainSkillTextTests(unittest.TestCase):
                 "CORE": str(ROOT / "scripts/claude-obsidian.py"),
             }
             digest = hashlib.sha256(b"text\n").hexdigest()
+            bash = find_bash()
+            self.assertIsNotNone(bash, "no bash found; on Windows it comes with Git")
+            if os.name == "nt" and not shutil.which("python3"):
+                blocks = [block.replace("python3 ", "python ") for block in blocks]
             planned, hashes = (
-                subprocess.run(["bash", "-c", block], cwd=base, env=environment,
+                subprocess.run([bash, "-c", block], cwd=base, env=environment,
                                capture_output=True, text=True, timeout=60)
                 for block in blocks
             )
-            self.assertEqual(0, planned.returncode, planned.stderr)
+            self.assertEqual(0, planned.returncode, planned.stdout + planned.stderr)
             self.assertIn(digest, planned.stdout)
-            self.assertEqual(0, hashes.returncode, hashes.stderr)
+            self.assertEqual(0, hashes.returncode, hashes.stdout + hashes.stderr)
             self.assertEqual(
                 {f"wiki/{name}": digest, "wiki/New $(touch canary).md": None},
                 json.loads(hashes.stdout))

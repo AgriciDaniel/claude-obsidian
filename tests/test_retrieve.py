@@ -468,6 +468,8 @@ def test_rerank_malformed_candidate_and_chunk_files_are_controlled():
 # ─── a server on another machine ─────────────────────────────────────────────
 def test_remote_rerank_needs_one_approved_plan():
     """Both entry points: no text leaves before a person approved this search."""
+    if _skip_without_write_confinement("test_remote_rerank_needs_one_approved_plan"):
+        return
     with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
           FakeOllamaServer("good", FAKE_MODEL) as server, FakeOllamaServer("good", FAKE_MODEL) as other):
         vault = Path(directory).resolve()
@@ -1101,8 +1103,8 @@ def test_retrieve_exits_10_without_index():
         )
         assert_true(
             "missing index names the command that builds, not the preview",
-            f"setup-retrieve.sh --vault {shlex.quote(str(sandbox.resolve()))} --apply"
-            in result.stderr,
+            f"bash {shlex.quote(str(ROOT / 'scripts/setup-retrieve.sh'))} "
+            f"--vault {shlex.quote(str(sandbox.resolve()))} --apply" in result.stderr,
             hint=result.stderr,
         )
         assert_true(
