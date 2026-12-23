@@ -21,6 +21,10 @@ implementation record for older releases.
 
 ### Changed
 
+- **Claude Code 2.1.336 or newer** is needed now, before 2.1.295. The plugin asks for
+  your approval through a hook, and Claude Code repaired cases where such a question
+  or its answer got lost in 2.1.211, 2.1.314, 2.1.321, 2.1.326 and 2.1.336. Update
+  with `claude update`.
 - `source-reader`, `wiki-ingest` and `wiki-lint` run at medium effort, the default of
   their model, also when your session uses a higher level.
 
@@ -49,9 +53,7 @@ implementation record for older releases.
   command can open the app. A changed Sync setting applies after a restart.
 - Facts about other tools, read again on 2026-12-23: Codex CLI 0.176.0 and newer
   shows the model only skill names, so type `$wiki-ingest`. ZCode also reads
-  `.agents/skills`. Grok Build may already load this plugin from Claude Code. In VS
-  Code, Claude Code 2.1.327 is the first version that shows the plan and the cost in
-  the approval question.
+  `.agents/skills`. Grok Build may already load this plugin from Claude Code.
 - The skills say to set the shell variables again in every call, and their examples
   use `"$VAULT"`.
 - New advice: how to save a web page with Obsidian's own tools, which Obsidian 1.16

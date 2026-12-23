@@ -320,6 +320,27 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertIn("not checked it in a live session", security)
         self.assertNotIn("never sees your vault", (ROOT / "README.md").read_text(encoding="utf-8"))
 
+    def test_one_claude_code_version_is_asked_for_and_its_reasons_are_recorded(self) -> None:
+        """The approval question depends on hook repairs up to this version."""
+
+        floor = "2.1.336"
+        documents = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+        named = {}
+        for path in documents:
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            for version in re.findall(r"(2\.1\.\d+) or newer", text):
+                named.setdefault(version, set()).add(path.name)
+        self.assertEqual({floor: {"README.md", "install-guide.md"}}, named)
+        ledger = json.loads((ROOT / "config/upstream-references.json").read_text(encoding="utf-8"))
+        changelog = next(
+            entry for entry in ledger["primary_web_sources"]
+            if entry["url"] == "https://code.claude.com/docs/en/changelog"
+        )
+        quotes = [quote["text"] for quote in changelog["quotes"]]
+        for version in ("2.1.211", "2.1.314", "2.1.321", "2.1.326", floor):
+            with self.subTest(version=version):
+                self.assertTrue(any(quote.startswith(f"{version} (") for quote in quotes))
+
     def test_canvas_discloses_render_time_network_egress(self) -> None:
         skill = (ROOT / "skills/canvas/SKILL.md").read_text(encoding="utf-8")
         reference = (ROOT / "skills/canvas/references/canvas-spec.md").read_text(

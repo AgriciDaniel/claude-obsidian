@@ -11,12 +11,16 @@ for development, but a normal user vault should be a separate directory.
 ## Requirements
 
 - Python 3.11 or newer
-- an Agent Skills compatible host, or Claude Code 2.1.295 or newer for the
-  plugin. Its hooks use a field that arrived in 2.1.295 (2026-10-08); the
-  session types they name arrived by 2.1.214 (2026-07-18), see the
-  [Claude Code changelog](https://code.claude.com/docs/en/changelog). In VS Code
-  use 2.1.327 or newer: before it, the question that asks for your approval did not
-  show the reason, and that is where the plan and the cost stand
+- an Agent Skills compatible host, or Claude Code 2.1.336 or newer for the
+  plugin. A hook of the plugin asks you before a paid, remote or deleting action,
+  and Claude Code repaired such hooks step by step
+  ([changelog](https://code.claude.com/docs/en/changelog), read 2026-12-23): until
+  2.1.211 auto mode could skip the question for some commands, until 2.1.314 the
+  Monitor tool started commands without the hook, until 2.1.321 another hook could
+  make the question disappear, until 2.1.326 the one-time ticket could get lost when
+  several hooks answered, until 2.1.327 VS Code did not show the plan and the cost,
+  and until 2.1.336 `/reload-plugins` could drop the hooks of a plugin. Without the
+  question and the ticket the script itself still refuses to run
 - Obsidian when you want its visual editor
 - Bash for installer and optional legacy-extension scripts
 - Git only for source development, release builds, or explicit checkpoints
@@ -33,7 +37,7 @@ claude plugin install claude-obsidian@agricidaniel-claude-obsidian
 claude plugin list
 ```
 
-With Claude Code 2.1.292 or newer, [one command](https://code.claude.com/docs/en/plugins/publish)
+[One command](https://code.claude.com/docs/en/plugins/publish)
 adds the catalog and installs the plugin:
 
 ```bash

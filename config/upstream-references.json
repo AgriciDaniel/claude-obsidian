@@ -970,7 +970,47 @@
       "native_versions_tested": [],
       "quotes": [
         {
-          "text": "[VSCode] Fixed the permission prompt not showing the reason that a PreToolUse hook gives when it asks for confirmation (2.1.327)",
+          "text": "2.1.211 (2026-07-15): Fixed auto mode overriding a PreToolUse hook's `ask` decision for unsandboxed Bash [...] a hook `ask` now floors the decision at a prompt",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.314 (2026-10-30): Fixed hooks matching Bash not running on shell commands started by the Monitor tool; such hooks can block or ask, but not approve or rewrite those commands",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.321 (2026-11-09): Fixed a PreToolUse hook's `ask` being lost when another hook's `defer` finished first and could not be honored",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.326 (2026-11-16): Improved how a PreToolUse hook's `updatedInput` is kept when more than one hook answers a tool call; the rewrite now runs in more cases",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.327 (2026-11-17): [VSCode] Fixed the permission prompt not showing the reason that a PreToolUse hook gives when it asks for confirmation",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.336 (2026-12-03): Fixed a plugin's hooks sometimes being dropped after `/reload-plugins`",
           "read_on": "2026-12-23",
           "used_in": [
             "README.md",

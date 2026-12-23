@@ -69,14 +69,14 @@ The result is a normal Obsidian vault that stays useful with or without an AI: b
 
 <img src="assets/readme/install.svg" width="1200" height="420" alt="Installing claude-obsidian: a terminal adds the marketplace and installs the plugin, an inventory fills with the skills and the agents march in. /claude-obsidian:wiki previews the new vault first and creates it only after you approve. PRESS START." />
 
-You need [Claude Code](https://claude.com/product/claude-code) 2.1.295 or newer (2.1.327 in VS Code), Python 3.11 or newer and, for the visual side, [Obsidian](https://obsidian.md). Install the plugin with two commands:
+You need [Claude Code](https://claude.com/product/claude-code) 2.1.336 or newer, Python 3.11 or newer and, for the visual side, [Obsidian](https://obsidian.md). Install the plugin with two commands:
 
 ```bash
 claude plugin marketplace add AgriciDaniel/claude-obsidian
 claude plugin install claude-obsidian@agricidaniel-claude-obsidian
 ```
 
-Or do both at once (Claude Code 2.1.292 or newer):
+Or do both at once:
 
 ```bash
 claude plugin install claude-obsidian --marketplace AgriciDaniel/claude-obsidian
@@ -429,7 +429,7 @@ It is made to. The skills follow the open Agent Skills format. Claude Code gets 
 <summary><b>Good to know: requirements, limits and uninstall</b></summary>
 <br />
 
-**Requirements.** Python 3.11 or newer, Claude Code 2.1.295 or newer for the plugin and its hooks, 2.1.327 in VS Code (or another Agent Skills host), Obsidian for the visual side, and Bash for the setup scripts. Git is only needed for development or checkpoints.
+**Requirements.** Python 3.11 or newer, Claude Code 2.1.336 or newer for the plugin and its hooks (or another Agent Skills host), Obsidian for the visual side, and Bash for the setup scripts. Git is only needed for development or checkpoints.
 
 **Limits.** It is not an automatic transcript recorder, a cloud sync service or a fact checker, and it does not replace backups. PDFs and web pages need extra tools for full text.
 
