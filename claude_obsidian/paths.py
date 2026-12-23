@@ -368,7 +368,7 @@ def _read_workspace_config(path: Path) -> Path:
         data = _strict_json_loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"cannot read {shown_path(path)}: {exc}"
+            "INVALID_WORKSPACE_CONFIG", f"cannot read {shown_path(path)}: {shown_path(str(exc))}"
         ) from exc
     finally:
         if descriptor >= 0:
@@ -399,7 +399,8 @@ def _read_workspace_config(path: Path) -> Path:
     except (OSError, RuntimeError, ValueError) as exc:
         # An unknown user after "~", or a character no path may hold.
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{shown_path(path)} has an unusable 'vault' value: {exc}"
+            "INVALID_WORKSPACE_CONFIG",
+            f"{shown_path(path)} has an unusable 'vault' value: {shown_path(str(exc))}",
         ) from exc
 
 
@@ -415,7 +416,7 @@ def _find_workspace_config(start: Path) -> tuple[Path, Path] | None:
             continue
         except OSError as exc:
             raise VaultSelectionError(
-                "INVALID_WORKSPACE_CONFIG", f"cannot inspect {shown_path(config)}: {exc}"
+                "INVALID_WORKSPACE_CONFIG", f"cannot inspect {shown_path(config)}: {shown_path(str(exc))}"
             ) from exc
         return config, _read_workspace_config(config)
     return None

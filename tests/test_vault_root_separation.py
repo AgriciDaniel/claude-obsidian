@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -11,13 +13,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = PLUGIN_ROOT / "scripts"
 CORE_CLI = SCRIPTS / "claude-obsidian.py"
-if str(PLUGIN_ROOT / "tests") not in sys.path:
-    sys.path.insert(0, str(PLUGIN_ROOT / "tests"))
+for folder in (PLUGIN_ROOT, PLUGIN_ROOT / "tests"):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+from claude_obsidian import cli  # noqa: E402
 from test_ollama import FakeOllamaServer  # noqa: E402
 
 
@@ -604,6 +609,48 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
             with self.subTest(hook=event):
                 run = self._core("hook", event, CLAUDE_OBSIDIAN_SESSION_CONTEXT="1")
                 self.assertEqual((0, ""), (run.returncode, run.stderr))
+
+    def test_any_other_system_error_is_short_too(self) -> None:
+        error = OSError(36, "File name too long", "/srv/nobody/" + "x/" * 1900 + "note.md")
+        stderr = io.StringIO()
+        with mock.patch.object(cli, "resolve_vault_root", side_effect=error):
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(2, cli.main(["lint"]))
+        self.assertRegex(stderr.getvalue(), r"\AERR OS: .*File name too long.*note\.md'\n\Z")
+        self.assertLess(len(stderr.getvalue()), 2000)
+
+    @unittest.skipIf(os.name == "nt", "needs a symlink and POSIX permissions")
+    def test_the_reason_in_a_refusal_does_not_repeat_the_whole_path(self) -> None:
+        """The text of a system error names the path once more, at full length."""
+
+        def check(reason: str, whole: str, *arguments: str) -> None:
+            run = self._core("lint", *arguments)
+            self.assertEqual(2, run.returncode, run.stdout + run.stderr)
+            self.assertRegex(run.stderr, reason)
+            self.assertNotIn(whole, run.stderr)
+
+        # Every path here stays below the 1,024 bytes that macOS allows.
+        (self.project / "loop").symlink_to("loop")
+        value = "loop/" + "x/" * 350 + "end"
+        self._configure(value)
+        with self.subTest("a link to itself"):
+            check("unusable 'vault' value|VAULT_MISSING", value)
+        if os.geteuid() == 0:
+            self.skipTest("root can read every file")
+        self.project = self.base.joinpath(*["n" * 200] * 4)
+        self.project.mkdir(parents=True)
+        self._configure(".")
+        config = self.project / ".claude-obsidian.json"
+        config.chmod(0)
+        with self.subTest("an unreadable config"):
+            check("INVALID_WORKSPACE_CONFIG: cannot read .*Permission denied", str(self.project))
+        vault = self.base.joinpath(*["v" * 200] * 4)
+        (vault / "wiki").mkdir(parents=True)
+        (vault / ".obsidian").mkdir()
+        vault.chmod(0)
+        self.addCleanup(vault.chmod, 0o700)
+        with self.subTest("a vault without permission"):
+            check(r"\AERR VAULT_[A-Z_]+: ", str(vault), "--vault", str(vault))
 
     def test_a_config_value_that_no_path_needs_is_refused_as_such(self) -> None:
         """Not only as a vault elsewhere or a missing one: the value itself is refused."""

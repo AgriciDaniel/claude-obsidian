@@ -51,6 +51,7 @@ from .paths import (
     assert_write_selection,
     resolve_vault_root,
     selection_fields,
+    shown_path,
 )
 from .release import audit_artifact, build_public_artifact
 from .transaction import (
@@ -1623,7 +1624,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"ERR INVALID_PROVENANCE_LEDGER: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(f"ERR OS: {exc}", file=sys.stderr)
+        print(f"ERR OS: {shown_path(str(exc))}", file=sys.stderr)
         return 2
     except TerminationRequested as exc:
         print(f"ERR TERMINATED: {exc}", file=sys.stderr)

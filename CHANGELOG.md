@@ -38,6 +38,8 @@ implementation record for older releases.
   refusal on every Python version. With Python 3.11 to 3.13 the core printed the whole
   path, and the search scripts and both status hooks stopped with a Python traceback.
   A path is too long over 1,024 bytes on macOS and over 4,096 bytes on Linux.
+  The refusal of a config file that cannot be read, or whose `vault` value cannot be
+  used, no longer repeats the whole path in its reason.
 - A vault question no longer runs the plugin's own test files first. That took
   close to a minute on a busy machine, also in a vault without a search index.
   `wiki-query` now looks for the index files and leaves the check of the index to
