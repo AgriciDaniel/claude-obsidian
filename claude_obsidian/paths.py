@@ -460,22 +460,30 @@ def validate_vault_root(
         raise VaultSelectionError(
             "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {shown_path(resolved)}"
         ) from exc
-    if not resolved.exists():
-        if allow_uninitialized:
-            parent = resolved.parent
-            if not parent.exists() or not parent.is_dir():
-                raise VaultSelectionError(
-                    "VAULT_PARENT_MISSING", f"vault parent does not exist: {shown_path(parent)}"
-                )
-            return resolved
-        raise VaultSelectionError("VAULT_MISSING", f"vault does not exist: {shown_path(resolved)}")
-    if not resolved.is_dir():
-        raise VaultSelectionError("VAULT_NOT_DIRECTORY", f"not a directory: {shown_path(resolved)}")
-    if not allow_uninitialized and not is_adoptable_vault(resolved):
+    try:
+        if not resolved.exists():
+            if allow_uninitialized:
+                parent = resolved.parent
+                if not parent.exists() or not parent.is_dir():
+                    raise VaultSelectionError(
+                        "VAULT_PARENT_MISSING", f"vault parent does not exist: {shown_path(parent)}"
+                    )
+                return resolved
+            raise VaultSelectionError("VAULT_MISSING", f"vault does not exist: {shown_path(resolved)}")
+        if not resolved.is_dir():
+            raise VaultSelectionError("VAULT_NOT_DIRECTORY", f"not a directory: {shown_path(resolved)}")
+        if not allow_uninitialized and not is_adoptable_vault(resolved):
+            raise VaultSelectionError(
+                "VAULT_SENTINEL_MISSING",
+                f"{shown_path(resolved)} is not a claude-obsidian or Obsidian vault",
+            )
+    except OSError as exc:
+        # Python before 3.14 raises here for a path that is too long for the
+        # system (1,024 bytes on macOS, 4,096 on Linux) or that it may not enter.
         raise VaultSelectionError(
-            "VAULT_SENTINEL_MISSING",
-            f"{shown_path(resolved)} is not a claude-obsidian or Obsidian vault",
-        )
+            "VAULT_UNREADABLE",
+            f"cannot use {shown_path(resolved)} as a vault: {exc.strerror or type(exc).__name__}",
+        ) from exc
     return resolved
 
 

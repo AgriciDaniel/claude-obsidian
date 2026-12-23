@@ -575,6 +575,36 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
                     self.assertTrue(line.isprintable(), ascii(line[:400]))
                     self.assertLess(len(line), 2000)
 
+    @unittest.skipIf(os.name == "nt", "Windows limits the length of a path")
+    def test_a_path_too_long_for_the_system_is_refused_by_every_script(self) -> None:
+        """macOS allows 1,024 bytes and Linux 4,096, so a deep project gets there on both."""
+
+        self.project = self.base.joinpath(*["customer project archive"] * 12, "downloaded")
+        self.project.mkdir(parents=True)
+        self._configure("x/" * 1900 + "end")
+        for script, *words in (
+            (CORE_CLI.name, "lint"),
+            (CORE_CLI.name, "transaction", "recover"),
+            ("retrieve.py", "alpha", "--no-rerank"),
+            ("bm25-index.py", "stats"),
+            ("contextual-prefix.py", "--all", "--peek"),
+            ("rerank.py", "alpha", "--peek"),
+            ("tiling-check.py", "--peek"),
+            ("boundary-score.py",),
+            ("wiki-mode.py", "get"),
+        ):
+            with self.subTest(command=(script, *words)):
+                run = _run_python(script, *words, cwd=self.project, env=_environment())
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertNotEqual(0, run.returncode, run.stdout)
+                self.assertRegex(run.stderr, r"\AERR VAULT_[A-Z_]+: ")
+                self.assertIn("characters in total]", run.stderr)
+                self.assertLess(len(run.stderr), 2000)
+        for event in ("session-start", "stop"):
+            with self.subTest(hook=event):
+                run = self._core("hook", event, CLAUDE_OBSIDIAN_SESSION_CONTEXT="1")
+                self.assertEqual((0, ""), (run.returncode, run.stderr))
+
     def test_a_config_value_that_no_path_needs_is_refused_as_such(self) -> None:
         """Not only as a vault elsewhere or a missing one: the value itself is refused."""
 

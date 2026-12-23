@@ -34,6 +34,10 @@ implementation record for older releases.
 
 ### Fixed
 
+- A vault path that is too long for the system, or that you may not enter, gets a short
+  refusal on every Python version. With Python 3.11 to 3.13 the core printed the whole
+  path, and the search scripts and both status hooks stopped with a Python traceback.
+  A path is too long over 1,024 bytes on macOS and over 4,096 bytes on Linux.
 - A vault question no longer runs the plugin's own test files first. That took
   close to a minute on a busy machine, also in a vault without a search index.
   `wiki-query` now looks for the index files and leaves the check of the index to
