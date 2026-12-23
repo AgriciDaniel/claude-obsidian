@@ -1,7 +1,5 @@
 {
-  "approved_private_url_disclosures": [
-    "ATTRIBUTION.md"
-  ],
+  "approved_private_url_disclosures": [],
   "archive_overlays": {
     ".claude-plugin/marketplace.json": "config/public-marketplace.json"
   },

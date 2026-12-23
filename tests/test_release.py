@@ -664,7 +664,7 @@ class CanonicalPolicyTests(unittest.TestCase):
         config, errors = _load_config(ROOT)
         self.assertEqual([], errors)
         self.assertIsNotNone(config)
-        self.assertEqual(["ATTRIBUTION.md"], config["approved_private_url_disclosures"])
+        self.assertEqual([], config["approved_private_url_disclosures"])
         reviewed = config["reviewed_binaries"]
         expected_binaries = [
             "assets/cover.png",

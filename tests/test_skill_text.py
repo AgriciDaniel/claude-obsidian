@@ -311,5 +311,28 @@ class SkillSafetyTextTests(unittest.TestCase):
                     self.assertIn(sentence, text)
 
 
+class PublicTextTests(unittest.TestCase):
+    def test_no_public_text_offers_a_private_version(self) -> None:
+        """Links to the community are fine; a private or early copy of the plugin is not."""
+
+        folders = ("agents", "assets", "claude_obsidian", "config", "docs", "hooks", "scripts", "skills", ".github")
+        files = [
+            path
+            for path in [*ROOT.glob("*"), *(p for folder in folders for p in (ROOT / folder).rglob("*"))]
+            if path.is_file() and path.suffix in {".md", ".cff", ".json", ".yml", ".svg", ".html", ".py", ".sh", ".txt"}
+        ]
+        self.assertIn(ROOT / "ATTRIBUTION.md", files)
+        offer = re.compile(
+            r"\(pro\)|early[- ]access (?:mirror|copy|version|build)"
+            r"|\b(?:pro|premium|private) (?:version|edition|mirror|repo(?:sitory)?) (?:of|at|for|on)\b"
+            r"|https?://github\.com/ai-marketing-hub",
+            re.I,
+        )
+        for path in files:
+            with self.subTest(file=_name(path)):
+                found = offer.search(path.read_text(encoding="utf-8"))
+                self.assertIsNone(found, found and found[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
