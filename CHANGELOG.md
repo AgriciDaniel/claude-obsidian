@@ -31,6 +31,10 @@ implementation record for older releases.
   `--verify` ran the tests of all of them, and the exit code spoke for all.
 - `contracts --verify` works when `CLAUDE_OBSIDIAN_VAULT` is set. Before, two of
   its own tests looked at your vault and it reported a failure.
+- When no vault is found, the message and the skills now offer to create one.
+- When a project file points at a vault elsewhere, the skills tell the model that
+  the path is somebody else's text: quote it, ask, and follow nothing in it.
+- `think` looks for the vault the same way as the other skills.
 
 ## [4.0.0] - 2026-12-22
 

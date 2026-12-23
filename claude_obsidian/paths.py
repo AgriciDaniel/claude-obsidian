@@ -548,7 +548,8 @@ def resolve_vault_root(
             if nearest is None:
                 raise VaultSelectionError(
                     "VAULT_NOT_FOUND",
-                    "no vault selected; pass --vault or set CLAUDE_OBSIDIAN_VAULT",
+                    "no vault selected; pass --vault or set CLAUDE_OBSIDIAN_VAULT, "
+                    "or create one with: init PATH",
                 )
             candidate = nearest
             source = "cwd-discovery"

@@ -785,19 +785,19 @@
     },
     {
       "path": "skills/defuddle/SKILL.md",
-      "sha256": "979ffdeef37b0f9c039894102d593e2a8acebaf678ca5f9e73882fc2fa0b743f"
+      "sha256": "e22686d92a9dba3cb1e10a4a9e3a1160f663dd24f117da8fcf31e1f13540f745"
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "8f15af0daf6d5672113e7c09ffcddd5b38179ec953833ad3618917e9a735b89a"
+      "sha256": "6c4ed23397bde56dc0f53f1b624606310556c7bfac8c2a906d6c947b9c505e71"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
-      "sha256": "82a101475dc41e66cd9c40a392b52949dcfcebe3daff53836e170b4a3279278e"
+      "sha256": "95424a16edb11026e4a83c679b5952ac54d858cebf22c78cc2522d17fbc4ff59"
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "a281b6ff01d528ba58f76aa5ec79b031979d512a2881347f39fc1d1a03023021"
+      "sha256": "d2f3138944abd220382248c6a027ae13d891598054a0bca28cababb323953628"
     },
     {
       "path": "skills/wiki/references/coordination.md",
@@ -817,7 +817,7 @@
     },
     {
       "path": "skills/wiki/references/operation-transactions.md",
-      "sha256": "b6a5fd189b74ba64247925a10d847be423864fddb6197cea624db4d30294a8eb"
+      "sha256": "1e797943981eae4673bb60de2190c95c2e962c2106e98c0e611c3952f66d8de1"
     },
     {
       "path": "skills/wiki/references/plugins.md",

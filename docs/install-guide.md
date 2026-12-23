@@ -371,7 +371,7 @@ plugins by the same author; it is safe to delete when none of them is in use.
 | Symptom | Check |
 |---|---|
 | Skill is not discovered | Confirm `<host-skill-root>/<name>/SKILL.md` resolves to the matching product skill; rerun installer `--check`. |
-| Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. |
+| Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. If you have no vault yet, use the `wiki` skill to create one. |
 | `VAULT_OUTSIDE_WORKSPACE` | A project config points to a vault outside its own folder. If you mean that vault, repeat the command with `--vault <path>`, or set `CLAUDE_OBSIDIAN_VAULT` to use it from every project. |
 | Plugin-root refusal | Select a separate user vault; plugin cache writes are unsupported. |
 | Transaction conflict / exit 75 | Another operation is active or a target changed; reread, rebuild, and inspect a new bundle. |
