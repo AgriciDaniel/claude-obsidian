@@ -602,6 +602,14 @@ class QuestionStartsNoTestFileTests(unittest.TestCase):
         found = self._command(self.search)
         self.assertEqual(0, found.returncode, found.stderr)
         self.assertIn("wiki/Pump.md", found.stdout)
+        # A note that changed after the build: no answer, and the script says why.
+        page = self.vault / "wiki/Pump.md"
+        built = page.read_bytes()
+        page.write_bytes(built + b"\nThe pump filter is red now.\n")
+        found = self._command(self.search)
+        self.assertNotIn("filter is blue", found.stdout)
+        self.assertIn("stale", found.stderr)
+        page.write_bytes(built)
         # One half missing, then an index that is there but broken.
         chunks = self.vault / ".vault-meta/chunks"
         chunks.rename(self.vault / "moved")

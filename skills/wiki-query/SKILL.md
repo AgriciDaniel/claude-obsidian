@@ -76,7 +76,9 @@ before substantially broadening the scope.
 
 3. Only when its `state` is `configured`, query the prebuilt contextual/BM25
    index in the read-only mode. The script checks the index itself and exits 10
-   when it is missing, old or damaged:
+   when it is missing, damaged or in an older format. Notes added after the build are
+   not in the index, and the script does not say so. For recent material also look in
+   `wiki/index.md`:
 
    ```bash
    python3 "$RETRIEVE" --vault "$VAULT" "$QUERY" --top 5 --no-rerank --explain
@@ -86,9 +88,8 @@ before substantially broadening the scope.
    during a query. Read candidate pages only after confirming each reported
    path stays inside `$VAULT/wiki/`.
 4. In any other state, or when the script fails, finds nothing or reports stale
-   candidates, fall back to
-   `wiki/index.md`, relevant sub-indexes, and read-only text search. Say which
-   fallback was used.
+   candidates, fall back to `wiki/index.md`, relevant sub-indexes, and read-only text
+   search. Say which fallback was used.
 
 See [wiki-retrieve](../wiki-retrieve/SKILL.md) for cache and rerank behavior and
 [wiki-cli](../wiki-cli/SKILL.md) for read/search transport selection.

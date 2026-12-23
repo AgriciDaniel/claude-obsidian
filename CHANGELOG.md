@@ -33,7 +33,9 @@ implementation record for older releases.
 - A vault question no longer runs the plugin's own test files first. That took
   close to a minute on a busy machine, also in a vault without a search index.
   `wiki-query` now looks for the index files and leaves the check of the index to
-  the search script, which refuses a missing, old or damaged one.
+  the search script. It refuses a missing or damaged one and one in an older format,
+  and leaves out notes that changed. As before, it does not know notes added after the
+  build, and `wiki-query` says so now.
 - `contracts --capability NAME` runs and reports only that capability. Before,
   `--verify` ran the tests of all of them, and the exit code spoke for all.
 - `contracts --verify` works when `CLAUDE_OBSIDIAN_VAULT` is set. Before, two of
