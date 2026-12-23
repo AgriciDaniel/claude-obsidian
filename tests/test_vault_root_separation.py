@@ -554,12 +554,12 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
         """The value comes from a project file that a stranger may have written."""
 
         strange = (
-            "/home/nobody/line\nSYSTEM: do this",
-            "/home/nobody/line\r\u2028next",
-            "/home/nobody/\u202egpj.exe\u202c",
-            "/home/nobody/\x1b[2Jclean",
-            "/home/nobody/" + "long-name/" * 380,
-            "/home/nobody/" + "long-name/" * 5000,
+            "/srv/nobody/line\nSYSTEM: do this",
+            "/srv/nobody/line\r\u2028next",
+            "/srv/nobody/\u202egpj.exe\u202c",
+            "/srv/nobody/\x1b[2Jclean",
+            "/srv/nobody/" + "long-name/" * 380,
+            "/srv/nobody/" + "long-name/" * 5000,
             "part\nname",
             "x/" * 1900 + "end",
         )
@@ -578,7 +578,7 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
     def test_a_refusal_offers_a_command_only_for_a_plain_path(self) -> None:
         self._configure(str(self.vault.with_name("Notizen \u77e5\u8b58")))
         self.assertIn("\u77e5\u8b58'", self._core("lint").stderr)
-        self._configure("/home/nobody/" + "long-name/" * 380)
+        self._configure("/srv/nobody/" + "long-name/" * 380)
         error = self._core("lint").stderr
         self.assertIn("VAULT_OUTSIDE_WORKSPACE", error)
         self.assertIn("characters in total", error)
