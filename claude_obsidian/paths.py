@@ -17,13 +17,41 @@ from .json_utils import strict_json_loads as _strict_json_loads
 WORKSPACE_CONFIG = ".claude-obsidian.json"
 VAULT_SCHEMA = "claude-obsidian.workspace.v1"
 MAX_WORKSPACE_CONFIG_BYTES = 64 * 1024
+MAX_CONFIGURED_PATH_BYTES = 4096
+MAX_SHOWN_PATH_CHARACTERS = 300
+
+
+def _printable(text: str) -> str:
+    """Escape line breaks, terminal codes and invisible characters."""
+
+    return "".join(
+        character if character.isprintable() else character.encode("unicode_escape").decode("ascii")
+        for character in text
+    )
+
+
+def _is_plain_path(path: Path) -> bool:
+    text = str(path)
+    return text.isprintable() and len(text) <= MAX_SHOWN_PATH_CHARACTERS
+
+
+def shown_path(path: Path) -> str:
+    """One path for a message, on one line and cut when it is very long.
+
+    A project config names some of these paths, and a stranger may have written it.
+    """
+
+    text = str(path)
+    if len(text) <= MAX_SHOWN_PATH_CHARACTERS:
+        return _printable(text)
+    return f"{_printable(text[:200])}... ({len(text)} characters in total)"
 
 
 class VaultSelectionError(RuntimeError):
     """Raised when a mutable command cannot select one safe vault root."""
 
     def __init__(self, code: str, message: str):
-        super().__init__(message)
+        super().__init__(_printable(message))
         self.code = code
 
 
@@ -70,12 +98,17 @@ def selection_fields(selection: VaultSelection) -> dict[str, str]:
 
 
 def _outside_workspace_message(selection: VaultSelection) -> str:
+    choice = (
+        shlex.quote(str(selection.root))
+        if _is_plain_path(selection.root)
+        else "and the folder that the user names"
+    )
     return (
-        f"{selection.config} selects a vault outside its own project folder: "
-        f"{selection.root}. A project config may not choose it, not even for reading, "
-        "because a downloaded project could name your private notes. Only the user can "
+        f"{shown_path(selection.config or Path())} selects a vault outside its own project "
+        f"folder: {shown_path(selection.root)}. A project config may not choose it, not even "
+        "for reading, because a downloaded project could name your private notes. Only the user can "
         "decide this: set CLAUDE_OBSIDIAN_VAULT for good, or repeat the command with "
-        f"--vault {shlex.quote(str(selection.root))}"
+        f"--vault {choice}"
     )
 
 
@@ -302,26 +335,30 @@ def _read_workspace_config(path: Path) -> Path:
         data = _strict_json_loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"cannot read {path}: {exc}"
+            "INVALID_WORKSPACE_CONFIG", f"cannot read {shown_path(path)}: {exc}"
         ) from exc
     finally:
         if descriptor >= 0:
             os.close(descriptor)
     if not isinstance(data, dict):
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{path} root must be a JSON object"
+            "INVALID_WORKSPACE_CONFIG", f"{shown_path(path)} root must be a JSON object"
         )
     if data.get("schema") != VAULT_SCHEMA:
         raise VaultSelectionError(
             "INVALID_WORKSPACE_CONFIG",
-            f"{path} must declare schema={VAULT_SCHEMA!r}",
+            f"{shown_path(path)} must declare schema={VAULT_SCHEMA!r}",
         )
     configured = data.get("vault")
     if not isinstance(configured, str) or not configured.strip():
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{path} has no non-empty 'vault' value"
+            "INVALID_WORKSPACE_CONFIG", f"{shown_path(path)} has no non-empty 'vault' value"
         )
     try:
+        if len(configured.encode("utf-8", "surrogatepass")) > MAX_CONFIGURED_PATH_BYTES:
+            raise ValueError(f"it is longer than {MAX_CONFIGURED_PATH_BYTES} bytes")
+        if any(unicodedata.category(character) in {"Cc", "Zl", "Zp"} for character in configured):
+            raise ValueError("it holds a line break or another control character")
         candidate = Path(configured).expanduser()
         if not candidate.is_absolute():
             candidate = path.parent / candidate
@@ -329,7 +366,7 @@ def _read_workspace_config(path: Path) -> Path:
     except (OSError, RuntimeError, ValueError) as exc:
         # An unknown user after "~", or a character no path may hold.
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{path} has an unusable 'vault' value: {exc}"
+            "INVALID_WORKSPACE_CONFIG", f"{shown_path(path)} has an unusable 'vault' value: {exc}"
         ) from exc
 
 
@@ -345,7 +382,7 @@ def _find_workspace_config(start: Path) -> tuple[Path, Path] | None:
             continue
         except OSError as exc:
             raise VaultSelectionError(
-                "INVALID_WORKSPACE_CONFIG", f"cannot inspect {config}: {exc}"
+                "INVALID_WORKSPACE_CONFIG", f"cannot inspect {shown_path(config)}: {exc}"
             ) from exc
         return config, _read_workspace_config(config)
     return None
@@ -388,23 +425,23 @@ def validate_vault_root(
     except UnicodeEncodeError as exc:
         # Plans, reports and records hold this path as UTF-8 text.
         raise VaultSelectionError(
-            "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {str(resolved)!a}"
+            "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {shown_path(resolved)}"
         ) from exc
     if not resolved.exists():
         if allow_uninitialized:
             parent = resolved.parent
             if not parent.exists() or not parent.is_dir():
                 raise VaultSelectionError(
-                    "VAULT_PARENT_MISSING", f"vault parent does not exist: {parent}"
+                    "VAULT_PARENT_MISSING", f"vault parent does not exist: {shown_path(parent)}"
                 )
             return resolved
-        raise VaultSelectionError("VAULT_MISSING", f"vault does not exist: {resolved}")
+        raise VaultSelectionError("VAULT_MISSING", f"vault does not exist: {shown_path(resolved)}")
     if not resolved.is_dir():
-        raise VaultSelectionError("VAULT_NOT_DIRECTORY", f"not a directory: {resolved}")
+        raise VaultSelectionError("VAULT_NOT_DIRECTORY", f"not a directory: {shown_path(resolved)}")
     if not allow_uninitialized and not is_adoptable_vault(resolved):
         raise VaultSelectionError(
             "VAULT_SENTINEL_MISSING",
-            f"{resolved} is not a claude-obsidian or Obsidian vault",
+            f"{shown_path(resolved)} is not a claude-obsidian or Obsidian vault",
         )
     return resolved
 
