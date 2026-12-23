@@ -59,8 +59,17 @@ stranger may have written while it can also run commands or write files:
 | `defuddle` or a fetch tool of the host | the cleaned page | the same |
 
 `source-reader` itself could be steered to open another address or to report a
-false claim. It is never given vault text, private paths or secrets, so it has
-nothing private to send. `wiki-ingest`, `wiki-lint` and `verifier` could return a
+false claim, and an address can carry out whatever the agent knows. So it should
+know little. It has no tool that opens a file, and the skill tells Claude to put no
+vault text, private path or secret in its brief; that is text for a model and can
+fail. In Claude Code all four agents set `omitClaudeMd`, so they start without your
+own, project and local CLAUDE.md files. What Claude Code still gives them: policy
+files that your organization manages, environment details, and in a Git repository
+a Git status snapshot with the branch, recent commits and the names of changed
+files. Set `"includeGitInstructions": false` in your Claude Code settings to leave
+the snapshot out. This follows the Claude Code documentation of 2026-12-23; we have
+not checked it in a live session, and other AI tools may ignore these fields.
+`wiki-ingest`, `wiki-lint` and `verifier` could return a
 false report or copy another readable local file into it; they have no network,
 shell or write tool.
 

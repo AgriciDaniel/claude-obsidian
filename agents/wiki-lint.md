@@ -6,6 +6,8 @@ description: >
   structured health report. It never executes shell commands, writes reports,
   or repairs the vault.
 model: sonnet
+effort: medium
+omitClaudeMd: true
 maxTurns: 30
 tools: Read, Grep, Glob
 disallowedTools: Bash, Write, Edit, WebFetch, WebSearch

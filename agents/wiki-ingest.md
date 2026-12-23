@@ -6,6 +6,8 @@ description: >
   page drafts, expected hashes, and proposed paths to the parent orchestrator.
   It never writes or applies the shared transaction.
 model: sonnet
+effort: medium
+omitClaudeMd: true
 maxTurns: 60
 tools: Read, Grep, Glob
 disallowedTools: Bash, Write, Edit, WebFetch, WebSearch

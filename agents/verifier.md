@@ -7,6 +7,7 @@ description: >
   goal and acceptance criteria. It reads, compares and returns evidence-ranked
   findings with a SHIP or HOLD verdict.
 model: sonnet
+omitClaudeMd: true
 maxTurns: 35
 tools: Read, Grep, Glob
 disallowedTools: Bash, Write, Edit, WebFetch, WebSearch

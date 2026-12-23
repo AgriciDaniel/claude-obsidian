@@ -211,7 +211,7 @@ Behind the skills, agents do the heavy reading and checking. All of them are **r
 | Agent | What it does |
 |---|---|
 | `wiki-ingest` | Reads one captured source and hands back page drafts, with the hash it expects each target to have |
-| `source-reader` | Reads web pages you approved for research and hands back quotes and claims. It never sees your vault |
+| `source-reader` | Reads web pages you approved for research and hands back quotes and claims. It has web tools only, so it cannot open your vault |
 | `wiki-lint` | Reviews the linter result it is given, double checks surprising findings, and returns a health report |
 | `verifier` | Reads a proposed change and its test results, and ranks what it finds |
 

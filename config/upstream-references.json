@@ -677,6 +677,101 @@
       "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
+    },
+    {
+      "url": "https://code.claude.com/docs/en/sub-agents",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "CLAUDE.md files: every level of the CLAUDE.md hierarchy the main conversation loads, including ~/.claude/CLAUDE.md, project rules, CLAUDE.local.md, managed policy files, and any AGENTS.md files loaded as project instructions.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        },
+        {
+          "text": "A subagent whose definition sets omitClaudeMd loads only the managed policy files",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md",
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        },
+        {
+          "text": "Git status: a snapshot Claude Code reads from your repository when the subagent starts. [...] Absent outside a Git repository or whenever the snapshot is turned off; see includeGitInstructions.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        },
+        {
+          "text": "Requires Claude Code v2.1.271 or later",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/components",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Supported fields: name, description, model, effort, maxTurns, autoCompactWindow, tools, disallowedTools, skills, memory, background, omitClaudeMd, isolation, color, and the cacheTtl key of experimental.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md",
+            "agents/wiki-ingest.md",
+            "agents/wiki-lint.md",
+            "agents/verifier.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/settings-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "The snapshot holds the current branch, the main branch, git status output, and recent commits.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/model-config",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "The model's default effort: medium: Fable 5.2, Opus 5.5 and later, Sonnet 5.5 and later, and Haiku 5.5",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md",
+            "agents/wiki-ingest.md",
+            "agents/wiki-lint.md"
+          ]
+        }
+      ]
     }
   ],
   "local_fallbacks": [
@@ -722,7 +817,7 @@
     },
     {
       "path": "skills/wiki/references/operation-transactions.md",
-      "sha256": "8219d91a8403cef7621a46af3e06f35380e9ff6e25d18fce0a3535a06a49ec15"
+      "sha256": "b6a5fd189b74ba64247925a10d847be423864fddb6197cea624db4d30294a8eb"
     },
     {
       "path": "skills/wiki/references/plugins.md",

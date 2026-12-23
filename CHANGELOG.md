@@ -7,6 +7,16 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Security
+
+- The four agents start without your CLAUDE.md files in Claude Code. Before, the
+  web reader got them, although our documents said that it never sees private text.
+  SECURITY.md and PRIVACY.md now say what still reaches it, such as a Git status
+  snapshot, and how to switch that off. We read this in the Claude Code
+  documentation and have not checked it in a live session.
+- The three reading agents run at medium effort, the default of their model, also
+  when your session uses a higher level.
+
 ## [4.0.0] - 2026-12-22
 
 A person now has to approve anything that costs money, sends text from your

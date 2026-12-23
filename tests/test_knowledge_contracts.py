@@ -295,6 +295,28 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertIn("silently truncated", ingest_agent)
         self.assertIn("Batch independent discovery", ingest_agent)
 
+    def test_agents_start_without_the_users_instruction_files(self) -> None:
+        """Claude Code gives a subagent every CLAUDE.md file unless this field is set."""
+
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertEqual(4, len(agents))
+        for path in agents:
+            with self.subTest(agent=path.stem):
+                self.assertRegex(_frontmatter(path), r"(?m)^omitClaudeMd: true$")
+        for name in ("source-reader", "wiki-ingest", "wiki-lint"):
+            self.assertRegex(_frontmatter(ROOT / f"agents/{name}.md"), r"(?m)^effort: medium$")
+
+    def test_reader_privacy_text_names_what_still_reaches_it(self) -> None:
+        for name in ("SECURITY.md", "PRIVACY.md"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            with self.subTest(document=name):
+                self.assertNotIn("never given vault text", text)
+                self.assertNotIn("never vault text", text)
+                self.assertNotIn("nothing private to send", text)
+                for part in ("omitClaudeMd", "Git status", "includeGitInstructions", "policy files"):
+                    self.assertIn(part, text)
+        self.assertNotIn("never sees your vault", (ROOT / "README.md").read_text(encoding="utf-8"))
+
     def test_canvas_discloses_render_time_network_egress(self) -> None:
         skill = (ROOT / "skills/canvas/SKILL.md").read_text(encoding="utf-8")
         reference = (ROOT / "skills/canvas/references/canvas-spec.md").read_text(

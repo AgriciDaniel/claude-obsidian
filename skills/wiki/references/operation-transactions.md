@@ -83,6 +83,8 @@ journaled, and keeps a backup of what it replaces.
 A worker sees nothing of this conversation, so its brief states:
 
 - the goal, and the exact files, pages or URLs it may read;
+- a rule from the user's CLAUDE.md that the job needs, because the agents of this
+  plugin start without those files (nothing private in a brief for `source-reader`);
 - the limits: read-only, and a budget for sources, pages or fetches;
 - what counts as done, and what to return when it stops early;
 - the return format.
