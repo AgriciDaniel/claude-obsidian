@@ -1169,10 +1169,16 @@ def _run_verification(
             capability.get("verification_reason") or "no automated verifier declared"
         )
     command = [sys.executable if token == "{python}" else token for token in declared]
+    # The checks are the product's own tests on scratch vaults. They must not
+    # see, or fail because of, the vault that the user has selected.
+    environment = {
+        name: value for name, value in os.environ.items() if name != "CLAUDE_OBSIDIAN_VAULT"
+    }
     try:
         completed = subprocess.run(
             command,
             cwd=repo_root,
+            env=environment,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

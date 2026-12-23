@@ -25,6 +25,8 @@ implementation record for older releases.
   the search script, which refuses a missing, old or damaged one.
 - `contracts --capability NAME` runs and reports only that capability. Before,
   `--verify` ran the tests of all of them, and the exit code spoke for all.
+- `contracts --verify` works when `CLAUDE_OBSIDIAN_VAULT` is set. Before, two of
+  its own tests looked at your vault and it reported a failure.
 
 ## [4.0.0] - 2026-12-22
 

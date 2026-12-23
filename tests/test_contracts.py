@@ -522,6 +522,19 @@ class OneCapabilityTests(FixtureRepo):
         self.assertEqual((1, False), (code, report["ok"]))
         self.assertEqual("degraded", report["capabilities"][0]["state"])
 
+    def test_a_check_never_gets_the_vault_of_the_user(self) -> None:
+        self.update_capability(
+            verification_command=[
+                "{python}", "-c",
+                "import os; raise SystemExit('CLAUDE_OBSIDIAN_VAULT' in os.environ)",
+            ]
+        )
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_OBSIDIAN_VAULT": self._vault()}):
+            report = evaluate_capabilities(
+                self.root, Path(os.environ["CLAUDE_OBSIDIAN_VAULT"]), verify=True, only=self.first
+            )
+        self.assertEqual("verified", report["capabilities"][0]["state"], report)
+
     def test_without_a_name_every_check_runs(self) -> None:
         code, report = self._run("--vault", self._vault(), "--verify")
         self.assertTrue(self.marker.exists())
