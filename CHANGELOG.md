@@ -49,6 +49,11 @@ implementation record for older releases.
   `.agents/skills`. Grok Build may already load this plugin from Claude Code. In VS
   Code, Claude Code 2.1.327 is the first version that shows the plan and the cost in
   the approval question.
+- The skills say to set the shell variables again in every call, and their examples
+  use `"$VAULT"`.
+- New advice: how to save a web page with Obsidian's own tools, which Obsidian 1.16
+  features change notes outside a transaction, and what a local model does that
+  cannot turn its thinking off.
 
 ## [4.0.0] - 2026-12-22
 

@@ -329,7 +329,7 @@ The idea follows [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/ka
 | Local files | Captured and kept as content-addressed copies |
 | Images | Metadata, hash, size and dimensions when available |
 | PDF and EPUB | Metadata, hash and size; no built-in text extraction yet |
-| Web pages and YouTube | Prepared as a plan you approve; fetching needs a separate runner that enforces it |
+| Web pages and YouTube | Prepared as a plan you approve; fetching needs a separate runner that enforces it. The easy way for a page: **Save to vault** in Obsidian's Web viewer, or the Web Clipper extension, into `inbox/` |
 | OCR | Needs an external tool you configure |
 | Search (BM25) | Local and deterministic |
 | Reranking or remote models | Optional, and only with your explicit consent |

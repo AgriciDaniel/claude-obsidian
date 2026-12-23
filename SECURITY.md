@@ -131,6 +131,9 @@ journaled, and keep a backup of what they replace.
 ## Defensive invariants
 
 - Mutable vault paths resolve independently from the plugin installation.
+- `CLAUDE_OBSIDIAN_VAULT` is trusted as much as `--vault`: both count as your own
+  choice and may name any vault. A `.claude-obsidian.json` may not. So do not let a
+  downloaded project set that variable, for example through its own environment file.
 - Vault-relative paths are containment-checked after symlink resolution.
 - One logical mutation holds one process-lifetime vault lock, journals expected
   hashes and backups, writes with fsync plus atomic replace, and rolls back or

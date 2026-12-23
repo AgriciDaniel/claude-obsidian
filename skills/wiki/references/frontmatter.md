@@ -47,6 +47,9 @@ key_claims:
   - "No claims extracted yet."
 ```
 
+`review_state` belongs to the page. The matching field in the source ledger is called
+`review_status`, and the ledger refuses the other name.
+
 Allowed authority values and evidence semantics are defined in
 [provenance.md](provenance.md). A missing value remains empty or `unknown`; do
 not manufacture metadata to complete a form.

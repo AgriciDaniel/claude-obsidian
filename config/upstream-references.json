@@ -594,7 +594,23 @@
       "checked_on": "2026-12-23",
       "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
-      "native_versions_tested": []
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "It applies whenever you create a blank note, including from “New note”, the file explorer, Canvas, and links to notes that don’t exist yet.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/plugins.md"
+          ]
+        },
+        {
+          "text": "Both update the tag and any nested tags in every note.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/plugins.md"
+          ]
+        }
+      ]
     },
     {
       "url": "https://jsoncanvas.org/spec/1.0/",
@@ -619,10 +635,19 @@
     },
     {
       "url": "https://docs.ollama.com/capabilities/thinking.md",
-      "checked_on": "2026-12-22",
-      "recheck_by": "2027-03-22",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
-      "native_versions_tested": []
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "false: request no thinking output. Models that cannot disable thinking use their lowest supported level instead.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/prefix-providers.md"
+          ]
+        }
+      ]
     },
     {
       "url": "https://docs.ollama.com/context-length.md",
@@ -1027,6 +1052,39 @@
           ]
         }
       ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/tools-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Environment variables don't persist. An export in one command won't be available in the next.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/save/SKILL.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://obsidian.md/help/plugins/web-viewer",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Click the more actions icon to save a web page to your vault.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/defuddle/SKILL.md",
+            "README.md"
+          ]
+        }
+      ]
     }
   ],
   "local_fallbacks": [
@@ -1040,19 +1098,19 @@
     },
     {
       "path": "skills/defuddle/SKILL.md",
-      "sha256": "e22686d92a9dba3cb1e10a4a9e3a1160f663dd24f117da8fcf31e1f13540f745"
+      "sha256": "bd98cdf7009bc47d474dcecd11d3564a5f1dc46f9d02ab522dce3204a16a28ac"
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "6c4ed23397bde56dc0f53f1b624606310556c7bfac8c2a906d6c947b9c505e71"
+      "sha256": "2567b8f1a25baed1dc7e0a6709f806e7ff65817b401713fde0a413e7d5fc02a1"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
-      "sha256": "95424a16edb11026e4a83c679b5952ac54d858cebf22c78cc2522d17fbc4ff59"
+      "sha256": "0e4ac5840039442620187fb84e3ca12cdeac6c5e3edafc21603e519a6a14d810"
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "d2f3138944abd220382248c6a027ae13d891598054a0bca28cababb323953628"
+      "sha256": "0641e766f070e03ce00820d9d121dc62647cbc14ac7cf41b702dd9c3065e5f39"
     },
     {
       "path": "skills/wiki/references/coordination.md",
@@ -1064,7 +1122,7 @@
     },
     {
       "path": "skills/wiki/references/frontmatter.md",
-      "sha256": "3152b9b76f1aca6c2c9968272384cd8b6bd3b39ab2fdc790f90cc78f96982d37"
+      "sha256": "a6157b344535a242280d1bdabfaefae1858e83378a2546b2fac14b64e6063094"
     },
     {
       "path": "skills/wiki/references/knowledge-recipes.md",
@@ -1076,7 +1134,7 @@
     },
     {
       "path": "skills/wiki/references/plugins.md",
-      "sha256": "94381ff4df91a881eb04faab05c692bc5e0eb8bfbcdcc29cc70573a6f6de785a"
+      "sha256": "cddf47d6793cc818e4bb00450507cd1641adb7a79cf5d4f434ebd2aa537da6cd"
     },
     {
       "path": "skills/wiki/references/rest-api.md",

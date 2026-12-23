@@ -1195,7 +1195,7 @@ def _ollama_payload(
     payload = {
         "model": config["model"], "stream": False, "truncate": False,
         # Reasoning would use up num_predict before the sentence is written.
-        # https://docs.ollama.com/capabilities/thinking.md (checked 2026-12-22)
+        # https://docs.ollama.com/capabilities/thinking.md (checked 2026-12-23)
         "think": False,
         "system": system,
         "prompt": prompt,

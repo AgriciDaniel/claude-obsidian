@@ -124,9 +124,9 @@ One claim in `claim-ledger.json`:
 Run migration as a dry-run first:
 
 ```bash
-python3 "$CORE" migrate --vault VAULT \
+python3 "$CORE" migrate --vault "$VAULT" \
   --generated-at <ISO-UTC> --operation-id migrate-reviewed
-python3 "$CORE" migrate --vault VAULT \
+python3 "$CORE" migrate --vault "$VAULT" \
   --generated-at <ISO-UTC> --operation-id migrate-reviewed \
   --approved-plan-sha256 <reviewed-sha256> --apply
 ```
