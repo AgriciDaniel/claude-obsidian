@@ -15,6 +15,7 @@ import io
 import json
 import re
 import shlex
+import subprocess
 import sys
 import unittest
 import unittest.mock
@@ -389,27 +390,106 @@ class SkillSafetyTextTests(unittest.TestCase):
                     self.assertIn(sentence, text)
 
 
+# Plans of other products, which a guide may name.
+OTHER_PLANS = re.compile(
+    r"(?<![\w-])(?:(?:Google|AI|Claude|ChatGPT|Copilot|Cursor|Gemini(?: [\d.]+)?|MacBook) Pro"
+    r"|(?<!Claude )Obsidian(?:'s)? early\saccess)\b"
+)
+_COPY = r"(?:version|edition|mirror|copy|build|release|fork|repo(?:sitory)?)s?"
+# Words that offer a private, paid or early copy of this plugin.
+OFFER = re.compile(
+    r"\(pro\)|early[- ]access|obsidian[- ]pro\b"
+    rf"|\bpro[- ](?:only|exclusive|{_COPY}|plugin|package|download|skills?|features?|tier|plan|upgrade)\b"
+    rf"|\b(?:premium|paid) {_COPY}\b"
+    # A user may keep a private copy or repository of a vault, so "a" is not enough there.
+    rf"|\b(?:our|members'?|community) (?:private|members[- ]only) {_COPY}\b"
+    r"|\b(?:a|the) (?:private|members[- ]only) (?:version|edition|mirror|build|release|fork)\b"
+    r"|\bprivate (?:(?:version|edition|mirror) (?:of|at|for|on)|repo(?:sitory)? at)\b"
+    rf"|\bprivate {_COPY} (?:of|for|with) (?:this|the|our) (?:plugin|package|project|skills?|team)\b"
+    r"|\b(?:upgrade to|unlock|only in|exclusive to) (?:the )?pro\b"
+    r"|\b(?:members|subscribers|supporters|sponsors) (?:\w+ )?(?:get|receive|download)\b"
+    rf"[^.]{{0,60}}\b(?:{_COPY}|plugin|skills?|updates?|access)\b"
+    r"|https?://github\.com/ai-marketing-hub",
+    re.I,
+)
+
+
+def _offer(text: str) -> str | None:
+    """The words that offer another version, also over a line end or in Markdown and tags."""
+
+    text = re.sub(r"</?\w+>|[*`\[\]]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|\\n", " ", text.replace("\u2019", "'"))
+    found = OFFER.search(OTHER_PLANS.sub(" ", " ".join(re.sub(r"(?m)^\s*(?:#+|>|//)", " ", text).split())))
+    return found and found[0]
+
+
+def _public_files() -> list[Path]:
+    """Every file in the repository, or in an unpacked release, that has no Git."""
+
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True, check=False,
+    ).stdout if (ROOT / ".git").exists() else b""
+    paths = [ROOT / name.decode() for name in listed.split(b"\0") if name] or [
+        path for path in ROOT.rglob("*") if "__pycache__" not in path.parts
+    ]
+    return [path for path in paths if path.is_file()]
+
+
 class PublicTextTests(unittest.TestCase):
     def test_no_public_text_offers_a_private_version(self) -> None:
         """Links to the community are fine; a private or early copy of the plugin is not."""
 
-        folders = ("agents", "assets", "claude_obsidian", "config", "docs", "hooks", "scripts", "skills", ".github")
-        files = [
-            path
-            for path in [*ROOT.glob("*"), *(p for folder in folders for p in (ROOT / folder).rglob("*"))]
-            if path.is_file() and path.suffix in {".md", ".cff", ".json", ".yml", ".svg", ".html", ".py", ".sh", ".txt"}
-        ]
-        self.assertIn(ROOT / "ATTRIBUTION.md", files)
-        offer = re.compile(
-            r"\(pro\)|early[- ]access (?:mirror|copy|version|build)"
-            r"|\b(?:pro|premium|private) (?:version|edition|mirror|repo(?:sitory)?) (?:of|at|for|on)\b"
-            r"|https?://github\.com/ai-marketing-hub",
-            re.I,
-        )
+        files = _public_files()
+        for name in (
+            "ATTRIBUTION.md", "README.md", ".claude-plugin/plugin.json",
+            ".claude-plugin/marketplace.json", "config/public-marketplace.json", "Makefile",
+            "docs/install-guide.md", "tests/test_skill_text.py",
+        ):
+            self.assertIn(ROOT / name, files)
+        for folder in ("examples", "templates", "skills", "assets"):
+            self.assertTrue([path for path in files if path.is_relative_to(ROOT / folder)], folder)
         for path in files:
+            if path.suffix in {".png", ".pdf"}:
+                continue
             with self.subTest(file=_name(path)):
-                found = offer.search(path.read_text(encoding="utf-8"))
-                self.assertIsNone(found, found and found[0])
+                self.assertIsNone(_offer(path.read_text(encoding="utf-8")))
+
+    def test_the_guard_knows_an_offer_from_other_uses_of_the_words(self) -> None:
+        # The placeholders keep this file free of the sentences it looks for.
+        words = {"pro": "Pro", "early": "early" + " access", "private": "private", "get": "get"}
+        for text in (
+            "Community {early} mirror ({pro})",
+            "{early} version ({pro})",
+            "Get the {pro} version of this plugin",
+            "Members {get} the {pro} version.",
+            "claude-obsidian {pro} has more skills.",
+            "Members {get} {early} in our {private} repo.",
+            "Paying members {get} new skills first.",
+            "The {pro} edition installs the same way.",
+            "The **{pro}**\n> version has more.",
+            "# the {pro}\n# version has more",
+            "A premium {private} copy of the plugin exists; the {private} repository of the team",
+            "There is also a {private} version.",
+            "Upgrade to {pro} for more.",
+            "This skill is {pro}-only.",
+        ):
+            with self.subTest(offer=text):
+                self.assertIsNotNone(_offer(text.format(**words)))
+        for text in (
+            "help from the [AI Marketing Hub {pro}](https://www.skool.com/ai-marketing-hub-pro) community",
+            "Join {pro}",
+            "free, AI {pro} or AI Ultra account",
+            "You need a Claude {pro} plan or an API key.",
+            "Obsidian {early} versions need a Catalyst license.",
+            "Report it in {private}. Your notes stay {private}.",
+            "Keep a {private} copy of your notes, or push the vault to a {private} repository on GitHub.",
+            "Archive members {get} a fixed timestamp. Any release needs a tag.",
+            "Ollama also has a paid plan with premium features.",
+            "a process, a proposal, a prompt and the pros of each version",
+            "MacBook {pro} with 16 GB",
+        ):
+            with self.subTest(other=text):
+                self.assertIsNone(_offer(text.format(**words)))
 
 
 if __name__ == "__main__":
