@@ -209,8 +209,11 @@ Verify a selected vault:
 
 ```bash
 python3 scripts/claude-obsidian.py doctor --vault <vault>
-python3 scripts/claude-obsidian.py contracts --verify --vault <vault>
+python3 scripts/claude-obsidian.py contracts --vault <vault>
 ```
+
+`contracts --verify` also runs the plugin's own test files for each capability,
+which can take a minute. Add `--capability NAME` to check only one.
 
 Doctor checks metadata directory safety and write/search permissions without
 creating files. A missing `.vault-meta` is ready only when the vault directory

@@ -64,14 +64,16 @@ before substantially broadening the scope.
    ledger support. If this answers the question, go directly to Assess evidence
    and Answer. If evidence is missing or contested, report that limit rather
    than treating a short answer as established. For Standard or Deep, check
-   whether retrieval is verified:
+   whether this vault has a search index. This looks for the files and runs no
+   test:
 
    ```bash
-   python3 "$CORE" contracts --vault "$VAULT" --verify --capability wiki-retrieve
+   python3 "$CORE" contracts --vault "$VAULT" --capability wiki-retrieve
    ```
 
-3. When the report marks `wiki-retrieve` as `verified`, query its prebuilt
-   contextual/BM25 index in the read-only mode:
+3. Only when its `state` is `configured`, query the prebuilt contextual/BM25
+   index in the read-only mode. The script checks the index itself and exits 10
+   when it is missing, old or damaged:
 
    ```bash
    python3 "$RETRIEVE" --vault "$VAULT" "$QUERY" --top 5 --no-rerank --explain
@@ -80,7 +82,8 @@ before substantially broadening the scope.
    Increase `--top` for deep work. Do not provision, rebuild, or refresh caches
    during a query. Read candidate pages only after confirming each reported
    path stays inside `$VAULT/wiki/`.
-4. If retrieval is unavailable, degraded, empty, or stale, fall back to
+4. In any other state, or when the script fails, finds nothing or reports stale
+   candidates, fall back to
    `wiki/index.md`, relevant sub-indexes, and read-only text search. Say which
    fallback was used.
 

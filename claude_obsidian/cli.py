@@ -512,24 +512,11 @@ def command_contracts(args: argparse.Namespace) -> int:
         if not implicit_absence:
             raise
     report = evaluate_capabilities(
-        PLUGIN_ROOT, vault_root=vault_root, verify=args.verify
+        PLUGIN_ROOT,
+        vault_root=vault_root,
+        verify=args.verify,
+        only=args.capability or None,
     )
-    if args.capability:
-        selected = [
-            item for item in report["capabilities"] if item["id"] == args.capability
-        ]
-        if not selected:
-            report["errors"] = [
-                *report["errors"],
-                {
-                    "code": "unknown_capability",
-                    "location": "capabilities",
-                    "message": f"unknown capability: {args.capability}",
-                },
-            ]
-            report["ok"] = False
-            report["valid"] = False
-        report["capabilities"] = selected
     _emit(report)
     return 0 if report["ok"] else 1
 

@@ -1204,8 +1204,12 @@ def evaluate_capabilities(
     repo_root: Path,
     vault_root: Path | None = None,
     verify: bool = False,
+    only: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate runtime capability readiness without persisting host paths.
+
+    With ``only`` the report covers that one capability, and no verification
+    command of another capability runs. Contract errors are always reported.
 
     ``available`` means the implementation is present but optional runtime
     prerequisites are absent. ``configured`` means those prerequisites are
@@ -1255,6 +1259,8 @@ def evaluate_capabilities(
         ):
             continue
         seen.add(capability_id)
+        if only is not None and capability_id != only:
+            continue
         related_errors = _capability_errors(capability_id, errors)
         if related_errors:
             state = "degraded"
@@ -1280,6 +1286,13 @@ def evaluate_capabilities(
             }
         )
 
+    if only is not None and not results:
+        errors = _sorted_errors(
+            [
+                *errors,
+                _error("unknown_capability", "capabilities", f"unknown capability: {only}"),
+            ]
+        )
     summary = {
         state: sum(1 for item in results if item["state"] == state)
         for state in CAPABILITY_STATES
@@ -1294,23 +1307,6 @@ def evaluate_capabilities(
         "errors": errors,
     }
 
-
-def _filter_report(report: dict[str, Any], capability_id: str) -> dict[str, Any]:
-    selected = [item for item in report["capabilities"] if item["id"] == capability_id]
-    if not selected:
-        missing = _error(
-            "unknown_capability", "capabilities", f"unknown capability: {capability_id}"
-        )
-        report = dict(report)
-        report["errors"] = _sorted_errors([*report["errors"], missing])
-        report["valid"] = False
-        report["ok"] = False
-    report["capabilities"] = selected
-    report["summary"] = {
-        state: sum(1 for item in selected if item["state"] == state)
-        for state in CAPABILITY_STATES
-    }
-    return report
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1354,9 +1350,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
         return 0 if not errors else 2
 
-    report = evaluate_capabilities(args.repo_root, args.vault_root, verify=args.verify)
-    if args.capability:
-        report = _filter_report(report, args.capability)
+    report = evaluate_capabilities(
+        args.repo_root, args.vault_root, verify=args.verify, only=args.capability or None
+    )
     print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
     return 0 if report["ok"] else 1
 

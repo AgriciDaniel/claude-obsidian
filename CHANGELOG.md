@@ -17,6 +17,15 @@ implementation record for older releases.
 - The three reading agents run at medium effort, the default of their model, also
   when your session uses a higher level.
 
+### Fixed
+
+- A vault question no longer runs the plugin's own test files first. That took
+  close to a minute on a busy machine, also in a vault without a search index.
+  `wiki-query` now looks for the index files and leaves the check of the index to
+  the search script, which refuses a missing, old or damaged one.
+- `contracts --capability NAME` runs and reports only that capability. Before,
+  `--verify` ran the tests of all of them, and the exit code spoke for all.
+
 ## [4.0.0] - 2026-12-22
 
 A person now has to approve anything that costs money, sends text from your

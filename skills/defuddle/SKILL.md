@@ -54,7 +54,7 @@ Write the URL with your file tool to a temporary file outside the vault, set
 ```bash
 URL="$(cat "$URL_FILE")"
 python3 "$CORE" capture external-plan url "$URL"
-python3 "$CORE" contracts --verify --capability defuddle --vault "$VAULT"
+python3 "$CORE" contracts --capability defuddle --vault "$VAULT"
 ```
 
 The plan executes no network request. Report the normalized host, required

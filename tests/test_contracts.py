@@ -3,19 +3,25 @@
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import io
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from claude_obsidian import cli
 from claude_obsidian.contracts import (
     CORE_TRANSACTION_TYPES,
     evaluate_capabilities,
@@ -462,6 +468,139 @@ class ReadinessStateTests(FixtureRepo):
         )
         self.assertEqual(("configured", [reason]), self._state())
         self.assertEqual(("configured", [reason]), self._state(verify=True))
+
+
+class OneCapabilityTests(FixtureRepo):
+    """`contracts --capability X` answers for X, and runs only the check of X."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.configuration_root() / "cache").mkdir(parents=True)
+        (self.configuration_root() / "ready.flag").write_text("ready\n", encoding="utf-8")
+        self.marker = self.root / "other-check-ran"
+        document = _read(self.capabilities_path)
+        self.first = document["capabilities"][0]["id"]
+        other = json.loads(json.dumps(document["capabilities"][0]))
+        other["id"] = "other"
+        other["implementation_paths"] = ["skills/other/SKILL.md"]
+        shutil.copytree(self.root / "skills" / self.first, self.root / "skills/other")
+        other["verification_command"] = [
+            "{python}", "-c",
+            "import pathlib; pathlib.Path('other-check-ran').touch(); raise SystemExit(7)",
+        ]
+        document["capabilities"].append(other)
+        _write(self.capabilities_path, document)
+
+    def _run(self, *arguments: str) -> tuple[int, dict]:
+        output = io.StringIO()
+        with (
+            unittest.mock.patch.object(cli, "PLUGIN_ROOT", self.root),
+            unittest.mock.patch.dict(os.environ, {"CLAUDE_OBSIDIAN_VAULT": ""}),
+            contextlib.redirect_stdout(output),
+        ):
+            code = cli.main(["contracts", *arguments])
+        return code, json.loads(output.getvalue())
+
+    def _vault(self) -> str:
+        # The fixture product doubles as the vault that holds its configuration.
+        vault = Path(self._temporary.name) / "vault"
+        shutil.copytree(self.root / ".vault-meta", vault / ".vault-meta")
+        (vault / "wiki").mkdir()
+        (vault / ".obsidian").mkdir()
+        return str(vault)
+
+    def test_only_the_named_check_runs(self) -> None:
+        code, report = self._run("--vault", self._vault(), "--verify", "--capability", self.first)
+        self.assertFalse(self.marker.exists(), "the check of another capability ran")
+        self.assertEqual((0, True), (code, report["ok"]))
+        self.assertEqual([self.first], [item["id"] for item in report["capabilities"]])
+        self.assertEqual(1, sum(report["summary"].values()))
+
+    def test_the_named_check_still_fails(self) -> None:
+        code, report = self._run("--vault", self._vault(), "--verify", "--capability", "other")
+        self.assertTrue(self.marker.exists())
+        self.assertEqual((1, False), (code, report["ok"]))
+        self.assertEqual("degraded", report["capabilities"][0]["state"])
+
+    def test_without_a_name_every_check_runs(self) -> None:
+        code, report = self._run("--vault", self._vault(), "--verify")
+        self.assertTrue(self.marker.exists())
+        self.assertEqual((1, 2), (code, len(report["capabilities"])))
+
+    def test_an_unknown_name_and_a_missing_file_still_fail(self) -> None:
+        vault = self._vault()
+        code, report = self._run("--vault", vault, "--capability", "no-such")
+        self.assertEqual((1, False), (code, report["valid"]))
+        self.assertIn("unknown_capability", {item["code"] for item in report["errors"]})
+        implementation = self.root / self.capability()["implementation_paths"][0]
+        implementation.unlink()
+        code, report = self._run("--vault", vault, "--capability", self.first)
+        self.assertEqual((1, "degraded"), (code, report["capabilities"][0]["state"]))
+
+
+class QuestionStartsNoTestFileTests(unittest.TestCase):
+    """The exact commands of the wiki-query skill, on real vaults."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.vault = Path(self._temporary.name) / "vault"
+        (self.vault / "wiki").mkdir(parents=True)
+        (self.vault / ".obsidian").mkdir()
+        (self.vault / "wiki/Pump.md").write_text(
+            "---\ntype: concept\ntitle: Pump\n---\n\n# Pump\n\nThe pump filter is blue.\n",
+            encoding="utf-8",
+        )
+        skill = (ROOT / "skills/wiki-query/SKILL.md").read_text(encoding="utf-8")
+        self.check = re.search(r"(?m)^ *python3 (\"\$CORE\" contracts .*)$", skill)[1]
+        self.search = re.search(r"(?m)^ *python3 (\"\$RETRIEVE\" .*)$", skill)[1]
+
+    def _command(self, text: str) -> subprocess.CompletedProcess:
+        values = {
+            "$CORE": str(ROOT / "scripts/claude-obsidian.py"),
+            "$RETRIEVE": str(ROOT / "scripts/retrieve.py"),
+            "$VAULT": str(self.vault),
+            "$QUERY": "pump filter",
+        }
+        return subprocess.run(
+            [sys.executable, *(values.get(word, word) for word in shlex.split(text))],
+            capture_output=True, encoding="utf-8", timeout=60, check=False,
+        )
+
+    def _state(self) -> tuple[int, str]:
+        run = self._command(self.check)
+        return run.returncode, json.loads(run.stdout)["capabilities"][0]["state"]
+
+    def _build_index(self) -> None:
+        for script, *arguments in (("contextual-prefix.py", "--all"), ("bm25-index.py", "build")):
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / script), "--vault", str(self.vault), *arguments],
+                capture_output=True, timeout=60, check=True,
+            )
+
+    def test_a_missing_index_is_never_called_ready(self) -> None:
+        self.assertNotIn("--verify", self.check)
+        self.assertEqual((0, "available"), self._state())
+        self.assertEqual(10, self._command(self.search).returncode)
+        if not supports_confined_dirfd():
+            self.skipTest("building an index needs POSIX directory descriptors")
+        self._build_index()
+        self.assertEqual((0, "configured"), self._state())
+        found = self._command(self.search)
+        self.assertEqual(0, found.returncode, found.stderr)
+        self.assertIn("wiki/Pump.md", found.stdout)
+        # One half missing, then an index that is there but broken.
+        chunks = self.vault / ".vault-meta/chunks"
+        chunks.rename(self.vault / "moved")
+        self.assertEqual((1, "degraded"), self._state())
+        (self.vault / "moved").rename(chunks)
+        (self.vault / ".vault-meta/bm25/index.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(10, self._command(self.search).returncode)
+
+    def test_the_skill_uses_the_index_only_in_the_ready_state(self) -> None:
+        text = " ".join((ROOT / "skills/wiki-query/SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("Only when its `state` is `configured`", text)
+        self.assertNotIn("--verify", (ROOT / "skills/defuddle/SKILL.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
