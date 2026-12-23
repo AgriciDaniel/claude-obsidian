@@ -66,8 +66,10 @@ fail. In Claude Code all four agents set `omitClaudeMd`, so they start without y
 own, project and local CLAUDE.md files. What Claude Code still gives them: policy
 files that your organization manages, environment details, and in a Git repository
 a Git status snapshot with the branch, recent commits and the names of changed
-files. Set `"includeGitInstructions": false` in your Claude Code settings to leave
-the snapshot out. This follows the Claude Code documentation of 2026-12-23; we have
+files. The three agents that read files also get the `CLAUDE.md` of a subfolder, and
+rules for its files, when they read something there. Set
+`"includeGitInstructions": false` in your Claude Code settings to leave the snapshot
+out. This follows the Claude Code documentation of 2026-12-23; we have
 not checked it in a live session, and other AI tools may ignore these fields.
 `wiki-ingest`, `wiki-lint` and `verifier` could return a
 false report or copy another readable local file into it; they have no network,

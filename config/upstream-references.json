@@ -750,6 +750,13 @@
           "used_in": [
             "agents/source-reader.md"
           ]
+        },
+        {
+          "text": "For Explore, Plan, and subagents with omitClaudeMd, a subdirectory's CLAUDE.md and matching path-scoped rules still load when the subagent works with files there.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md"
+          ]
         }
       ]
     },

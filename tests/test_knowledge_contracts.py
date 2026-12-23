@@ -315,6 +315,9 @@ class KnowledgeContractTests(unittest.TestCase):
                 self.assertNotIn("nothing private to send", text)
                 for part in ("omitClaudeMd", "Git status", "includeGitInstructions", "policy files"):
                     self.assertIn(part, text)
+        security = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+        self.assertIn("the `CLAUDE.md` of a subfolder", security)
+        self.assertIn("not checked it in a live session", security)
         self.assertNotIn("never sees your vault", (ROOT / "README.md").read_text(encoding="utf-8"))
 
     def test_canvas_discloses_render_time_network_egress(self) -> None:

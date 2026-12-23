@@ -14,12 +14,15 @@ implementation record for older releases.
   SECURITY.md and PRIVACY.md now say what still reaches it, such as a Git status
   snapshot, and how to switch that off. We read this in the Claude Code
   documentation and have not checked it in a live session.
-- The three reading agents run at medium effort, the default of their model, also
-  when your session uses a higher level.
 - Error messages show a vault path on one line, with line breaks, terminal codes
   and invisible characters escaped, and cut after 300 characters. The path can come
   from the config file of a downloaded project. A `vault` value with a control
   character, or one longer than 4,096 bytes, is refused.
+
+### Changed
+
+- `source-reader`, `wiki-ingest` and `wiki-lint` run at medium effort, the default of
+  their model, also when your session uses a higher level.
 
 ### Fixed
 
