@@ -994,6 +994,39 @@
           ]
         }
       ]
+    },
+    {
+      "url": "https://peps.python.org/api/release-cycle.json",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "3.15: first release 2026-10-09, status bugfix",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".github/workflows/test.yml",
+            "README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/github/codeql-action/security/advisories/GHSA-r4rr-x8p7-qv2x",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "affected >= 4.0.0, < 4.39.7; patched 4.39.7",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".github/workflows/codeql.yml"
+          ]
+        }
+      ]
     }
   ],
   "local_fallbacks": [
