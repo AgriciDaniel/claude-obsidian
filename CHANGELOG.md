@@ -7,6 +7,139 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-22
+
+A person now has to approve anything that costs money, sends text from your
+notes to another machine, deletes history or breaks a lock. This release also
+fixes search in Turkish and checkpoints after several saves, and it brings outside
+facts up to date. The hooks were changed for GitHub Copilot CLI and for Claude Code
+on Windows, but we have not run them in either one.
+
+**Your notes do not change.** Before you update, read "Changed: what you may have
+to do".
+
+Thanks to @chuanfeng-he (#238), @atahan150 (#228), @Manoj7ar (#227), @ktwu1997
+(#224) and @chrisballam (#220). Their reports and proposals showed us the
+problems. We wrote the fixes ourselves.
+
+### Changed: what you may have to do
+
+- **Rebuild the search index once** if you use it. The index format is now
+  `schema_version` 4. An older index is refused, and the message holds the full
+  command. Chunks and notes stay as they are.
+- **Paid prefixes and remote Ollama servers need an approval.**
+  `contextual-prefix.py --allow-egress`, and `contextual-prefix.py --local-ollama`,
+  `tiling-check.py`, `retrieve.py` and `rerank.py` with `--allow-remote-ollama`,
+  print a plan with the highest cost and exit 3. The flags alone send nothing, and
+  `--peek` does not contact a server on another machine. Without a
+  usable `ANTHROPIC_API_KEY`, `--allow-egress` now stops with exit 2; 3.1.1 went on
+  with synthetic prefixes. `contextual-prefix.py` refuses `--allow-remote-ollama`
+  without `--local-ollama`. A server named by `OLLAMA_URL` becomes part of the plan; `--ollama-url` names one
+  too. For a remote server, `rerank.py` reads candidates from a file, not stdin. `setup-retrieve.sh --apply` with
+  one of these flags changes nothing and prints the commands to run in order.
+- **Paid prefixes stay.** A free refresh or a small budget no longer replaces a
+  prefix that a model made for unchanged text. `--no-llm` still does. The plan
+  says how many pages its budget leaves out and names the first ten.
+- **`wiki-lock.sh clear-stale` keeps locks younger than an hour**, whatever age you
+  give it. `release PATH` still ends one lock.
+- **Pruning and forced locks need an approval.** `transaction prune --apply`,
+  `capture queue prune --apply` and `--force-stale-lock` do the same. A scheduled
+  job that prunes stops working; run it by hand.
+- **A project config can no longer choose a vault outside its own project.** When
+  `.claude-obsidian.json` points to a vault elsewhere, every command stops, also
+  searches and previews. Name the vault with `--vault`, or set
+  `CLAUDE_OBSIDIAN_VAULT` once for all your projects.
+- **Checkpoints of saves that share files go together.** `checkpoint A B` makes
+  one commit. When you leave out a save that shares files, it refuses and prints the
+  exact command, unless you edited one of those files afterwards.
+- **Claude Haiku 4.5 is gone from the prefix models.** Anthropic lists it as
+  active, but guarantees it only until 2026-10-15; at least 60 days' notice applies.
+  Claude Haiku 5.5 is the default.
+- **The Obsidian command line needs Obsidian 1.15.1.** With an older version the
+  skills read the files instead.
+- **Claude Code 2.1.295 or newer** is needed for the hooks.
+- **Other AI tools:** the installer links the skills once, in `~/.agents/skills`.
+  It reports leftover links from earlier versions and prints the command that
+  removes them. The standalone Antigravity IDE now has its own name,
+  `--host antigravity-ide`.
+
+### Security
+
+- One gate for paid, remote and deleting actions (`scripts/approval_gate.py`). An
+  approval covers one exact plan, works once and ends 15 minutes after the plan
+  was made. It comes from Claude Code's own prompt or from an `approve` command in
+  your own terminal window. It stops an agent that makes a mistake, not one that is
+  told to get past it. SECURITY.md says what to keep off your allow list.
+- Web pages are read by a new agent, `source-reader`, that has web tools only. The
+  `verifier` agent has no shell any more.
+- Titles and web addresses from sources no longer go into a shell command. The
+  file names the router suggests leave out `$`, backticks, `;`, `&`, quotes and
+  round brackets. Pages you already have keep their names; the router says when a
+  title already has a page under the older name.
+- Scripts and skill commands no longer load Python modules from the folder you work
+  in. A cloned project with a file such as `json.py` could run its own code.
+- Every command, for reading and for writing, refuses a vault that a project config
+  selects outside that project. A downloaded project could point at your private
+  notes and bring their text into its session. The skills now get the vault from a new
+  command, `claude-obsidian.py vault`, and ask you before they use one elsewhere.
+- A checkpoint refuses a vault whose Git config sets a filter command, and never
+  downloads missing objects. Git could run programs named in that config. If the
+  filter is yours, as with git-crypt, commit by hand.
+- SECURITY.md lists the places where one session still reads outside text while it
+  can also run commands.
+
+### Added
+
+- `scripts/setup-multi-agent.sh --uninstall` removes the links it made, with a
+  preview first.
+- The README shows every hook, host, key and cost, and which file enforces each
+  rule.
+- A guide for one vault on several devices, `docs/multiple-devices.md`. Obsidian
+  Sync does not carry your source files.
+- A `SessionStart` message when an earlier write was interrupted.
+- `--help` lists the exit codes, for the main command and the setup scripts.
+- `evals/`: 15 cases for `claude plugin eval`, four of them with hostile text.
+- For contributors: an automatic list of new addresses, imports, hooks and skill
+  text in a pull request, issue forms, a check for hidden characters, and a weekly
+  reminder of outside facts that are due for a re-check.
+
+### Fixed
+
+- Hooks are one command string. GitHub Copilot CLI ignored the separate argument
+  list, so the hooks failed there (#220, #224).
+- Search matches Turkish İ, I and ı in any case (#228).
+- Retrieval and helper scripts write UTF-8 on a console with another encoding
+  (#227, #230).
+- Lint reads `.gitignore` rules the way Git does, including `[!s]`, so it no
+  longer hides some ambiguous links (#238).
+- A source ledger that holds `null` is reported as damaged, not as missing, and a
+  write that would create one is refused (#232).
+- The order in which links are resolved is documented and tested (#190, #233).
+- The message about too many finished transactions names the full
+  path of the command to run (#231).
+- Two saves in a row no longer leave the first one impossible to checkpoint, and a
+  checkpoint no longer commits an index that links to notes Git does not have.
+- An interrupted checkpoint can be finished after you committed something else.
+- An empty `--vault` is an error. Before, an unset variable selected the current
+  folder.
+- Local Ollama prefixes work with long pages and thinking models. One failed page
+  no longer turns the rest of the run synthetic, and the end of a run says how many
+  prefixes are synthetic and why.
+- The duplicate check uses Ollama's current endpoint and lists pages that are too
+  long instead of stopping.
+- Facts about Obsidian: a date difference in Bases is a duration, so read `.days`;
+  link cards on a canvas load the live page; Obsidian's command line exits 0 on
+  failure, so its output is read.
+- The recipe for merging notes names an operation type that works.
+- Windsurf is now called Devin Desktop and Cursor is called Grok Build. The old
+  `--host` names still work.
+
+### Removed
+
+- `.cursor/rules` and `.windsurf/rules`. Both tools read `AGENTS.md`.
+- Dot folder filters in the search settings of new vaults, a second prompt
+  evaluation command, two constant report fields and an unused helper.
+
 ## [3.1.1] - 2026-12-17
 
 Patch release for one lint performance fix. No other code changes.

@@ -18,6 +18,9 @@
 #     adopt unless --init or --adopt is explicit;
 #   - --force without an explicit mode retains the legacy meaning of apply;
 #   - no path still means the caller's current working directory.
+#
+# Exit codes: 0 done, 2 wrong arguments. Any other code comes from
+# claude-obsidian.py, whose --help lists them.
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -34,7 +37,7 @@ GENERATED_AT=""
 OPERATION_ID=""
 
 usage() {
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 fail_usage() {
@@ -104,7 +107,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --vault)
-      [ "$#" -ge 2 ] || fail_usage "--vault requires a path"
+      { [ "$#" -ge 2 ] && [ -n "$2" ]; } || fail_usage "--vault requires a path"
       [ -z "$VAULT_INPUT" ] || fail_usage "--vault may be specified only once"
       VAULT_INPUT="$2"
       shift

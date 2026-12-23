@@ -18,11 +18,19 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .json_utils import strict_json_loads
-from .paths import VaultSelectionError, resolve_vault_root
+from .paths import (
+    VaultSelectionError,
+    assert_write_selection,
+    resolve_vault_root,
+)
 
 STALE_AFTER_DAYS = 7
 MAX_TRANSPORT_SNAPSHOT_BYTES = 8 * 1024 * 1024
 MAX_PROBE_OUTPUT_BYTES = 8192
+# Before 1.15.1 a command that took a moment printed nothing when a script ran
+# it, so an empty answer could not be told from "no matches".
+# https://obsidian.md/changelog/2026-11-12-desktop-v1.15.1/ (checked 2026-12-22)
+MINIMUM_SCRIPTED_VERSION = (1, 15, 1)
 
 USAGE_TEXT = """Detect the supported Obsidian CLI and write a normalized transport snapshot.
 
@@ -64,6 +72,34 @@ def _stop_probe(process: subprocess.Popen) -> None:
             pass
 
 
+def _is_wsl() -> bool:
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        release = Path("/proc/sys/kernel/osrelease").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return "microsoft" in release.casefold()
+
+
+def _find_official_binary() -> str | None:
+    """Find the CLI; on WSL the Windows install names it `Obsidian.com`."""
+    found = shutil.which("obsidian")
+    if found is None and _is_wsl():
+        found = shutil.which("Obsidian.com")
+    return found
+
+
+def _app_version(raw_output: str) -> tuple[int, int, int] | None:
+    """Read the app version, not the installer version printed after it."""
+    match = re.search(
+        r"\b(\d+)\.(\d+)(?:\.(\d+))?(?= \(installer\b)", raw_output
+    ) or re.search(r"\b(\d+)\.(\d+)(?:\.(\d+))?\b", raw_output)
+    if match is None:
+        return None
+    return int(match[1]), int(match[2]), int(match[3] or 0)
+
+
 def probe_selected_vault(
     binary: str, vault: str, *, timeout: float = 5.0
 ) -> tuple[bool, str]:
@@ -74,12 +110,12 @@ def probe_selected_vault(
     """
     deadline = time.monotonic() + timeout
 
-    def run(arguments: list[str]) -> tuple[int, str]:
+    def run(arguments: list[str], *, program: str = binary) -> tuple[int, str]:
         with tempfile.TemporaryFile() as output:
             process = None
             try:
                 process = subprocess.Popen(
-                    [binary, *arguments],
+                    [program, *arguments],
                     cwd=vault,
                     stdin=subprocess.DEVNULL,
                     stdout=output,
@@ -111,6 +147,13 @@ def probe_selected_vault(
             False,
             "Cannot confirm the selected vault path. Open/register that vault or use filesystem fallback.",
         )
+    if re.match(r"[A-Za-z]:[\\/]|\\\\", response) and _is_wsl():
+        # The Windows CLI answers with a Windows path.
+        translator = shutil.which("wslpath")
+        if translator:
+            code, translated = run(["-u", response], program=translator)
+            if code == 0:
+                response = translated
     try:
         path = Path(response)
         if not path.is_absolute() or path.resolve(strict=True) != Path(vault).resolve(
@@ -161,7 +204,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, bool, bool, str | None]:
         elif token == "--quiet":
             quiet = True
         elif token == "--vault":
-            if index + 1 >= len(args):
+            if index + 1 >= len(args) or not args[index + 1]:
                 fail_usage("--vault requires a path")
             if vault_input:
                 fail_usage("--vault may be specified only once")
@@ -269,13 +312,14 @@ def _classify_cli(
             False,
             None,
             "",
-            "Obsidian CLI is not on PATH. Enable Command line interface in Obsidian Settings > General.",
+            "Obsidian CLI is not on PATH. Enable Command line interface in Obsidian Settings > General > Advanced.",
         )
     if kind == "legacy":
         return ("unsupported", False, None, "", raw_output)
 
     lowered = raw_output.casefold()
     app_patterns = (
+        "unable to find obsidian",
         "app is not running",
         "app not running",
         "obsidian is not running",
@@ -293,6 +337,7 @@ def _classify_cli(
         "command not found: version",
         "requires obsidian 1.12",
         "requires the obsidian 1.12",
+        "command line interface is not enabled",
         "command line interface is disabled",
         "cli is disabled",
         "enable command line interface",
@@ -333,7 +378,8 @@ def _classify_cli(
             "",
             "'obsidian version' returned no version output.",
         )
-    if not re.search(r"\b\d+\.\d+(?:\.\d+)?\b", raw_output):
+    version = _app_version(raw_output)
+    if version is None:
         return (
             "capability_error",
             False,
@@ -344,6 +390,16 @@ def _classify_cli(
     version_string = next(
         (line.strip() for line in raw_output.splitlines() if line.strip()), ""
     )
+    if version < MINIMUM_SCRIPTED_VERSION:
+        minimum = ".".join(str(part) for part in MINIMUM_SCRIPTED_VERSION)
+        return (
+            "unsupported",
+            False,
+            True,
+            version_string,
+            f"Obsidian {minimum} or newer is needed for scripted CLI use; older "
+            "versions can print nothing. Update Obsidian or use filesystem reads.",
+        )
     identity_verified, identity_diagnostic = probe_selected_vault(binary, vault_root)
     if not identity_verified:
         return ("vault_unverified", False, True, version_string, identity_diagnostic)
@@ -397,6 +453,8 @@ def detect_transport_main(
                 plugin_root=resolved_plugin_root,
                 allow_uninitialized=True,
             )
+        if mode == "write":
+            assert_write_selection(selected)
     except VaultSelectionError as exc:
         print(f"ERR {exc.code}: {exc}", file=sys.stderr)
         return 2
@@ -467,7 +525,7 @@ def detect_transport_main(
     cli_exit_code = -1
     cli_output = ""
 
-    candidate = shutil.which("obsidian")
+    candidate = _find_official_binary()
     if candidate:
         cli_binary = candidate
         cli_kind = "official"
@@ -582,16 +640,6 @@ def detect_transport_main(
                 "present": True,
                 "vault_root": vault_str,
                 "note": "universal fallback; uses the agent host's filesystem tools directly",
-            },
-            "mcp_obsidian": {
-                "present": None,
-                "detection": "deferred",
-                "note": "MCP server detection is deferred; configure and pin it with manual_override if needed.",
-            },
-            "mcpvault": {
-                "present": None,
-                "detection": "deferred",
-                "note": "MCP server detection is deferred; configure and pin it with manual_override if needed.",
             },
         },
     }

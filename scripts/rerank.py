@@ -19,9 +19,9 @@ The default is Ollama's multilingual nomic-embed-text-v2-moe. It is optional
 and never downloaded automatically. The smaller English-oriented v1.5 model
 remains available through explicit ``--model nomic-embed-text`` selection.
 
-Mirrors the localhost-only OLLAMA_URL guard from scripts/tiling-check.py:
-remote ollama endpoints require --allow-remote-ollama because page bodies
-are POSTed as embedding input.
+Only an Ollama server on this machine is used by default. A server elsewhere
+gets the query and the passages, so it needs --allow-remote-ollama and a person's
+approval of one plan for exactly this search.
 
 Usage:
   rerank.py "query string" --candidates candidates.json [--top 5]
@@ -35,11 +35,12 @@ Candidates JSON shape:
 Output: ranked candidates with `rerank_score` added.
 
 Exit codes:
-  0: success
+  0: success, including the no-op rerank when Ollama or the model is missing
   2: usage error
-  3: candidate input malformed
-  10: ollama unreachable (no-op rerank performed, exit 0 with note)
-  11: model not pulled (no-op rerank performed, exit 0 with note)
+  3: query or candidate input malformed; or, when stdout holds JSON with
+     "status": "approval_required", a person has to approve the plan first
+  4: stdout holds JSON with "status": "refused": the plan is unknown, expired,
+     used, not needed, or does not match this search any more
 """
 
 import argparse
@@ -64,7 +65,11 @@ sys.dont_write_bytecode = True
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
+if str(PLUGIN_ROOT / "scripts") not in sys.path:
+    sys.path.append(str(PLUGIN_ROOT / "scripts"))
 
+import approval_gate
+from claude_obsidian.approval import keep_server_in_plan, refuse_unneeded_plan
 from claude_obsidian.paths import (
     VaultSelectionError,
     assert_within,
@@ -72,12 +77,14 @@ from claude_obsidian.paths import (
     resolve_vault_root,
 )
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.ollama import (
     NoRedirectHandler,
     OllamaLocalProofError,
     OllamaModelUnavailable,
     format_safe_error,
+    is_local_ollama_url,
     normalize_ollama_url,
     open_direct,
     prove_local_model,
@@ -97,6 +104,7 @@ VAULT_ROOT = Path.cwd().resolve()
 META_DIR = VAULT_ROOT / ".vault-meta"
 EMBED_CACHE_PATH = META_DIR / "embed-cache.json"
 CACHE_LOCK = META_DIR / ".embed-cache.lock"
+SERVER_URL = None  # --ollama-url; None selects OLLAMA_URL, then this machine
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "nomic-embed-text-v2-moe"
@@ -148,8 +156,6 @@ def configure_vault(explicit=None):
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_CANDIDATES = 3
-EXIT_NO_OLLAMA = 10
-EXIT_NO_MODEL = 11
 
 
 def log(msg):
@@ -384,11 +390,11 @@ def _ollama_json(request, timeout):
 
 
 def ollama_url(allow_remote):
-    raw_url = os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL)
+    raw_url = SERVER_URL or os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL)
     parsed = validate_ollama_base_url(raw_url)
     if parsed is None:
         log(
-            "ERR: OLLAMA_URL must be a credential-free http(s) base URL "
+            "ERR: the Ollama URL must be a credential-free http(s) base URL "
             "without a query or fragment."
         )
         sys.exit(EXIT_USAGE)
@@ -400,7 +406,7 @@ def ollama_url(allow_remote):
         host = (parsed.hostname or "").lower()
         log(f"ERR: OLLAMA_URL={raw_url.rstrip('/')} points off-localhost (host={host!r}).")
         log("  Either: (a) run ollama locally: `systemctl --user start ollama` or `ollama serve`")
-        log("  Or:     (b) pass --allow-remote-ollama through retrieve.py, which forwards it here.")
+        log("  Or:     (b) pass --allow-remote-ollama to plan a search there for a person's approval.")
         log("  Or:     (c) unset OLLAMA_URL to fall back to the local default (127.0.0.1:11434).")
         sys.exit(EXIT_USAGE)
 
@@ -569,13 +575,60 @@ def load_chunk(chunk_rel_path):
         return None
 
 
-def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
+def authorize_remote_rerank(query, candidates, url, model, plan_id):
+    """Return the passages of a search that a person approved for this server.
+
+    Without an approval of exactly this query, these passages, this model and
+    this address, the gate prints a plan and exits. The server is not contacted.
+    Returns None when a passage is missing, so nothing would be sent.
+    """
+    chunks = [load_chunk(c.get("path", "")) for c in candidates]
+    if not candidates or not all(chunks):
+        refuse_unneeded_plan(plan_id)
+        return None
+    texts = [chunk.get("contextualized_text") or chunk.get("raw_text", "") for chunk in chunks]
+    details = [
+        f"vault: {VAULT_ROOT}",
+        f"model: {model}",
+        f"sends: the query and {len(texts)} passages, "
+        f"{sum(len(text.encode('utf-8')) for text in texts)} bytes",
+    ]
+    if url.startswith("http://"):
+        details.append("connection: http, not encrypted")
+    if not plan_id:
+        keep_server_in_plan(url)
+    approval_gate.gate_or_exit(
+        plan_id,
+        app="claude-obsidian",
+        action="send a search query and its passages to a remote Ollama server",
+        target=urllib.parse.urlsplit(url).netloc,
+        items=len(texts),
+        max_cost_usd="0",
+        details=details,
+        params={"vault": str(VAULT_ROOT), "url": url, "model": model},
+        inputs={"query": query, "passages": json.dumps(texts)},
+    )
+    return texts
+
+
+def rerank(query, candidates, top_k=5, allow_remote=False, model=None, plan_id=None):
     """Returns candidates list, possibly truncated to top_k, with rerank_score added.
     Falls back to input-order if ollama is unavailable (still adds rerank_source: 'noop').
     """
     validate_rerank_inputs(query, candidates)
     selected_model = validate_model_name(model or DEFAULT_MODEL)
     url = ollama_url(allow_remote)
+    approved_texts = None
+    if allow_remote and not is_local_ollama_url(url, allow_base_path=True):
+        approved_texts = authorize_remote_rerank(
+            query, candidates, url, selected_model, plan_id
+        )
+        if approved_texts is None:
+            log("a chunk is missing - no-op rerank")
+            mark_noop(candidates, "noop-missing-chunk")
+            return candidates[:top_k]
+    else:
+        refuse_unneeded_plan(plan_id)
     alive, models = ollama_alive(url)
     if not alive:
         log("ollama unreachable - no-op rerank")
@@ -621,13 +674,16 @@ def rerank(query, candidates, top_k=5, allow_remote=False, model=None):
         mark_noop(candidates, "noop-embed-error")
         return candidates[:top_k]
 
-    for c in candidates:
-        chunk = load_chunk(c.get("path", ""))
-        if not chunk:
-            log(f"chunk missing for {c.get('chunk_id')} - no-op rerank")
-            mark_noop(candidates, "noop-missing-chunk")
-            return candidates[:top_k]
-        text = chunk.get("contextualized_text") or chunk.get("raw_text", "")
+    for position, c in enumerate(candidates):
+        if approved_texts is not None:
+            text = approved_texts[position]
+        else:
+            chunk = load_chunk(c.get("path", ""))
+            if not chunk:
+                log(f"chunk missing for {c.get('chunk_id')} - no-op rerank")
+                mark_noop(candidates, "noop-missing-chunk")
+                return candidates[:top_k]
+            text = chunk.get("contextualized_text") or chunk.get("raw_text", "")
         document_input = with_task_prefix(text, "document", model=resolved_model)
         cache_key = embedding_cache_key(
             resolved_model,
@@ -684,7 +740,12 @@ def _read_regular_file_bounded(path, *, limit):
 
 def _read_candidates_text(source):
     if source == "-":
-        text = sys.stdin.read(MAX_CANDIDATES_BYTES + 1)
+        # Read bytes: a Windows console code page would garble UTF-8 JSON.
+        stream = getattr(sys.stdin, "buffer", None)
+        if stream is not None:
+            text = stream.read(MAX_CANDIDATES_BYTES + 1).decode("utf-8")
+        else:
+            text = sys.stdin.read(MAX_CANDIDATES_BYTES + 1)
         if len(text.encode("utf-8")) > MAX_CANDIDATES_BYTES:
             raise ValueError(
                 f"candidates stdin exceeds the {MAX_CANDIDATES_BYTES}-byte read limit"
@@ -718,7 +779,12 @@ def _read_candidates_text(source):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Rerank chunk candidates by semantic similarity.")
+    force_utf8_stdio()
+    parser = argparse.ArgumentParser(
+        description="Rerank chunk candidates by semantic similarity.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root")
     parser.add_argument("query", nargs="?", help="Query text")
     parser.add_argument("--candidates", help="Path to candidates JSON or `-` for stdin",
@@ -734,13 +800,19 @@ def main(argv=None):
     )
     parser.add_argument("--peek", action="store_true",
                         help="Print rerank strategy chosen and exit")
+    parser.add_argument("--ollama-url",
+                        help="Ollama base URL; defaults to OLLAMA_URL, then to this machine")
     parser.add_argument("--allow-remote-ollama", action="store_true",
-                        help="Accept non-localhost OLLAMA_URL (potential data exfil)")
+                        help="Accept a server on another machine; each search needs an approved plan")
+    parser.add_argument("--plan", metavar="ID", help="Run one approved plan")
     args = parser.parse_args(argv)
     if not configure_vault(args.vault):
         return EXIT_USAGE
+    global SERVER_URL
+    SERVER_URL = args.ollama_url
 
     if args.peek:
+        refuse_unneeded_plan(args.plan)
         if not args.query:
             log("--peek needs a query string")
             sys.exit(EXIT_USAGE)
@@ -754,6 +826,10 @@ def main(argv=None):
         except ValueError as exc:
             parser.error(str(exc))
         url = ollama_url(args.allow_remote_ollama)
+        if not is_local_ollama_url(url, allow_base_path=True):
+            log("ERR: --peek checks a server on this machine only. It does not contact "
+                f"{url}, because nobody approves a preview.")
+            return EXIT_USAGE
         alive, models = ollama_alive(url)
         strategy = "noop-no-ollama"
         present = model_is_available(args.model, models) if alive else False
@@ -780,6 +856,12 @@ def main(argv=None):
         log("usage: rerank.py <query> --candidates <path|-> [--top N]")
         return EXIT_USAGE
 
+    if args.candidates == "-" and args.allow_remote_ollama and not is_local_ollama_url(
+        ollama_url(True), allow_base_path=True
+    ):
+        log("ERR: an approved run cannot read stdin again. Write the candidates to a file in the vault.")
+        return EXIT_USAGE
+
     try:
         cand_text = _read_candidates_text(args.candidates)
     except (VaultSelectionError, OSError, UnicodeError, ValueError) as exc:
@@ -803,6 +885,7 @@ def main(argv=None):
         top_k=args.top,
         allow_remote=args.allow_remote_ollama,
         model=args.model,
+        plan_id=args.plan,
     )
     print(json.dumps(result, indent=2))
     return EXIT_OK

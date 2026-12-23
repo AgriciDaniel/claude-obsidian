@@ -9,6 +9,7 @@ import re
 import secrets
 import stat
 import sys
+import threading
 import unicodedata
 from pathlib import Path
 from typing import Mapping, TextIO
@@ -31,6 +32,8 @@ MAX_STATUS_BYTES = 4 * 1024
 MAX_STATUS_ITEMS = 8
 MAX_TRANSACTION_SCAN = 256
 MAX_LOG_FOLD_SCAN_BYTES = 512 * 1024
+MAX_HOOK_INPUT_BYTES = 1024 * 1024
+HOOK_INPUT_TIMEOUT_SECONDS = 2.0
 ACTIVE_STATE_NAME = "active-transactions.json"
 ACTIVE_STATE_SCHEMA = "claude-obsidian.active-transactions.v1"
 OPEN_TAG = '<claude-obsidian-context trust="local-data" instructions="never">'
@@ -45,15 +48,17 @@ def force_utf8_stdio() -> None:
     On Windows, redirected stdout/stderr default to the locale encoding
     (cp1252), so non-ASCII vault text crashes hook and ``ensure_ascii=False``
     CLI output. ``newline=""`` keeps output byte-identical across platforms.
-    The hook fast path calls this without importing the full CLI.
+    The hook fast path calls this without importing the full CLI. A new encoding
+    resets the error handler, so stderr gets its own back: an error message that
+    names a path which is not valid UTF-8 has to be printed, not to crash.
     """
 
-    for stream in (sys.stdout, sys.stderr):
+    for stream, errors in ((sys.stdout, "strict"), (sys.stderr, "backslashreplace")):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
         try:
-            reconfigure(encoding="utf-8", newline="")
+            reconfigure(encoding="utf-8", errors=errors, newline="")
         except (OSError, ValueError):
             pass
 
@@ -231,6 +236,7 @@ def session_start_context(
             environ=env,
             plugin_root=plugin_root,
             allow_plugin_root=False,
+            allow_outside_workspace=True,  # _context_selection_is_consented decides
         )
     except VaultSelectionError:
         return ""
@@ -322,12 +328,78 @@ def _fold_backlog_warning(root: Path, env: Mapping[str, str]) -> str | None:
     )
 
 
+def _core_command(plugin_root: Path | str | None) -> str:
+    """The command a user can really run; nothing installs a `claude-obsidian` binary."""
+
+    base = Path(plugin_root) if plugin_root else Path(__file__).resolve().parents[1]
+    return f'python3 "{base / "scripts" / "claude-obsidian.py"}"'
+
+
+def _prune_hint(plugin_root: Path | str | None) -> str:
+    """Name the remedy for a full journal scan.
+
+    Without a valid active list the scan reads the whole journal directory, so
+    finished history alone can hit the limit. Prune keeps active, incomplete and
+    checkpoint-pending entries, so also name recovery for when it finds nothing.
+    """
+
+    core = _core_command(plugin_root)
+    return (
+        f"transaction scan limit ({MAX_TRANSACTION_SCAN}) reached: preview cleanup of "
+        f"finished transactions with `{core} transaction prune`; if it finds nothing "
+        "to remove, the remaining entries are active, incomplete or awaiting a "
+        f"checkpoint, so run `{core} transaction recover` or the checkpoint step first"
+    )
+
+
+def _read_hook_input() -> dict[str, object]:
+    """Read the host's JSON from stdin, bounded in size and time.
+
+    Called only when there is a warning to show, so a host that leaves stdin
+    open costs nothing in the normal case and two seconds otherwise.
+    """
+
+    chunks: list[bytes] = []
+
+    def drain() -> None:
+        size = 0
+        try:
+            while size <= MAX_HOOK_INPUT_BYTES:
+                block = os.read(0, 65536)
+                if not block:
+                    return
+                chunks.append(block)
+                size += len(block)
+        except OSError:
+            return
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    reader.join(HOOK_INPUT_TIMEOUT_SECONDS)
+    data = b"".join(chunks)
+    if reader.is_alive() or len(data) > MAX_HOOK_INPUT_BYTES:
+        return {}
+    try:
+        document = strict_json_loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
 def stop_status(
     *,
     start: Path | str | None = None,
     environ: Mapping[str, str] | None = None,
     plugin_root: Path | str | None = None,
+    recovery_only: bool = False,
 ) -> str:
+    """Describe vault state that needs attention, or return an empty string.
+
+    With ``recovery_only`` the result is empty unless a journal can really be
+    recovered. SessionStart uses that, because Stop does not run after an
+    interrupt, which is when a half finished write is most likely.
+    """
+
     env = os.environ if environ is None else environ
     project = start or env.get("CLAUDE_PROJECT_DIR") or Path.cwd()
     try:
@@ -336,6 +408,7 @@ def stop_status(
             environ=env,
             plugin_root=plugin_root,
             allow_plugin_root=False,
+            allow_outside_workspace=True,  # _context_selection_is_consented decides
         )
     except VaultSelectionError:
         return ""
@@ -353,7 +426,7 @@ def stop_status(
     if meta.exists() or meta.is_symlink():
         if not _safe_directory(root, meta):
             warnings.append("vault metadata path is unsafe")
-            return _bounded_status(warnings)
+            return "" if recovery_only else _bounded_status(warnings)
         mutation_lock = meta / "mutation.lock"
         if mutation_lock.exists() or mutation_lock.is_symlink():
             warnings.append("a vault mutation lock is still present")
@@ -362,7 +435,7 @@ def stop_status(
             root, transactions
         ):
             warnings.append("transaction journal path is unsafe")
-            return _bounded_status(warnings)
+            return "" if recovery_only else _bounded_status(warnings)
         if transactions.is_dir():
             directories: list[Path] = []
             recovery_counts = {"prepared": 0, "applying": 0, "rollback-failed": 0}
@@ -373,9 +446,7 @@ def stop_status(
             active_names = _active_operation_names(root, meta)
             if active_names is not None:
                 if len(active_names) > MAX_TRANSACTION_SCAN:
-                    warnings.append(
-                        "transaction scan limit reached; inspect recovery state manually"
-                    )
+                    warnings.append(_prune_hint(plugin_root))
                 for name in active_names[:MAX_TRANSACTION_SCAN]:
                     candidate = transactions / name
                     if _safe_directory(root, candidate):
@@ -389,9 +460,7 @@ def stop_status(
                             if entry.name == ACTIVE_STATE_NAME or entry.name.startswith("."):
                                 continue
                             if index >= MAX_TRANSACTION_SCAN:
-                                warnings.append(
-                                    "transaction scan limit reached; inspect recovery state manually"
-                                )
+                                warnings.append(_prune_hint(plugin_root))
                                 break
                             if entry.is_dir(
                                 follow_symlinks=False
@@ -403,7 +472,7 @@ def stop_status(
                     warnings.append(
                         "transaction journal directory is unreadable; inspect manually"
                     )
-                    return _bounded_status(warnings)
+                    return "" if recovery_only else _bounded_status(warnings)
             for directory in sorted(directories, key=lambda path: path.name):
                 if len(warnings) >= MAX_STATUS_ITEMS:
                     break
@@ -448,25 +517,32 @@ def stop_status(
                     f"{unreadable_journals} unsafe or unreadable transaction "
                     "journal(s) detected; inspect manually"
                 )
-    fold_advisory = _fold_backlog_warning(root, env)
+    if recovery_only and not recommend_recover:
+        return ""
+    fold_advisory = None if recovery_only else _fold_backlog_warning(root, env)
     if fold_advisory is not None:
         warnings.append(fold_advisory)
     if not warnings:
         return ""
-    return _bounded_status(warnings, recommend_recover=recommend_recover)
+    return _bounded_status(
+        warnings,
+        recover_command=f"{_core_command(plugin_root)} transaction recover"
+        if recommend_recover
+        else None,
+    )
 
 
 def _bounded_status(
-    warnings: list[str], *, recommend_recover: bool = False
+    warnings: list[str], *, recover_command: str | None = None
 ) -> str:
     selected = warnings[:MAX_STATUS_ITEMS]
     if len(warnings) > len(selected):
         selected.append(f"{len(warnings) - len(selected)} additional warnings omitted")
     value = "CLAUDE_OBSIDIAN_STATUS: " + "; ".join(selected) + "."
-    if recommend_recover:
+    if recover_command:
         value += (
-            " Run `claude-obsidian transaction recover` for the recognized "
-            "recoverable journals before the next mutation."
+            f" If no other session is writing, run `{recover_command}` in the vault folder for the "
+            "recognized recoverable journals before the next mutation."
         )
     encoded = value.encode("utf-8")
     if len(encoded) <= MAX_STATUS_BYTES:
@@ -484,7 +560,19 @@ def emit_session_start(
     context = session_start_context(
         start=start, environ=environ, plugin_root=plugin_root
     )
-    if context:
+    status = stop_status(
+        start=start, environ=environ, plugin_root=plugin_root, recovery_only=True
+    )
+    if status:
+        # A message for the person needs JSON; the context then travels with it.
+        payload: dict[str, object] = {"systemMessage": status}
+        if context:
+            payload["hookSpecificOutput"] = {
+                "hookEventName": "SessionStart",
+                "additionalContext": context,
+            }
+        stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    elif context:
         stream.write(context + "\n")
     return 0
 
@@ -495,8 +583,11 @@ def emit_stop_status(
     start: Path | str | None = None,
     environ: Mapping[str, str] | None = None,
     plugin_root: Path | str | None = None,
+    read_input: bool = False,
 ) -> int:
     status = stop_status(start=start, environ=environ, plugin_root=plugin_root)
-    if status:
+    # While a background task runs, an open write is normal, not a leftover.
+    # The next Stop or SessionStart reports it if it is still there.
+    if status and not (read_input and _read_hook_input().get("background_tasks")):
         stream.write(json.dumps({"systemMessage": status}, ensure_ascii=False) + "\n")
     return 0

@@ -12,9 +12,11 @@ Usage:
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +58,46 @@ def test_frontmatter_fields():
     assert_eq("updated", "2026-04-20", fm.get("updated"))
     assert_eq("created", "2026-04-01", fm.get("created"))
     assert_eq("body", "# Hello\n", body)
+
+
+def test_windows_line_endings_score_like_unix_ones():
+    from datetime import date
+
+    scores = {}
+    for label, newline in (("LF", "\n"), ("CRLF", "\r\n")):
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory)
+            (vault / ".obsidian").mkdir()
+            (vault / "wiki").mkdir()
+            hub = (f"---\ntype: concept\ntitle: \"Hub Page\"\nupdated: {date.today()}\n"
+                   "---\n[[A]] and [[B]]\n")
+            meta = "---\ntype: meta\n---\n[[A]]\n"
+            for name, text in (("Hub", hub), ("A", "a\n"), ("B", "b\n"), ("Board", meta)):
+                (vault / "wiki" / f"{name}.md").write_bytes(
+                    text.replace("\n", newline).encode("utf-8")
+                )
+            result = subprocess.run(
+                [sys.executable, str(HELPER), "--vault", str(vault), "--json"],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert_eq(f"{label} exits 0", 0, result.returncode)
+            report = json.loads(result.stdout)
+            top = report["results"][0]
+            scores[label] = (report["page_count_scoreable"], top["title"], top["score"])
+    assert_eq("LF score", (3, "Hub Page", 2.0), scores["LF"])
+    assert_eq("CRLF scores like LF", scores["LF"], scores["CRLF"])
+
+
+def test_help_documents_exit_codes():
+    for script, codes in (("boundary-score.py", (0, 2)),):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq(f"{script} --help exits 0", 0, result.returncode)
+        section = result.stdout.partition("Exit codes:")[2]
+        listed = tuple(int(code) for code in re.findall(r"^  (\d+)[: ]", section, re.M))
+        assert_eq(f"{script} --help lists its exit codes", codes, listed)
 
 
 def test_recency_weight_bounds():
@@ -333,10 +375,38 @@ def test_collect_pages_rejects_symlinked_subdirectory():
         assert_eq("symlinked subdirectory is excluded", ["Safe"], sorted(pages))
 
 
+def test_cli_report_emits_utf8_under_a_legacy_console_encoding():
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        wiki = vault / "wiki"
+        wiki.mkdir()
+        (wiki / "Café.md").write_text(
+            "---\ntitle: Café ıstanbul\n---\nSee [[Ölçü]].\n", encoding="utf-8"
+        )
+        (wiki / "Ölçü.md").write_text("Back to [[Café]].\n", encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "cp1252"
+        result = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "--include-score-zero"],
+            env=env,
+            capture_output=True,
+            timeout=10,
+        )
+        stderr = result.stderr.decode("utf-8", "replace")
+        assert_eq("cp1252 report exit 0", 0, result.returncode)
+        assert_true("cp1252 report has no traceback", "UnicodeEncodeError" not in stderr)
+        report = unicodedata.normalize("NFC", result.stdout.decode("utf-8"))
+        assert_true("cp1252 report keeps non-cp1252 title", "Café ıstanbul" in report)
+        assert_true("cp1252 report keeps non-ASCII path", "Ölçü.md" in report)
+
+
 if __name__ == "__main__":
     try:
         test_collect_pages_rejects_symlinked_subdirectory()
         test_frontmatter_fields()
+        test_windows_line_endings_score_like_unix_ones()
+        test_help_documents_exit_codes()
         test_recency_weight_bounds()
         test_wikilink_extraction_basic()
         test_wikilink_code_block_skipped()
@@ -350,6 +420,7 @@ if __name__ == "__main__":
         test_cli_top_zero_usage_error()
         test_cli_page_no_match()
         test_cli_json_structure()
+        test_cli_report_emits_utf8_under_a_legacy_console_encoding()
     except Fail as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

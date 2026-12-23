@@ -20,7 +20,7 @@ related:
 sources:
   - "[[Source page]]"
 claim_ids:
-  - claim-example
+  - clm-pump-interval
 ---
 ```
 

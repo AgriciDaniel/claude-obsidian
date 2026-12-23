@@ -4,6 +4,11 @@ DragonScale is an optional set of memory-maintenance experiments. The base
 vault does not require it. The extension consists of four independent ideas;
 their maturity and dependencies differ.
 
+The scripts on this page (`setup-dragonscale.sh`, `tiling-check.py`,
+`boundary-score.py` and `allocate-address.sh`) are optional. No skill calls
+them, your notes do not depend on them, and they may be retired in a later major
+version.
+
 ## Provisioning
 
 Preview the create-only setup transaction:
@@ -61,10 +66,21 @@ Preview without writing a report:
 python3 scripts/tiling-check.py --vault <vault> --peek
 ```
 
-Remote Ollama hosts are refused unless `--allow-remote-ollama` is supplied.
-That flag approves only the endpoint. Every server must still prove cloud is
-disabled and the selected model is installed locally with a valid digest and
-nonempty metadata before any page or cache data is read. An untagged model
+The check works only when Ollama's cloud features are off. Set
+`OLLAMA_NO_CLOUD=1` for the Ollama server, or `"disable_ollama_cloud": true` in
+`~/.ollama/server.json`, then restart Ollama
+([Ollama FAQ](https://docs.ollama.com/faq.md), checked 2026-12-22).
+
+Remote Ollama hosts are refused unless `--allow-remote-ollama` is supplied. Such
+a run sends page text to another machine, so the first run only prints a plan
+and exits 3, and a person has to approve it. See
+[Approval](prefix-providers.md#approval-of-paid-and-remote-runs). When every
+page is in the cache, the report is made without a request or an approval. Start
+such a run with `python3 -I`.
+
+Every server must still prove cloud is disabled and the selected model is
+installed locally with a valid digest and nonempty metadata before any page text
+is sent. An untagged model
 matches only its exact name or `:latest`; other tags require exact selection.
 Calibrate thresholds on labeled examples from the selected vault before using
 them as policy. If Ollama or the model is absent, report that capability state;
@@ -72,8 +88,11 @@ do not imply the check ran.
 
 Tiling cache schema version 2 binds embeddings to the resolved model identity
 and digest. A valid version 1 cache is a miss. A malformed cache still exits 3.
-An unproved local state, or any incomplete embedding run, exits 12. Incomplete
-runs print a provisional report and preserve the previous cache bytes. A
+An unproved local state, or an embedding run that stopped early, exits 12. Such
+runs print a provisional report and preserve the previous cache bytes. A page
+over the model's context window is not compared: the report lists it under "Not
+checked", and the other pages are checked and cached. All exit codes are in
+`tiling-check.py --help`. A
 complete scan with no eligible pages reports `complete-empty` and succeeds.
 
 ## 4. Boundary scoring

@@ -52,6 +52,7 @@ one `claude-obsidian.transaction.v1` bundle:
 3. Merge the full logical change into one bundle.
 4. Inspect it without mutation.
 5. Obtain consent for destructive, external, or canonical-merge consequences.
+   The plan hash only proves that the plan did not change; it is not consent.
 6. Apply once under the vault-wide process-lifetime lock.
 7. Report the operation ID and exact changed paths.
 
@@ -103,8 +104,8 @@ The optional retrieval pipeline stores contextual chunks and BM25 state below
 `.vault-meta/`. Provisioning is preview-first:
 
 ```bash
-bash scripts/setup-retrieve.sh --vault <vault> --no-llm
-bash scripts/setup-retrieve.sh --vault <vault> --no-llm --apply
+bash scripts/setup-retrieve.sh --vault <vault>
+bash scripts/setup-retrieve.sh --vault <vault> --apply
 ```
 
 BM25 is deterministic and local. Optional cosine reranking defaults to the
@@ -127,9 +128,11 @@ untagged Ollama model request matches only the corresponding untagged name or
 its `:latest` alias; other installed tags must be selected by their exact name.
 Embedding cache entries are scoped to the verified model digest.
 
-Contextual-prefix model calls require `--allow-egress`. Remote Ollama requires
-`--allow-remote-ollama`. Neither is inferred from an environment variable
-alone.
+Paid contextual prefixes require `--allow-egress` and a person's approval of the
+printed plan. Prefixes and duplicate checks on a remote Ollama server require
+`--allow-remote-ollama` and the same approval, and so does each search that is
+reranked there. Nothing is inferred from an environment variable
+alone. See [prefix-providers.md](prefix-providers.md).
 
 ## Evidence
 
@@ -175,7 +178,10 @@ python3 scripts/claude-obsidian.py transaction recover --vault <vault>
 Lint is deterministic for its declared UTC audit date and read-only. Any fix is a separate reviewed
 transaction. Git checkpointing is also separate and explicit; it verifies exact
 blob bytes, refuses pre-existing staged content, advances history by
-compare-and-swap, and excludes raw bytes unless the user opts in.
+compare-and-swap, and excludes raw bytes unless the user opts in. Checkpoint
+before the next save, or pass all open operation IDs together.
+One machine writes at a time; see
+[Use one vault on several devices](multiple-devices.md).
 If a stale lock remains after a crash, first verify no writer is alive; only
 then use `transaction recover --force-stale-lock`. Never automate the override.
 

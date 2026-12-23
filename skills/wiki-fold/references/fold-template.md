@@ -2,6 +2,12 @@
 
 Every fold is extractive, deterministic, and uses flat Obsidian properties.
 
+## Contents
+
+- [Frontmatter](#frontmatter)
+- [Body](#body)
+- [Validation](#validation)
+
 ## Frontmatter
 
 ```yaml
@@ -32,7 +38,8 @@ related:
 Generate each `child_key` from the entry date plus its one-based position in the
 selected oldest-to-newest range. The same key appears in exactly one body row.
 This avoids nested YAML objects while preserving a frontmatter/table bijection.
-The deterministic `fold_id` matches the filename. Missing any required property
+The deterministic `fold_id` matches the filename, with the `-{HASH}` suffix when
+the skill added one. Missing any required property
 is a dry-run failure.
 
 ## Body

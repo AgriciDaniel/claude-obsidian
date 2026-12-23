@@ -40,8 +40,8 @@ from that directory, add the narrowest reviewed exception while leaving runtime
 subtrees ignored. Adjust the remaining entries to actual plugins and privacy
 needs. Do not copy the product repository's ignore file blindly.
 
-`checkpoint` commits exactly one completed operation and therefore requires an
-existing parent commit. After `git init`, create a separate reviewed baseline
+`checkpoint` commits one completed operation, or several listed together, and
+therefore requires an existing parent commit. After `git init`, create a separate reviewed baseline
 before running any operation you intend to checkpoint:
 
 ```bash
@@ -65,6 +65,9 @@ checkpoint is:
 ```bash
 python3 "$CORE" checkpoint OPERATION_ID --vault "$VAULT"
 ```
+
+Checkpoint before the next save, or pass all open operation IDs together. The
+reason is in [operation-transactions.md](operation-transactions.md#explicit-checkpoint).
 
 The command verifies recorded hashes, refuses any pre-existing staged state,
 runs deterministic lint by default, and excludes raw source payloads unless the

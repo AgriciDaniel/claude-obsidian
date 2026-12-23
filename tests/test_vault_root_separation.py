@@ -16,6 +16,9 @@ from pathlib import Path
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = PLUGIN_ROOT / "scripts"
 CORE_CLI = SCRIPTS / "claude-obsidian.py"
+if str(PLUGIN_ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(PLUGIN_ROOT / "tests"))
+from test_ollama import FakeOllamaServer  # noqa: E402
 
 
 def _environment(**updates: str) -> dict[str, str]:
@@ -460,6 +463,329 @@ class VaultRootSeparationTests(unittest.TestCase):
                 self.assertTrue(
                     (vault / ".vault-meta/reports/benchmark/results.json").is_file()
                 )
+
+
+class WorkspaceConfigWriteTests(unittest.TestCase):
+    """A project config must not choose a vault outside that project."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.project = self.base / "downloaded"
+        self.project.mkdir()
+        self.vault = self.base / "real vault"
+        self._make(self.vault)
+
+    def _make(self, vault: Path) -> None:
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / ".raw").mkdir()
+        (vault / "wiki").mkdir()
+        (vault / "inbox").mkdir()
+        (vault / "inbox/clip.txt").write_text("clip\n", encoding="utf-8")
+
+    def _configure(self, vault: str) -> None:
+        (self.project / ".claude-obsidian.json").write_text(
+            json.dumps({"schema": "claude-obsidian.workspace.v1", "vault": vault}),
+            encoding="utf-8",
+        )
+
+    def _core(self, *arguments: str, **environment: str):
+        return _run_python(
+            CORE_CLI.name, *arguments, cwd=self.project, env=_environment(**environment)
+        )
+
+    def _bundle(self) -> str:
+        path = self.base / "bundle.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": "claude-obsidian.transaction.v1",
+                    "operation_id": "note",
+                    "operation_type": "save",
+                    "expected_hashes": {"wiki/Note.md": None},
+                    "writes": [
+                        {"path": "wiki/Note.md", "mode": "create", "content": "# N\n"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return str(path)
+
+    def _writes(self) -> list[tuple[str, ...]]:
+        approved = ("--approved-plan-sha256", "0" * 64)
+        bundle = self._bundle()
+        return [
+            ("transaction", "apply", bundle, *approved),
+            ("transaction", "recover"),
+            ("transaction", "prune", "--apply"),
+            ("workflow", "apply", bundle, *approved),
+            ("capacity", "compact", "--operation-id", "c", "--apply", *approved),
+            ("mode", "set", "para", "--apply", *approved),
+            ("migrate", "--apply", *approved),
+            ("extension", "dragonscale", "--apply", *approved),
+            ("checkpoint", "note"),
+            ("capture", "apply", "--apply", *approved),
+            ("capture", "queue", "enqueue", "filesystem", "inbox/clip.txt"),
+            ("capture", "queue", "claim"),
+            ("capture", "queue", "complete", "item", "token", "{}"),
+            ("capture", "queue", "fail", "item", "token", "error"),
+            ("capture", "queue", "resume"),
+            ("capture", "queue", "recover"),
+            ("capture", "queue", "prune", "--apply"),
+        ]
+
+    def test_every_write_is_refused_and_leaves_the_vault_untouched(self) -> None:
+        (self.project / "link").symlink_to(self.vault, target_is_directory=True)
+        before = _snapshot(self.vault)
+        for configured in (str(self.vault), "link"):
+            self._configure(configured)
+            for command in self._writes():
+                with self.subTest(vault=configured, command=command[:3]):
+                    run = self._core(*command)
+                    self.assertEqual(2, run.returncode, run.stdout + run.stderr)
+                    self.assertIn("ERR VAULT_OUTSIDE_WORKSPACE:", run.stderr)
+                    self.assertIn(f"--vault '{self.vault}'", run.stderr)
+        self.assertEqual(before, _snapshot(self.vault))
+        self.assertFalse((self.vault / ".vault-meta").exists())
+
+    def test_naming_the_vault_lifts_the_refusal(self) -> None:
+        self._configure(str(self.vault))
+        for command in self._writes():
+            for arguments, environment in (
+                ((*command, "--vault", str(self.vault)), {}),
+                (command, {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}),
+            ):
+                with self.subTest(command=command[:3], environment=bool(environment)):
+                    run = self._core(*arguments, **environment)
+                    self.assertNotIn("VAULT_OUTSIDE_WORKSPACE", run.stderr)
+
+    def test_plans_name_the_vault_and_how_it_was_selected(self) -> None:
+        bundle = self._bundle()
+        plans = [
+            ("transaction", "inspect", bundle),
+            ("workflow", "inspect", bundle),
+            ("transaction", "prune"),
+            ("capacity", "compact", "--operation-id", "c"),
+            ("mode", "set", "para"),
+            ("migrate",),
+            ("extension", "dragonscale"),
+            ("capture", "plan"),
+            ("capture", "apply"),
+            ("capture", "queue", "prune"),
+        ]
+        inside = self.project / "notes"
+        self._make(inside)
+        self._configure("notes")
+        config = str(self.project / ".claude-obsidian.json")
+        for command in plans:
+            with self.subTest(command=command[:3]):
+                run = self._core(*command)
+                self.assertIn(run.returncode, {0, 1}, run.stderr)
+                plan = json.loads(run.stdout)
+                self.assertEqual(str(inside), plan["vault_root"])
+                self.assertEqual("workspace-config", plan["selection_source"])
+                self.assertEqual(config, plan["workspace_config"])
+                named = self._core(*command, "--vault", str(self.vault))
+                plan = json.loads(named.stdout)
+                self.assertEqual(str(self.vault), plan["vault_root"])
+                self.assertEqual("explicit", plan["selection_source"])
+        run = self._core(
+            "transaction", "inspect", bundle, CLAUDE_OBSIDIAN_VAULT=str(self.vault)
+        )
+        self.assertEqual("environment", json.loads(run.stdout)["selection_source"])
+        for command in ("init", "adopt"):
+            target = self.base / "fresh" if command == "init" else self.vault
+            plan = json.loads(self._core(command, str(target)).stdout)
+            self.assertEqual(str(target), plan["vault_root"])
+            self.assertEqual("path-argument", plan["selection_source"])
+        self.assertFalse((self.vault / ".vault-meta").exists())
+
+    def test_approval_does_not_depend_on_how_the_vault_was_selected(self) -> None:
+        self._configure(str(self.vault))
+        bundle = self._bundle()
+        environment = {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}
+        inspected = json.loads(
+            self._core("transaction", "inspect", bundle, **environment).stdout
+        )
+        applied = self._core(
+            "transaction",
+            "apply",
+            bundle,
+            "--vault",
+            str(self.vault),
+            "--approved-plan-sha256",
+            inspected["approval_sha256"],
+        )
+        self.assertEqual(0, applied.returncode, applied.stderr)
+
+    def test_a_config_for_its_own_folder_or_subfolder_still_writes(self) -> None:
+        for configured in (".", "notes"):
+            with self.subTest(configured=configured):
+                target = self.project / configured
+                self._make(target)
+                self._configure(configured)
+                run = self._core("transaction", "recover")
+                self.assertEqual(0, run.returncode, run.stderr)
+                run = self._core("capture", "queue", "recover")
+                self.assertEqual(0, run.returncode, run.stderr)
+
+    def _search_vault(self) -> None:
+        page = "---\ntype: concept\ntitle: Alpha\n---\n\n# Alpha\n\nalpha text\n"
+        (self.vault / "wiki/Alpha.md").write_text(page, encoding="utf-8")
+
+    def _build_index(self) -> None:
+        self._search_vault()
+        for script, arguments in (("contextual-prefix.py", ()), ("bm25-index.py", ("build",))):
+            run = _run_python(script, "--vault", str(self.vault), *arguments, cwd=self.base)
+            self.assertEqual(0, run.returncode, run.stderr)
+
+    def _refused(self, command: list[str], **environment: str) -> None:
+        """The command names no vault, so the project config selects it."""
+
+        self._configure(str(self.vault))
+        before = _snapshot(self.vault)
+        run = subprocess.run(
+            command, cwd=self.project, env=_environment(**environment),
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(2, run.returncode, run.stdout + run.stderr)
+        self.assertIn("ERR VAULT_OUTSIDE_WORKSPACE:", run.stderr)
+        self.assertEqual("", run.stdout)
+        self.assertEqual(before, _snapshot(self.vault))
+
+    def test_contextual_prefix_is_refused(self) -> None:
+        self._search_vault()
+        self._refused([sys.executable, str(SCRIPTS / "contextual-prefix.py"), "--all"])
+
+    def test_index_build_is_refused(self) -> None:
+        self._build_index()
+        self._refused([sys.executable, str(SCRIPTS / "bm25-index.py"), "build"])
+
+    def test_setup_retrieve_is_refused_and_does_not_pass_the_vault_on(self) -> None:
+        self._search_vault()
+        script = str(SCRIPTS / "setup-retrieve.sh")
+        # The last two print follow-up commands that name the vault.
+        for options in (("--apply",), ("--allow-egress",), ("--allow-remote-ollama",)):
+            with self.subTest(options=options):
+                self._refused(["bash", script, *options])
+
+    def test_detect_transport_is_refused(self) -> None:
+        self._refused(["bash", str(SCRIPTS / "detect-transport.sh"), "--force"])
+
+    def test_tiling_check_is_refused_before_it_contacts_a_server(self) -> None:
+        self._search_vault()
+        with FakeOllamaServer("good", "m1:latest") as server:
+            self._refused(
+                [sys.executable, str(SCRIPTS / "tiling-check.py"), "--model", "m1"],
+                OLLAMA_URL=server.url,
+            )
+            self.assertEqual([], server.requests)
+
+    def test_script_reads_are_refused_and_contact_no_server(self) -> None:
+        self._build_index()
+        candidates = self.project / "candidates.json"
+        candidates.write_text("[]", encoding="utf-8")
+        python = sys.executable
+        with FakeOllamaServer("good", "m1:latest") as server:
+            for command in (
+                [python, "contextual-prefix.py", "--all", "--peek"],
+                [python, "bm25-index.py", "query", "alpha"],
+                [python, "bm25-index.py", "stats"],
+                [python, "retrieve.py", "alpha", "--no-rerank"],
+                [python, "retrieve.py", "alpha", "--model", "m1"],
+                [python, "rerank.py", "alpha", "--candidates", str(candidates), "--model", "m1"],
+                [python, "rerank.py", "alpha", "--peek", "--model", "m1"],
+                [python, "tiling-check.py", "--peek", "--model", "m1"],
+                [python, "boundary-score.py"],
+                [python, "wiki-mode.py", "get"],
+                ["bash", "allocate-address.sh"],
+                ["bash", "setup-retrieve.sh", "--check"],
+                ["bash", "detect-transport.sh", "--peek"],
+            ):
+                with self.subTest(command=command[1:]):
+                    command = [command[0], str(SCRIPTS / command[1]), *command[2:]]
+                    self._refused(command, OLLAMA_URL=server.url)
+            self.assertEqual([], server.requests)
+
+    def test_a_named_vault_can_be_searched_from_the_project(self) -> None:
+        self._build_index()
+        self._configure(str(self.vault))
+        for arguments, environment in (
+            (("--vault", str(self.vault)), {}),
+            ((), {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}),
+        ):
+            run = _run_python(
+                "retrieve.py", *arguments, "alpha", "--no-rerank",
+                cwd=self.project, env=_environment(**environment),
+            )
+            self.assertEqual(0, run.returncode, run.stderr)
+            self.assertIn("wiki/Alpha.md", run.stdout)
+
+    def test_vault_command_says_what_selected_the_vault(self) -> None:
+        inside = self.project / "notes"
+        self._make(inside)
+        self._configure("notes")
+        for arguments, environment, root, source in (
+            ((), {}, inside, "workspace-config"),
+            (("--vault", str(self.vault)), {}, self.vault, "explicit"),
+            ((), {"CLAUDE_OBSIDIAN_VAULT": str(self.vault)}, self.vault, "environment"),
+        ):
+            with self.subTest(source=source):
+                run = self._core("vault", *arguments, **environment)
+                self.assertEqual(0, run.returncode, run.stderr)
+                found = json.loads(run.stdout)
+                self.assertEqual((str(root), source), (found["vault_root"], found["selection_source"]))
+
+    def test_skills_take_the_vault_from_the_command_and_not_from_the_config(self) -> None:
+        """A path copied from the config into --vault would pass as the user's choice."""
+
+        rule = """Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
+"""
+        checked = 0
+        for path in sorted((SCRIPTS.parent / "skills").glob("*/SKILL.md")):
+            text = path.read_text(encoding="utf-8")
+            if path.parent.name == "think":  # names no vault and starts no command
+                self.assertNotIn("VAULT", text)
+                continue
+            with self.subTest(skill=path.parent.name):
+                checked += 1
+                self.assertEqual(1, text.count(rule))
+                before, after = text.split(rule)
+                self.assertIn('CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"', before)
+                self.assertNotIn("$VAULT", before)
+                self.assertNotIn("CLAUDE_OBSIDIAN_VAULT", before + after)
+                self.assertNotIn(".claude-obsidian.json", before + after)
+                self.assertNotIn("workspace config", before + after)
+        self.assertEqual(14, checked)
+
+    def test_core_reads_are_refused(self) -> None:
+        bundle = self._bundle()
+        for command in (
+            ("vault",),
+            ("doctor",),
+            ("lint",),
+            ("capacity",),
+            ("mode", "get"),
+            ("mode", "set", "para"),
+            ("capture", "plan"),
+            ("capture", "queue", "list"),
+            ("transaction", "inspect", bundle),
+            ("transaction", "prune"),
+        ):
+            with self.subTest(command=command):
+                self._refused([sys.executable, str(CORE_CLI), *command])
 
 
 if __name__ == "__main__":

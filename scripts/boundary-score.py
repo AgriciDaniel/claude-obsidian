@@ -17,14 +17,10 @@ High score = the page points at many things, is pointed at by few, and
 has been touched recently. That is a vault frontier page. Low or
 negative score = hub / integrated page.
 
-Feature-gated opt-in: autoresearch only invokes this when DragonScale
-setup is detected. Safe to run standalone even without DragonScale set
-up (reads wiki/ only; never writes).
+Optional: no skill calls this script. It is safe to run without DragonScale
+setup, because it reads wiki/ and never writes.
 
-This script is intentionally stdout-only. There is no `--report PATH`
-equivalent to `tiling-check.py --report` because the helper is small
-enough to pipe directly (`./scripts/boundary-score.py --json | jq ...`)
-and keeping it read-only removes a write-path attack surface.
+The report goes to stdout only.
 
 Usage:
   boundary-score.py --vault PATH            # select a vault explicitly
@@ -36,7 +32,7 @@ Usage:
 
 Exit codes:
   0  success
-  2  usage error
+  2  usage error, or --page names no scoreable page
 """
 
 from __future__ import annotations
@@ -56,6 +52,7 @@ if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.paths import VaultSelectionError, assert_within, resolve_vault_root
 
 VAULT_ROOT = Path.cwd().resolve()
@@ -81,7 +78,7 @@ MAX_BODY_BYTES = 256 * 1024
 # code blocks (4+ spaces) are NOT filtered; in Obsidian usage, indented
 # bullets commonly contain wikilinks and should count as edges.
 
-FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
+FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 TYPE_RE = re.compile(r"^type:\s*(\S+)", re.MULTILINE)
 UPDATED_RE = re.compile(r"^updated:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", re.MULTILINE)
 CREATED_RE = re.compile(r"^created:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", re.MULTILINE)
@@ -334,7 +331,12 @@ def run(top: int, want_json: bool, include_zero: bool, page_filter: str | None) 
 
 
 def main(argv: list[str]) -> int:
-    p = argparse.ArgumentParser()
+    force_utf8_stdio()
+    p = argparse.ArgumentParser(
+        description="Rank wiki pages that link out more than they are linked to.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     p.add_argument("--vault", help="Explicit vault root")
     p.add_argument("--top", type=int, default=DEFAULT_TOP)
     p.add_argument("--json", action="store_true")

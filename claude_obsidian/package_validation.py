@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,12 @@ RESERVED_OFFICIAL_WORDS = ("claude", "anthropic")
 OWNER_APPROVED_PLUGIN_NAMES = frozenset({"claude-obsidian"})
 MARKETPLACE_TEMPLATE = "config/public-marketplace.json"
 MARKETPLACE_PATH = ".claude-plugin/marketplace.json"
+UPSTREAM_REFERENCES = "config/upstream-references.json"
+ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Claude Code fills this in when it loads a skill. Other hosts leave it empty,
+# so a skill that uses it also shows the path to fill in by hand.
+PLUGIN_ROOT_PLACEHOLDER = "${CLAUDE_PLUGIN_ROOT}"
+MANUAL_ROOT_FALLBACK = "/absolute/path/to/installed/"
 YAML_PLAIN_FORBIDDEN_START = frozenset("-?:,[]{}#&*!|>'\"%@`")
 
 
@@ -228,6 +235,15 @@ def _validate_skills(root: Path) -> list[dict[str, str]]:
                 )
             )
         text = path.read_text(encoding="utf-8")
+        if PLUGIN_ROOT_PLACEHOLDER in text and MANUAL_ROOT_FALLBACK not in text:
+            errors.append(
+                _finding(
+                    "plugin_root_without_fallback",
+                    relative,
+                    f"{PLUGIN_ROOT_PLACEHOLDER} is empty outside Claude Code; also show "
+                    f"a {MANUAL_ROOT_FALLBACK}... path for other hosts",
+                )
+            )
         lines = text.splitlines()
         in_code_fence = False
         for index, line in enumerate(lines):
@@ -322,13 +338,16 @@ def _validate_wiki_reference_link_anchors(root: Path) -> list[dict[str, str]]:
 
     findings: list[dict[str, str]] = []
     link_pattern = re.compile(r"\.\./wiki/references/")
-    anchor_phrase = "relative to this skill's own directory under `$PRODUCT_ROOT`"
+    anchor_phrases = tuple(
+        f"relative to this skill's own directory under `{root_name}`"
+        for root_name in ("$PRODUCT_ROOT", PLUGIN_ROOT_PLACEHOLDER)
+    )
     for path in sorted((root / "skills").glob("*/SKILL.md")):
         text = path.read_text(encoding="utf-8")
         if not link_pattern.search(text):
             continue
         normalized = " ".join(text.split())
-        if anchor_phrase not in normalized:
+        if not any(phrase in normalized for phrase in anchor_phrases):
             findings.append(
                 _finding(
                     "unanchored_wiki_reference_link",
@@ -424,13 +443,14 @@ def _validate_hooks(root: Path) -> list[dict[str, str]]:
                                 "missing_hook_command", "hooks/hooks.json", location
                             )
                         )
-                    args = hook.get("args", [])
-                    if "args" in hook and (
-                        not isinstance(args, list)
-                        or not all(isinstance(value, str) for value in args)
-                    ):
+                    if "args" in hook:
                         findings.append(
-                            _finding("invalid_hook_args", "hooks/hooks.json", location)
+                            _finding(
+                                "hook_args_beside_command",
+                                "hooks/hooks.json",
+                                f"{location}: GitHub Copilot CLI ignores args next to "
+                                "command; write the whole call as one command string",
+                            )
                         )
                 elif hook_type == "http":
                     if not isinstance(hook.get("url"), str) or not hook["url"]:
@@ -640,6 +660,46 @@ def _validate_versions(root: Path) -> list[dict[str, str]]:
     return findings
 
 
+def _validate_recheck_dates(root: Path) -> list[dict[str, str]]:
+    """A recheck_by date must be real and later than the date it was checked."""
+
+    if not (root / UPSTREAM_REFERENCES).exists():
+        return []
+    document, findings = _load_json(root, UPSTREAM_REFERENCES)
+    if not isinstance(document, dict):
+        return findings
+    for section in ("references", "primary_web_sources"):
+        entries = document.get(section)
+        for index, entry in enumerate(entries if isinstance(entries, list) else []):
+            if not isinstance(entry, dict) or "recheck_by" not in entry:
+                continue
+            location = f"{section}[{index}]"
+            dates = []
+            for field in ("checked_on", "recheck_by"):
+                value = entry.get(field)
+                try:
+                    if not isinstance(value, str) or not ISO_DATE_RE.fullmatch(value):
+                        raise ValueError
+                    dates.append(date.fromisoformat(value))
+                except ValueError:
+                    findings.append(
+                        _finding(
+                            "invalid_recheck_date",
+                            UPSTREAM_REFERENCES,
+                            f"{location}.{field} must be a real YYYY-MM-DD date",
+                        )
+                    )
+            if len(dates) == 2 and dates[1] <= dates[0]:
+                findings.append(
+                    _finding(
+                        "invalid_recheck_date",
+                        UPSTREAM_REFERENCES,
+                        f"{location}.recheck_by must be later than checked_on",
+                    )
+                )
+    return findings
+
+
 def validate_package(root: Path) -> dict[str, Any]:
     """Return a stable package-validation report without mutating the repository."""
 
@@ -652,6 +712,7 @@ def validate_package(root: Path) -> dict[str, Any]:
         *_validate_no_legacy_bin_directory(root),
         *_validate_hooks(root),
         *_validate_versions(root),
+        *_validate_recheck_dates(root),
     ]
     findings = sorted(
         {

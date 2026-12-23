@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,7 @@ SHELL_LAUNCHERS = tuple(
         or "python3" in path.read_text(encoding="utf-8")
     )
 )
+SHARED_GATE = "approval_gate.py"
 PRODUCT_DIRS = (
     ".claude-plugin",
     "agents",
@@ -78,6 +81,8 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
     def test_every_python_launcher_disables_bytecode_before_local_imports(self) -> None:
         self.assertTrue(PYTHON_LAUNCHERS)
         for launcher in PYTHON_LAUNCHERS:
+            if launcher.name == SHARED_GATE:
+                continue
             with self.subTest(launcher=launcher.name):
                 source = launcher.read_text(encoding="utf-8")
                 guard = source.find("sys.dont_write_bytecode = True")
@@ -87,6 +92,7 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
                     for marker in (
                         "from claude_obsidian",
                         "import claude_obsidian",
+                        "import approval_gate",
                         "spec.loader.exec_module",
                     )
                     if (position := source.find(marker)) >= 0
@@ -95,6 +101,20 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
                     local_imports, f"no local import surface found in {launcher}"
                 )
                 self.assertLess(guard, min(local_imports))
+
+    def test_shared_gate_needs_no_guard_because_it_imports_no_local_module(self) -> None:
+        # The gate is the same file in several plugins, so it cannot carry our
+        # guard. It writes no bytecode here as long as every import is standard.
+        source = (ROOT / "scripts" / SHARED_GATE).read_text(encoding="utf-8")
+        self.assertNotIn("exec_module", source)
+        modules = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                modules.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                self.assertEqual(node.level, 0)
+                modules.add((node.module or "").split(".")[0])
+        self.assertEqual(modules - set(sys.stdlib_module_names), set())
 
     def test_shell_launchers_export_the_bytecode_policy(self) -> None:
         self.assertTrue(SHELL_LAUNCHERS)
@@ -292,6 +312,83 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
                 )
             )
             self.assertFalse(any(installed.rglob("*.py[co]")))
+
+
+class ProjectFolderModuleTests(unittest.TestCase):
+    """python3 -c, -m and - put the current folder first on the import path.
+
+    A cloned project with a file such as json.py would then run its own code.
+    """
+
+    # Pillow is often installed for one user only, and -I hides that folder. -P
+    # leaves only the current folder out.
+    ONLY_P = "skills/canvas/references/canvas-spec.md"
+    INLINE = re.compile(r"\bpython3?[ \t]+((?:-(?!c\b|m\b)\w+[ \t]+)*)(?:-c|-m|-)(?=\s)")
+
+    def test_inline_python_leaves_the_current_folder_out(self) -> None:
+        seen = 0
+        for folder in ("agents", "docs", "hooks", "scripts", "skills"):
+            for path in sorted((ROOT / folder).rglob("*")):
+                if path.suffix not in {".md", ".sh", ".json", ".py"}:
+                    continue
+                name = path.relative_to(ROOT).as_posix()
+                for match in self.INLINE.finditer(path.read_text(encoding="utf-8")):
+                    seen += 1
+                    wanted = "-P" if name == self.ONLY_P else "-I"
+                    self.assertIn(wanted, match.group(1).split(), f"{name}: {match.group(0)}")
+        self.assertGreaterEqual(seen, 10)
+
+    @unittest.skipIf(os.name == "nt", "the shell scripts need a POSIX shell")
+    def test_modules_of_the_project_folder_are_not_loaded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            project, vault, canary = base / "project", base / "vault", base / "canary"
+            for folder in (project / "claude_obsidian", vault / "wiki", vault / ".vault-meta"):
+                folder.mkdir(parents=True)
+            hostile = f"open({str(canary)!r}, 'a').write(__name__ + ' ')\n"
+            for name in ("json", "re", "hashlib", "pathlib", "secrets", "runpy", "tempfile", "PIL"):
+                (project / f"{name}.py").write_text(hostile, encoding="utf-8")
+            (project / "claude_obsidian/__init__.py").write_text(hostile, encoding="utf-8")
+            (vault / "wiki/A.md").write_text("# A\n\ntext\n", encoding="utf-8")
+            for name in ("headings.txt", "bundle.json"):
+                (base / name).write_text('{"expected_hashes": {"wiki/A.md": null}}', encoding="utf-8")
+            environment = {
+                key: value for key, value in os.environ.items()
+                if not key.startswith(("CLAUDE_", "WIKI_LOCK", "PYTHON"))
+            } | {
+                "HOME": str(base), "PYTHONDONTWRITEBYTECODE": "1", "WIKI_LOCK_VAULT": str(vault),
+                "VAULT": str(vault), "BUNDLE": str(base / "bundle.json"), "PRODUCT_ROOT": str(ROOT),
+                "HEADINGS_FILE": str(base / "headings.txt"), "URL": "https://example.com/a",
+            }
+            scripts = ROOT / "scripts"
+            commands = {
+                name: ["bash", str(scripts / name), *arguments]
+                for name, arguments in (
+                    ("allocate-address.sh", ("--vault", str(vault), "--peek")),
+                    ("detect-transport.sh", ("--vault", str(vault), "--peek")),
+                    ("setup-dragonscale.sh", ("--vault", str(vault))),
+                    ("setup-mode.sh", ("--vault", str(vault))),
+                    ("setup-retrieve.sh", ("--vault", str(vault), "--apply")),
+                    ("setup-vault.sh", (str(vault),)),
+                    ("wiki-lock.sh", ("list",)),
+                )
+            }
+            for path in sorted((ROOT / "skills").rglob("*.md")):
+                blocks = re.findall(r"```bash\n(.*?)```", path.read_text(encoding="utf-8"), re.S)
+                for index, block in enumerate(blocks):
+                    if self.INLINE.search(block):
+                        commands[f"{path.parent.name}/{path.name}:{index}"] = ["bash", "-c", block]
+            self.assertGreaterEqual(len(commands), 11)
+            may_fail = {"references/canvas-spec.md", "setup-vault.sh", "setup-dragonscale.sh", "setup-mode.sh"}
+            for name, command in commands.items():
+                with self.subTest(command=name):
+                    canary.unlink(missing_ok=True)
+                    run = subprocess.run(command, cwd=project, env=environment, stdin=subprocess.DEVNULL,
+                                         capture_output=True, text=True, timeout=60, check=False)
+                    loaded = canary.read_text(encoding="utf-8") if canary.exists() else ""
+                    self.assertEqual("", loaded, run.stderr)
+                    if name.rsplit(":", 1)[0] not in may_fail:
+                        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

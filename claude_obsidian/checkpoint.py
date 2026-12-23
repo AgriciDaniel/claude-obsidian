@@ -1,4 +1,10 @@
-"""Explicit, exact-operation Git checkpoints for completed transactions."""
+"""Explicit, exact-operation Git checkpoints for completed transactions.
+
+One commit covers one operation, or several that the caller lists together.
+Operations that rewrite the same files (every save rewrites the index) can only
+be committed together: the first one no longer matches the live files, and the
+last one alone would commit an index that links notes Git does not have.
+"""
 
 from __future__ import annotations
 
@@ -12,20 +18,26 @@ import sys
 import tempfile
 import uuid
 from contextvars import ContextVar, Token
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 from .fs_confined import fsync_directory_fd
 from .json_utils import strict_json_loads
 from .lint_engine import lint_vault
-from .paths import canonical, directory_open_flags, read_open_flags
+from .paths import canonical, core_command, directory_open_flags, read_open_flags
 from .transaction import (
+    JOURNAL_SCHEMA,
+    MAX_TRANSACTION_FILE_BYTES,
     RESULT_SCHEMA,
     MutationLock,
     TransactionError,
     _safe_hash,
     _safe_vault_path,
+    _validate_result_journal_correlation,
+    _validated_journal_writes,
+    read_vault_regular,
     safe_operation_id,
     sha256_bytes,
 )
@@ -35,9 +47,13 @@ CHECKPOINT_SCHEMA = "claude-obsidian.checkpoint.v1"
 PENDING_SCHEMA = "claude-obsidian.checkpoint-pending.v1"
 PENDING_NAME = "checkpoint.pending.json"
 FINAL_NAME = "checkpoint.json"
+# Present only in the records of a checkpoint that covers several operations.
+GROUP_FIELDS = ("operation_ids", "transaction_results_sha256")
 MAX_CHECKPOINT_STATE_BYTES = 8 * 1024 * 1024
 MAX_CHECKPOINT_MESSAGE_BYTES = 64 * 1024
 MAX_CHECKPOINT_RUNTIME_ENTRIES = 4096
+MAX_LISTED_OPERATIONS = 50
+_GIT_PATH_BATCH = 500
 
 BLOCKING_LINT_CATEGORIES = (
     "dead_links",
@@ -187,6 +203,10 @@ def _git_environment(
         ):
             environment.pop(name, None)
     environment["GIT_LITERAL_PATHSPECS"] = "1"
+    # A checkpoint needs no network. Without these, a missing object in a partial
+    # clone is fetched, and the vault's own config names the program that does it.
+    environment["GIT_NO_LAZY_FETCH"] = "1"
+    environment["GIT_ALLOW_PROTOCOL"] = "none"  # the same, for an older Git
     if not allow_global_config:
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
         environment["GIT_CONFIG_GLOBAL"] = os.devnull
@@ -350,6 +370,33 @@ def _repository_head(root: Path) -> str:
             "baseline commit before checkpointing an operation",
         )
     return _oid(head.stdout.strip(), field="HEAD")
+
+
+def _assert_no_git_filters(root: Path) -> None:
+    """Refuse a vault whose own Git config names filter commands.
+
+    ``git add`` runs them, and a vault that arrived as an archive or a synced
+    folder brings its ``.git/config`` along. Files behind ``include`` count too.
+    """
+
+    completed = _git(
+        root, ["config", "--name-only", "--get-regexp", r"^filter\."], check=False
+    )
+    if completed.returncode == 1 and not completed.stdout:
+        return
+    if completed.returncode != 0:
+        raise CheckpointError(
+            "GIT_FAILED", completed.stderr.strip() or "cannot read the Git config"
+        )
+    names = sorted(set(completed.stdout.splitlines()))
+    shown = ", ".join(names[:6]) + (" and more" if len(names) > 6 else "")
+    raise CheckpointError(
+        "GIT_FILTER_CONFIGURED",
+        f"the Git config of this vault sets filter commands ({shown}), and Git could "
+        "run them on your notes. Nothing was committed. If you know these filters, "
+        "commit by hand. If you do not, do not run Git in this vault until you have "
+        "removed them from its config",
+    )
 
 
 def _head_ref(root: Path) -> str | None:
@@ -575,7 +622,9 @@ class _CheckpointStore:
         fsync_directory_fd(self.operation_fd)
         self._assert_current()
 
-    def other_pending(self) -> str | None:
+    def operation_names(self) -> list[str]:
+        """List operation directories, skipping internal dotfiles."""
+
         try:
             with os.scandir(self.transactions_fd) as entries:
                 names: list[str] = []
@@ -591,9 +640,14 @@ class _CheckpointStore:
             raise CheckpointError(
                 "CORRUPT_CHECKPOINT", f"cannot list transaction state: {exc}"
             ) from exc
+        return [name for name in names if not name.startswith(".")]
+
+    def other_pending(self, members: Collection[str] = ()) -> str | None:
+        """Return an unfinished checkpoint that involves none of ``members``."""
+
         flags = directory_open_flags()
-        for name in names:
-            if name == self.operation_id or name.startswith("."):
+        for name in self.operation_names():
+            if name == self.operation_id or name in members:
                 continue
             descriptor = -1
             try:
@@ -784,9 +838,620 @@ def _selected_paths(
         expected_modes[relative] = mode
     if not selected:
         raise CheckpointError(
-            "NO_CHECKPOINT_PATHS", "transaction has no checkpointable paths"
+            "NO_CHECKPOINT_PATHS",
+            f"transaction has no checkpointable paths: {result['operation_id']}",
         )
     return selected, expected, expected_modes
+
+
+@dataclass(frozen=True)
+class _Record:
+    """One completed operation, as its own receipt and journal describe it."""
+
+    operation_id: str
+    operation_type: str
+    fingerprint: str
+    paths: list[str]
+    hashes: dict[str, str]
+    modes: dict[str, int]
+    # None when the journal is missing or unreadable: the order of operations
+    # and the state before this one are then unknown.
+    originals: dict[str, str | None] | None
+    completed: float | None
+    checkpointed: bool
+
+    def without(self, ignored: Collection[str]) -> "_Record":
+        return replace(self, paths=[path for path in self.paths if path not in ignored])
+
+
+def _load_record(
+    store: _CheckpointStore, *, include_raw: bool, strict: bool
+) -> _Record:
+    """Read one operation; ``strict`` also requires a journal that matches."""
+
+    result, fingerprint = _transaction_result(store)
+    paths, hashes, modes = _selected_paths(store.root, result, include_raw=include_raw)
+    originals: dict[str, str | None] | None = None
+    completed: float | None = None
+    try:
+        journal = store.read(
+            "journal.json",
+            label=f"transaction {store.operation_id} journal",
+            code="INVALID_TRANSACTION_RESULT",
+        )
+        if (
+            journal.get("schema") != JOURNAL_SCHEMA
+            or journal.get("operation_id") != store.operation_id
+            or journal.get("state") not in {"applying", "complete"}
+        ):
+            raise CheckpointError(
+                "INVALID_TRANSACTION_RESULT",
+                f"transaction journal is invalid: {store.operation_id}",
+            )
+        writes = _validated_journal_writes(journal)
+        _validate_result_journal_correlation(
+            store.operation_id, result, journal, writes
+        )
+        for field in ("completed_epoch", "created_epoch"):
+            value = journal.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                completed = float(value)
+                break
+        else:
+            raise CheckpointError(
+                "INVALID_TRANSACTION_RESULT",
+                f"transaction journal has no completion time: {store.operation_id}",
+            )
+        originals = {write.relative_path: write.original_sha256 for write in writes}
+    except TransactionError as exc:
+        if strict:
+            raise CheckpointError("INVALID_TRANSACTION_RESULT", str(exc)) from exc
+    operation_type = result.get("operation_type")
+    return _Record(
+        operation_id=store.operation_id,
+        operation_type=operation_type
+        if isinstance(operation_type, str) and operation_type
+        else "operation",
+        fingerprint=fingerprint,
+        paths=paths,
+        hashes=hashes,
+        modes=modes,
+        originals=originals,
+        completed=completed,
+        checkpointed=store.exists(FINAL_NAME),
+    )
+
+
+def _open_record(lock: MutationLock, root: Path, record: _Record) -> _CheckpointStore:
+    """Open one operation of this checkpoint, still as it was verified."""
+
+    member = _CheckpointStore(lock, root, record.operation_id)
+    try:
+        if _transaction_result(member)[1] != record.fingerprint:
+            raise CheckpointError(
+                "RUNTIME_NAMESPACE_CHANGED",
+                f"transaction {record.operation_id} changed during checkpoint",
+            )
+    except BaseException:
+        member.close()
+        raise
+    return member
+
+
+def _member_document(document: Mapping[str, Any], record: _Record) -> dict[str, Any]:
+    return {
+        **document,
+        "operation_id": record.operation_id,
+        "transaction_result_sha256": record.fingerprint,
+    }
+
+
+def _clear_pending(store: _CheckpointStore, members: Sequence[_Record]) -> None:
+    store.unlink(PENDING_NAME)
+    for record in members:
+        with _open_record(store.lock, store.root, record) as member:
+            member.unlink(PENDING_NAME)
+
+
+def _recorded_ids(document: Mapping[str, Any], operation_id: str) -> list[str]:
+    """Return every operation the pending or final record of one covers."""
+
+    recorded = document.get("operation_ids", [operation_id])
+    if (
+        not isinstance(recorded, list)
+        or operation_id not in recorded
+        or any(not isinstance(value, str) for value in recorded)
+        or len(set(recorded)) != len(recorded)
+    ):
+        raise CheckpointError(
+            "CORRUPT_CHECKPOINT",
+            f"checkpoint record lists invalid operations: {operation_id}",
+        )
+    return [_validated_operation_id(value) for value in recorded]
+
+
+def _checkpoint_command(
+    root: Path,
+    operation_ids: Sequence[str],
+    *,
+    message: str | None,
+    include_raw: bool,
+    run_lint: bool,
+    lint_as_of: str | None,
+) -> str:
+    options: list[str] = []
+    if message is not None:
+        options += ["--message", message]
+    if include_raw:
+        options.append("--include-raw")
+    if not run_lint:
+        options.append("--skip-lint")
+    elif lint_as_of is not None:
+        options += ["--as-of", lint_as_of]
+    return core_command("checkpoint", "--vault", str(root), *options, *operation_ids)
+
+
+def _resume_help(root: Path, document: Mapping[str, Any], operation_id: str) -> str:
+    """Name the exact command that finishes a pending checkpoint."""
+
+    ids = _recorded_ids(document, operation_id)
+    # The message and the lint date come back from the pending record itself.
+    command = _checkpoint_command(
+        root,
+        ids,
+        message=None,
+        include_raw=document.get("raw_payloads_included") is True,
+        run_lint=document.get("lint_as_of") is not None,
+        lint_as_of=None,
+    )
+    return (
+        f"checkpoint {', '.join(ids)} must be resumed before starting another "
+        f"checkpoint: {command}"
+    )
+
+
+def _is_superseded(root: Path, pending: Mapping[str, Any]) -> bool:
+    """True when a pending commit was never published and no longer can be.
+
+    Its branch moved on without it, or Git already removed the commit. Such a
+    record changed nothing in Git, so it counts as no record at all.
+    """
+
+    ref = pending.get("head_ref") or "HEAD"
+    if (
+        pending.get("schema") != PENDING_SCHEMA
+        or not isinstance(ref, str)
+        or not (ref == "HEAD" or ref.startswith("refs/heads/"))
+    ):
+        return False
+    base = _oid(pending.get("base_commit"), field="base commit")
+    commit = _oid(pending.get("commit"), field="checkpoint commit")
+    if _git(root, ["cat-file", "-e", commit], check=False).returncode != 0:
+        return True
+    # Empty when the branch was renamed or deleted; HEAD alone decides then.
+    tip = _git(
+        root, ["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], check=False
+    ).stdout.strip()
+    if tip == base:
+        return False
+    return not any(
+        _is_ancestor(root, commit, value)
+        for value in {tip, _repository_head(root)}
+        if value
+    )
+
+
+def _drop_superseded(lock: MutationLock, root: Path, requested: Sequence[str]) -> None:
+    """Remove superseded pending records that would block this checkpoint.
+
+    The records of the requested operations themselves stay until the new
+    pending record replaces them, so an interruption never loses their message.
+    """
+
+    with _CheckpointStore(lock, root, requested[0]) as store:
+        names = store.operation_names()
+    for name in names:
+        try:
+            with _CheckpointStore(lock, root, name) as store:
+                if not store.exists(PENDING_NAME) or store.exists(FINAL_NAME):
+                    continue
+                document = store.read(
+                    PENDING_NAME,
+                    label=f"pending checkpoint {name}",
+                    code="CORRUPT_CHECKPOINT",
+                )
+                if set(_recorded_ids(document, name)) != set(
+                    requested
+                ) and _is_superseded(root, document):
+                    store.unlink(PENDING_NAME)
+        except CheckpointError:
+            # The checks below decide about a record that cannot be read.
+            continue
+
+
+def _recorded_group(
+    lock: MutationLock,
+    root: Path,
+    requested: Sequence[str],
+    command: Callable[[Sequence[str]], str],
+) -> list[str]:
+    """Match the request with a checkpoint its operations already belong to."""
+
+    finished: list[list[str]] = []
+    for operation_id in requested:
+        with _CheckpointStore(lock, root, operation_id) as store:
+            for name in (FINAL_NAME, PENDING_NAME):
+                if not store.exists(name):
+                    continue
+                document = store.read(
+                    name,
+                    label=f"checkpoint {operation_id} {name}",
+                    code="CORRUPT_CHECKPOINT",
+                )
+                ids = _recorded_ids(document, operation_id)
+                if name == FINAL_NAME:
+                    finished.append(ids)
+                elif set(ids) != set(requested):
+                    raise CheckpointError(
+                        "PENDING_CHECKPOINT_EXISTS",
+                        _resume_help(root, document, operation_id),
+                    )
+                break
+    if not finished:
+        return list(requested)
+    if all(set(requested) <= set(ids) for ids in finished):
+        return finished[0]
+    done = {operation_id for ids in finished for operation_id in ids}
+    rest = [operation_id for operation_id in requested if operation_id not in done]
+    raise CheckpointError(
+        "ALREADY_CHECKPOINTED",
+        "already checkpointed: "
+        + ", ".join(operation_id for operation_id in requested if operation_id in done)
+        + (f". Checkpoint the rest: {command(rest)}" if rest else ""),
+    )
+
+
+def _other_records(
+    store: _CheckpointStore,
+    members: Collection[str],
+    *,
+    include_raw: bool,
+    include_checkpointed: bool = False,
+) -> list[_Record]:
+    """Read the completed operations outside this checkpoint that can be ordered."""
+
+    records: list[_Record] = []
+    for name in store.operation_names():
+        if name in members:
+            continue
+        try:
+            with _CheckpointStore(store.lock, store.root, name) as other:
+                if not other.exists("changed-paths.json") or (
+                    other.exists(FINAL_NAME) and not include_checkpointed
+                ):
+                    continue
+                record = _load_record(other, include_raw=include_raw, strict=True)
+        except CheckpointError:
+            # Unrelated damage must not block this checkpoint. If it hides an
+            # earlier writer, the state check against HEAD reports the gap.
+            continue
+        records.append(record)
+    if records:
+        ignored = set(
+            _ignored_untracked_paths(
+                store.root, sorted({path for item in records for path in item.paths})
+            )
+        )
+        records = [record.without(ignored) for record in records]
+    return records
+
+
+class _VaultState:
+    """Compare transaction paths in HEAD with the live files."""
+
+    def __init__(self, root: Path, root_fd: int):
+        self.root = root
+        self.root_fd = root_fd
+        self._entries: dict[str, str | None] = {}
+        self._committed: dict[str, str | None] = {}
+        self._authored: dict[str, int] = {}
+
+    def load(self, paths: Collection[str]) -> None:
+        missing = [path for path in paths if path not in self._entries]
+        for start in range(0, len(missing), _GIT_PATH_BATCH):
+            batch = missing[start : start + _GIT_PATH_BATCH]
+            found = _tree_entries(self.root, "HEAD", batch)
+            for path in batch:
+                self._entries[path] = found[path][1] if path in found else None
+
+    def committed(self, path: str) -> str | None:
+        """SHA-256 of the bytes HEAD holds, or None when HEAD lacks the path."""
+
+        if path not in self._committed:
+            self.load([path])
+            blob = self._entries[path]
+            self._committed[path] = (
+                None
+                if blob is None
+                else sha256_bytes(
+                    _git_bytes(self.root, ["cat-file", "blob", blob]).stdout
+                )
+            )
+        return self._committed[path]
+
+    def is_committed(self, path: str) -> bool:
+        """True when the live file is exactly what HEAD holds.
+
+        Git's own object ID is computed here, so unchanged files need no Git
+        process each.
+        """
+
+        self.load([path])
+        blob = self._entries[path]
+        try:
+            live = read_vault_regular(
+                self.root, path, limit=MAX_TRANSACTION_FILE_BYTES, root_fd=self.root_fd
+            )
+        except TransactionError:
+            return False
+        if live is None or blob is None:
+            return live is None and blob is None
+        algorithm = "sha1" if len(blob) == 40 else "sha256"
+        digest = hashlib.new(algorithm, b"blob %d\0" % len(live), usedforsecurity=False)
+        digest.update(live)
+        return digest.hexdigest() == blob
+
+    def committed_since(self, path: str, epoch: float) -> bool:
+        """True when the version HEAD holds was first committed at or after ``epoch``.
+
+        The author date counts: a rebase or an amend renews only the committer
+        date of older content. Git stores whole seconds.
+        """
+
+        if path not in self._authored:
+            fields = _git(
+                self.root, ["rev-list", "-1", "--format=%at", "HEAD", "--", path]
+            ).stdout.split()
+            known = len(fields) == 3 and fields[2].isdecimal()
+            self._authored[path] = int(fields[2]) if known else 0
+        return self._authored[path] >= int(epoch)
+
+    def matches(self, path: str, expected: str) -> bool:
+        try:
+            return _safe_hash(self.root, path, root_fd=self.root_fd) == expected
+        except TransactionError:
+            return False
+
+
+def _ordered(records: Collection[_Record]) -> list[_Record]:
+    return sorted(records, key=lambda item: (item.completed or 0.0, item.operation_id))
+
+
+def _writers(records: Sequence[_Record]) -> dict[str, list[_Record]]:
+    """Map each path to the ordered records that wrote it."""
+
+    writers: dict[str, list[_Record]] = {}
+    for record in records:
+        for path in record.paths:
+            writers.setdefault(path, []).append(record)
+    return writers
+
+
+def _unseen_in_git(
+    record: _Record, writers: Mapping[str, list[_Record]], state: _VaultState
+) -> list[str]:
+    """List the files of an earlier operation whose result HEAD does not show.
+
+    An operation can be in Git without a checkpoint record, because its files
+    were committed by hand, also after further edits. What the live files hold
+    now says nothing about that.
+    """
+
+    unseen: list[str] = []
+    state.load(record.paths)
+    for path in record.paths:
+        if state.is_committed(path):
+            continue
+        accepted: set[str | None] = {record.hashes[path]}
+        first = writers[path][0] if path in writers else None
+        if (
+            first is not None
+            and first.originals is not None
+            and (record.completed or 0.0) < (first.completed or 0.0)
+        ):
+            accepted.add(first.originals[path])
+        held = state.committed(path)
+        if held in accepted:
+            continue
+        # Other bytes are a later edit if they were committed after the
+        # operation. The bytes it replaced never count: they were staged before.
+        if (
+            held is not None
+            and held != (record.originals or {}).get(path)
+            and state.committed_since(path, record.completed or 0.0)
+        ):
+            continue
+        unseen.append(path)
+    return unseen
+
+
+def _must_join(
+    record: _Record, writers: Mapping[str, list[_Record]], state: _VaultState
+) -> bool:
+    """Decide whether ``record`` has to be in the same commit as ``writers``."""
+
+    shared = [path for path in record.paths if path in writers]
+    if not shared:
+        return False
+    if any(
+        (record.completed or 0.0) > (writers[path][-1].completed or 0.0)
+        and record.hashes[path] != writers[path][-1].hashes[path]
+        for path in shared
+    ):
+        return True
+    if all(
+        (record.completed or 0.0) > (writers[path][-1].completed or 0.0)
+        for path in shared
+    ):
+        return False
+    return bool(_unseen_in_git(record, writers, state))
+
+
+def _join_group(
+    records: Sequence[_Record], others: Sequence[_Record], state: _VaultState
+) -> list[_Record]:
+    """Add every operation that has to share this commit, directly or through another."""
+
+    joined = list(records)
+    if any(record.completed is None for record in joined):
+        return joined
+    waiting = list(others)
+    while True:
+        writers = _writers(joined)
+        added = [item for item in waiting if _must_join(item, writers, state)]
+        if not added:
+            return joined
+        joined = _ordered([*joined, *added])
+        names = {item.operation_id for item in added}
+        waiting = [item for item in waiting if item.operation_id not in names]
+
+
+def _edited_paths(records: Sequence[_Record], state: _VaultState) -> list[str]:
+    return sorted(
+        path
+        for path, writers in _writers(records).items()
+        if not state.matches(path, writers[-1].hashes[path])
+    )
+
+
+def _names(records: Sequence[_Record]) -> str:
+    names = [record.operation_id for record in records[:MAX_LISTED_OPERATIONS]]
+    if len(records) > len(names):
+        names.append(f"and {len(records) - len(names)} more")
+    return ", ".join(names)
+
+
+_COMMIT_BY_HAND = "review git status and commit those files with git yourself"
+
+
+def _drift_help(
+    store: _CheckpointStore,
+    records: Sequence[_Record],
+    state: _VaultState,
+    *,
+    include_raw: bool,
+    command: Callable[[Sequence[str]], str],
+) -> str:
+    """Explain drift that a later recorded operation caused; else say nothing."""
+
+    members = {record.operation_id for record in records}
+    others = _other_records(
+        store, members, include_raw=include_raw, include_checkpointed=True
+    )
+    joined = _join_group(
+        records, [item for item in others if not item.checkpointed], state
+    )
+    added = [item for item in joined if item.operation_id not in members]
+    if added and not _edited_paths(joined, state):
+        return (
+            f". Not yet checkpointed operations changed the same files: {_names(added)}. "
+            f"Checkpoint them together: {command([r.operation_id for r in joined])}"
+        )
+    writers = _writers(records)
+    committed = _ordered(
+        [
+            item
+            for item in others
+            if item.checkpointed
+            and any(
+                path in writers
+                and (item.completed or 0.0) > (writers[path][-1].completed or 0.0)
+                for path in item.paths
+            )
+        ]
+    )
+    if committed and all(record.completed is not None for record in records):
+        return (
+            ". Later operations that are already checkpointed changed the same "
+            f"files: {_names(committed)}. For what is left, {_COMMIT_BY_HAND}"
+        )
+    return ""
+
+
+def _require_complete_group(
+    store: _CheckpointStore,
+    records: Sequence[_Record],
+    state: _VaultState,
+    *,
+    include_raw: bool,
+    command: Callable[[Sequence[str]], str],
+) -> None:
+    """Refuse to commit shared files while an earlier writer is not in Git."""
+
+    members = {record.operation_id for record in records}
+    joined = _join_group(
+        records, _other_records(store, members, include_raw=include_raw), state
+    )
+    added = [item for item in joined if item.operation_id not in members]
+    if not added:
+        return
+    edited = _edited_paths(joined, state)
+    writers = _writers(records)
+    unseen = {path for item in added for path in _unseen_in_git(item, writers, state)}
+    raise CheckpointError(
+        "EARLIER_OPERATIONS_NOT_CHECKPOINTED",
+        f"other operations without a checkpoint changed the same files: "
+        f"{_names(added)}. "
+        + (
+            f"HEAD does not show their result in {', '.join(sorted(unseen))}. "
+            if unseen
+            else ""
+        )
+        + f"Committing {_names(records)} alone would split their work. "
+        + (
+            f"They cannot be checkpointed together, because {', '.join(edited)} "
+            f"changed afterwards; {_COMMIT_BY_HAND}"
+            if edited
+            else "Checkpoint them together: "
+            + command([record.operation_id for record in joined])
+        ),
+    )
+
+
+def _history_note(records: Sequence[_Record], state: _VaultState) -> str | None:
+    """Say which earlier changes no transaction record explains, if any."""
+
+    unknown = [record for record in records if record.originals is None]
+    if unknown:
+        return (
+            f"{_names(unknown)} has no readable journal, so earlier operations "
+            "that are not in Git could not be checked. Review git status."
+        )
+    writers = _writers(records)
+    state.load(writers)
+    gaps: list[str] = []
+    for path, chain in writers.items():
+        if state.is_committed(path):
+            continue
+        # Walk back from the live file to the state HEAD holds. Every step has
+        # to start from the bytes that the previous listed operation wrote.
+        position = len(chain) - 1
+        while position >= 0:
+            before = (chain[position].originals or {})[path]
+            if before == state.committed(path):
+                break
+            if position == 0 or before != chain[position - 1].hashes[path]:
+                gaps.append(path)
+                break
+            position -= 1
+    if not gaps:
+        return None
+    return (
+        "No transaction record explains an earlier change that this commit "
+        f"includes: {', '.join(sorted(gaps))}. Its history was pruned, or the "
+        "file was edited outside claude-obsidian, so a related file may still be "
+        "missing from Git. Review git status."
+    )
 
 
 def _ignored_untracked_paths(root: Path, paths: Sequence[str]) -> list[str]:
@@ -1048,6 +1713,8 @@ def _build_pending(
     lint_as_of: str | None,
     include_raw: bool,
     commit_message: str,
+    group: Mapping[str, Any],
+    history_note: str | None,
 ) -> dict[str, Any]:
     parent = _repository_head(root)
     head_ref = _head_ref(root)
@@ -1111,6 +1778,8 @@ def _build_pending(
         "lint_as_of": lint_as_of,
         "raw_payloads_included": include_raw,
         "message": commit_message,
+        **group,
+        **({"history_note": history_note} if history_note else {}),
     }
 
 
@@ -1127,6 +1796,7 @@ def _validate_pending(
     lint_as_of: str | None,
     include_raw: bool,
     commit_message: str,
+    group: Mapping[str, Any],
 ) -> dict[str, Any]:
     if (
         pending.get("schema") != PENDING_SCHEMA
@@ -1139,6 +1809,7 @@ def _validate_pending(
         or pending.get("lint_as_of") != lint_as_of
         or pending.get("raw_payloads_included") is not include_raw
         or pending.get("message") != commit_message
+        or any(pending.get(field) != group.get(field) for field in GROUP_FIELDS)
     ):
         raise CheckpointError(
             "PENDING_CHECKPOINT_MISMATCH",
@@ -1211,6 +1882,11 @@ def _final_payload(pending: Mapping[str, Any]) -> dict[str, Any]:
         "lint_as_of": pending["lint_as_of"],
         "raw_payloads_included": pending["raw_payloads_included"],
         "transaction_result_sha256": pending["transaction_result_sha256"],
+        **{
+            field: pending[field]
+            for field in (*GROUP_FIELDS, "history_note")
+            if field in pending
+        },
     }
 
 
@@ -1218,7 +1894,13 @@ def _resume_pending(
     root: Path,
     store: _CheckpointStore,
     pending: Mapping[str, Any],
+    members: Sequence[_Record],
 ) -> dict[str, Any]:
+    # The last operation holds the authoritative marker. Mark the others before
+    # the ref moves, so pruning cannot drop one of them mid-checkpoint.
+    for record in members:
+        with _open_record(store.lock, root, record) as member:
+            member.write(PENDING_NAME, _member_document(pending, record))
     base = pending["base_commit"]
     commit = pending["commit"]
     target_tree = pending["target_tree"]
@@ -1263,8 +1945,12 @@ def _resume_pending(
             )
 
     checkpoint = _final_payload(pending)
+    # A final record on the last operation means every other one has its own.
+    for record in members:
+        with _open_record(store.lock, root, record) as member:
+            member.write(FINAL_NAME, _member_document(checkpoint, record))
     store.write(FINAL_NAME, checkpoint)
-    store.unlink(PENDING_NAME)
+    _clear_pending(store, members)
     return checkpoint
 
 
@@ -1280,6 +1966,7 @@ def _existing_checkpoint(
     ignored_paths: Sequence[str],
     lint_as_of: str | None,
     include_raw: bool,
+    group: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     if not store.exists(FINAL_NAME):
         return None
@@ -1296,6 +1983,7 @@ def _existing_checkpoint(
         or checkpoint.get("lint_as_of") != lint_as_of
         or checkpoint.get("raw_payloads_included") is not include_raw
         or checkpoint.get("transaction_result_sha256") != result_fingerprint
+        or any(checkpoint.get(field) != group.get(field) for field in GROUP_FIELDS)
     ):
         raise CheckpointError(
             "CORRUPT_CHECKPOINT", "checkpoint record does not match its transaction"
@@ -1323,17 +2011,106 @@ def _existing_checkpoint(
     return checkpoint
 
 
+def _requested_ids(value: str | Sequence[str]) -> list[str]:
+    values = [value] if isinstance(value, str) else list(value)
+    ids = [_validated_operation_id(item) for item in values]
+    if not ids:
+        raise CheckpointError("INVALID_OPERATION_ID", "name at least one operation_id")
+    if len(set(ids)) != len(ids):
+        raise CheckpointError(
+            "INVALID_OPERATION_ID", "an operation_id is listed more than once"
+        )
+    return ids
+
+
+def _default_message(records: Sequence[_Record]) -> str:
+    if len(records) == 1:
+        return f"wiki: {records[0].operation_type} {records[0].operation_id}"
+    lines = [
+        f"- {record.operation_type} {record.operation_id}"
+        for record in records[:MAX_LISTED_OPERATIONS]
+    ]
+    if len(records) > len(lines):
+        lines.append(f"- and {len(records) - len(lines)} more")
+    return f"wiki: checkpoint {len(records)} operations\n\n" + "\n".join(lines)
+
+
+def _require_commit_message(message: Any) -> str:
+    if not isinstance(message, str) or not message or "\x00" in message:
+        raise CheckpointError(
+            "INVALID_COMMIT_MESSAGE",
+            "commit message must be non-empty text",
+        )
+    try:
+        encoded_message = message.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise CheckpointError(
+            "INVALID_COMMIT_MESSAGE",
+            "commit message must contain Unicode scalar values only",
+        ) from exc
+    if len(encoded_message) > MAX_CHECKPOINT_MESSAGE_BYTES:
+        raise CheckpointError(
+            "INVALID_COMMIT_MESSAGE",
+            f"commit message exceeds {MAX_CHECKPOINT_MESSAGE_BYTES} bytes",
+        )
+    return message
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _stored_lint_date(store: _CheckpointStore) -> str:
+    """Reuse a durable pending or final date; today only for a new checkpoint."""
+
+    for state_name in (FINAL_NAME, PENDING_NAME):
+        if not store.exists(state_name):
+            continue
+        stored = store.read(
+            state_name,
+            label=f"checkpoint {store.operation_id} {state_name}",
+            code="CORRUPT_CHECKPOINT",
+        ).get("lint_as_of")
+        if isinstance(stored, str):
+            try:
+                return date.fromisoformat(stored).isoformat()
+            except ValueError as exc:
+                raise CheckpointError(
+                    "CORRUPT_CHECKPOINT",
+                    "stored lint_as_of is not an ISO date",
+                ) from exc
+    return _today()
+
+
+def _require_clean_lint(root: Path, lint_as_of: str | None) -> None:
+    lint_root, _ = _descriptor_root_path(root)
+    report = lint_vault(lint_root, as_of=lint_as_of)
+    blockers = {
+        category: len(report.get(category, []))
+        for category in BLOCKING_LINT_CATEGORIES
+        if report.get(category)
+    }
+    if blockers:
+        raise CheckpointError(
+            "LINT_FAILED",
+            "vault lint has blocking findings: "
+            + ", ".join(f"{key}={value}" for key, value in sorted(blockers.items())),
+        )
+
+
 def checkpoint_operation(
     vault_root: Path | str,
-    operation_id: str,
+    operation_id: str | Sequence[str],
     *,
     message: str | None = None,
     include_raw: bool = False,
     run_lint: bool = True,
     as_of: date | str | None = None,
 ) -> dict[str, Any]:
+    """Commit one completed operation, or several listed ones, exactly once."""
+
     root = canonical(vault_root)
-    operation_id = _validated_operation_id(operation_id)
+    requested = _requested_ids(operation_id)
     if not run_lint:
         lint_as_of = None
     elif as_of is None:
@@ -1361,161 +2138,181 @@ def checkpoint_operation(
         root_fd = mutation_lock.duplicate_root_fd()
         active_token: Token[tuple[Path, int] | None] = _ACTIVE_ROOT.set((root, root_fd))
         try:
-            with _CheckpointStore(mutation_lock, root, operation_id) as store:
-                _repository_head(root)
-                result, result_fingerprint = _transaction_result(store)
-                if run_lint and lint_as_of is None:
-                    for state_name in (FINAL_NAME, PENDING_NAME):
-                        if not store.exists(state_name):
-                            continue
-                        stored = store.read(
-                            state_name,
-                            label=f"checkpoint {operation_id} {state_name}",
-                            code="CORRUPT_CHECKPOINT",
-                        ).get("lint_as_of")
-                        if isinstance(stored, str):
-                            try:
-                                lint_as_of = date.fromisoformat(stored).isoformat()
-                            except ValueError as exc:
-                                raise CheckpointError(
-                                    "CORRUPT_CHECKPOINT",
-                                    "stored lint_as_of is not an ISO date",
-                                ) from exc
-                            break
-                    if lint_as_of is None:
-                        lint_as_of = datetime.now(timezone.utc).date().isoformat()
-                paths, expected_hashes, expected_modes = _selected_paths(
-                    root, result, include_raw=include_raw
-                )
-                ignored_paths = _ignored_untracked_paths(root, paths)
-                if ignored_paths:
-                    ignored = set(ignored_paths)
-                    paths = [path for path in paths if path not in ignored]
-                    expected_hashes = {
-                        path: digest
-                        for path, digest in expected_hashes.items()
-                        if path not in ignored
-                    }
-                    expected_modes = {
-                        path: mode
-                        for path, mode in expected_modes.items()
-                        if path not in ignored
-                    }
-                if not paths:
-                    raise CheckpointError(
-                        "NO_CHECKPOINT_PATHS",
-                        "transaction has no checkpointable paths after Git ignore policy: "
-                        + ", ".join(ignored_paths),
-                    )
-                operation_type = result.get("operation_type")
-                if not isinstance(operation_type, str) or not operation_type:
-                    operation_type = "operation"
-                commit_message = (
-                    message
-                    if message is not None
-                    else f"wiki: {operation_type} {operation_id}"
-                )
-                if (
-                    not isinstance(commit_message, str)
-                    or not commit_message
-                    or "\x00" in commit_message
-                ):
-                    raise CheckpointError(
-                        "INVALID_COMMIT_MESSAGE",
-                        "commit message must be non-empty text",
-                    )
-                try:
-                    encoded_message = commit_message.encode("utf-8")
-                except UnicodeEncodeError as exc:
-                    raise CheckpointError(
-                        "INVALID_COMMIT_MESSAGE",
-                        "commit message must contain Unicode scalar values only",
-                    ) from exc
-                if len(encoded_message) > MAX_CHECKPOINT_MESSAGE_BYTES:
-                    raise CheckpointError(
-                        "INVALID_COMMIT_MESSAGE",
-                        f"commit message exceeds {MAX_CHECKPOINT_MESSAGE_BYTES} bytes",
-                    )
-
-                checkpoint = _existing_checkpoint(
-                    root,
-                    store,
-                    operation_id=operation_id,
-                    result_fingerprint=result_fingerprint,
-                    paths=paths,
-                    expected_hashes=expected_hashes,
-                    expected_modes=expected_modes,
-                    ignored_paths=ignored_paths,
-                    lint_as_of=lint_as_of,
-                    include_raw=include_raw,
-                )
-                if checkpoint is not None:
-                    store.unlink(PENDING_NAME)
-                    return checkpoint
-
-                pending = (
-                    store.read(
-                        PENDING_NAME,
-                        label=f"pending checkpoint {operation_id}",
-                        code="CORRUPT_CHECKPOINT",
-                    )
-                    if store.exists(PENDING_NAME)
-                    else None
-                )
-
-                if pending is None:
-                    other = store.other_pending()
-                    if other is not None:
-                        raise CheckpointError(
-                            "PENDING_CHECKPOINT_EXISTS",
-                            f"checkpoint {other} must be resumed before starting another checkpoint",
-                        )
-                    _verify_worktree(root, expected_hashes, root_fd=root_fd)
-                    if run_lint:
-                        lint_root, _ = _descriptor_root_path(root)
-                        report = lint_vault(lint_root, as_of=lint_as_of)
-                        blockers = {
-                            category: len(report.get(category, []))
-                            for category in BLOCKING_LINT_CATEGORIES
-                            if report.get(category)
-                        }
-                        if blockers:
-                            raise CheckpointError(
-                                "LINT_FAILED",
-                                "vault lint has blocking findings: "
-                                + ", ".join(
-                                    f"{key}={value}"
-                                    for key, value in sorted(blockers.items())
-                                ),
-                            )
-                    pending = _build_pending(
-                        root,
-                        operation_id=operation_id,
-                        result_fingerprint=result_fingerprint,
-                        paths=paths,
-                        expected_hashes=expected_hashes,
-                        expected_modes=expected_modes,
-                        ignored_paths=ignored_paths,
-                        lint_as_of=lint_as_of,
-                        include_raw=include_raw,
-                        commit_message=commit_message,
-                    )
-                    store.write(PENDING_NAME, pending)
-
-                validated = _validate_pending(
-                    root,
-                    pending,
-                    operation_id=operation_id,
-                    result_fingerprint=result_fingerprint,
-                    paths=paths,
-                    expected_hashes=expected_hashes,
-                    expected_modes=expected_modes,
-                    ignored_paths=ignored_paths,
-                    lint_as_of=lint_as_of,
-                    include_raw=include_raw,
-                    commit_message=commit_message,
-                )
-                return _resume_pending(root, store, validated)
+            return _checkpoint_locked(
+                mutation_lock,
+                root,
+                root_fd,
+                requested,
+                message=message,
+                include_raw=include_raw,
+                run_lint=run_lint,
+                lint_as_of=lint_as_of,
+            )
         finally:
             _ACTIVE_ROOT.reset(active_token)
             os.close(root_fd)
+
+
+def _checkpoint_locked(
+    lock: MutationLock,
+    root: Path,
+    root_fd: int,
+    requested: Sequence[str],
+    *,
+    message: str | None,
+    include_raw: bool,
+    run_lint: bool,
+    lint_as_of: str | None,
+) -> dict[str, Any]:
+    requested_date = lint_as_of
+
+    def command(operation_ids: Sequence[str]) -> str:
+        return _checkpoint_command(
+            root,
+            operation_ids,
+            message=message,
+            include_raw=include_raw,
+            run_lint=run_lint,
+            lint_as_of=requested_date,
+        )
+
+    _repository_head(root)
+    _assert_no_git_filters(root)
+    _drop_superseded(lock, root, requested)
+    ids = _recorded_group(lock, root, requested, command)
+    records: list[_Record] = []
+    for operation_id in ids:
+        with _CheckpointStore(lock, root, operation_id) as listed:
+            records.append(
+                _load_record(listed, include_raw=include_raw, strict=len(ids) > 1)
+            )
+    records = _ordered(records)
+    primary, members = records[-1], records[:-1]
+    with _open_record(lock, root, primary) as store:
+        pending = (
+            store.read(
+                PENDING_NAME,
+                label=f"pending checkpoint {primary.operation_id}",
+                code="CORRUPT_CHECKPOINT",
+            )
+            if store.exists(PENDING_NAME) and not store.exists(FINAL_NAME)
+            else None
+        )
+        superseded = pending is not None and _is_superseded(root, pending)
+        if run_lint and lint_as_of is None:
+            lint_as_of = _today() if superseded else _stored_lint_date(store)
+        # The last listed operation that wrote a path owns its expected state.
+        writers = _writers(records)
+        paths = list(writers)
+        ignored_paths = _ignored_untracked_paths(root, paths)
+        if ignored_paths:
+            ignored = set(ignored_paths)
+            paths = [path for path in paths if path not in ignored]
+        if not paths:
+            raise CheckpointError(
+                "NO_CHECKPOINT_PATHS",
+                "transaction has no checkpointable paths after Git ignore policy: "
+                + ", ".join(ignored_paths),
+            )
+        records = [record.without(ignored_paths) for record in records]
+        expected_hashes = {path: writers[path][-1].hashes[path] for path in paths}
+        expected_modes = {path: writers[path][-1].modes[path] for path in paths}
+        group: dict[str, Any] = (
+            {
+                "operation_ids": [record.operation_id for record in records],
+                "transaction_results_sha256": {
+                    record.operation_id: record.fingerprint for record in records
+                },
+            }
+            if members
+            else {}
+        )
+        if message is not None:
+            _require_commit_message(message)
+
+        checkpoint = _existing_checkpoint(
+            root,
+            store,
+            operation_id=primary.operation_id,
+            result_fingerprint=primary.fingerprint,
+            paths=paths,
+            expected_hashes=expected_hashes,
+            expected_modes=expected_modes,
+            ignored_paths=ignored_paths,
+            lint_as_of=lint_as_of,
+            include_raw=include_raw,
+            group=group,
+        )
+        if checkpoint is not None:
+            _clear_pending(store, members)
+            return checkpoint
+
+        # Like the lint date, an unstated message comes from the pending record.
+        commit_message = _require_commit_message(
+            message
+            if message is not None
+            else pending.get("message")
+            if pending is not None
+            else _default_message(records)
+        )
+
+        if pending is None or superseded:
+            other = store.other_pending(ids)
+            if other is not None:
+                with _CheckpointStore(lock, root, other) as blocked:
+                    document = blocked.read(
+                        PENDING_NAME,
+                        label=f"pending checkpoint {other}",
+                        code="CORRUPT_CHECKPOINT",
+                    )
+                raise CheckpointError(
+                    "PENDING_CHECKPOINT_EXISTS", _resume_help(root, document, other)
+                )
+            state = _VaultState(root, root_fd)
+            try:
+                _verify_worktree(root, expected_hashes, root_fd=root_fd)
+            except CheckpointError as exc:
+                raise CheckpointError(
+                    exc.code,
+                    str(exc)
+                    + _drift_help(
+                        store, records, state, include_raw=include_raw, command=command
+                    ),
+                ) from exc
+            _require_complete_group(
+                store, records, state, include_raw=include_raw, command=command
+            )
+            history_note = _history_note(records, state)
+            if run_lint:
+                _require_clean_lint(root, lint_as_of)
+            pending = _build_pending(
+                root,
+                operation_id=primary.operation_id,
+                result_fingerprint=primary.fingerprint,
+                paths=paths,
+                expected_hashes=expected_hashes,
+                expected_modes=expected_modes,
+                ignored_paths=ignored_paths,
+                lint_as_of=lint_as_of,
+                include_raw=include_raw,
+                commit_message=commit_message,
+                group=group,
+                history_note=history_note,
+            )
+            store.write(PENDING_NAME, pending)
+
+        validated = _validate_pending(
+            root,
+            pending,
+            operation_id=primary.operation_id,
+            result_fingerprint=primary.fingerprint,
+            paths=paths,
+            expected_hashes=expected_hashes,
+            expected_modes=expected_modes,
+            ignored_paths=ignored_paths,
+            lint_as_of=lint_as_of,
+            include_raw=include_raw,
+            commit_message=commit_message,
+            group=group,
+        )
+        return _resume_pending(root, store, validated, members)

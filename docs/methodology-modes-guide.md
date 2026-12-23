@@ -32,6 +32,13 @@ The compatibility router can preview a destination without writing:
 python3 scripts/wiki-mode.py --vault <vault> route concept "Example concept" --mode lyt
 ```
 
+For a title that comes from a source, save it as one line of UTF-8 text with an
+editor or file tool and pass the file, so the shell never reads the title:
+
+```bash
+python3 scripts/wiki-mode.py --vault <vault> route source --name-file <file>
+```
+
 Treat router output as a proposal. Validate it as a vault-relative path and
 include the chosen path in the operation preview.
 

@@ -32,6 +32,17 @@ List the files and surfaces touched:
 - [ ] Network/destructive/external actions have explicit consent
 - [ ] Claims and capability maturity are evidence-backed
 
+## What this adds
+Tick each box after checking your diff, and name what is new next to it (or
+write "none"). A reviewer looks at every one of these by hand.
+- [ ] New URLs or hosts:
+- [ ] New dependencies:
+- [ ] New or changed hooks:
+- [ ] New or changed workflows:
+- [ ] New or changed scripts or install steps:
+- [ ] New or changed instruction text in skills or agents:
+- [ ] No vendor, paid API, affiliate link or brand placement
+
 ## Testing
 ```
 make test
@@ -43,7 +54,8 @@ All tests passed.
 ```
 
 ## Verifier
-For non-trivial changes, dispatch `agents/verifier.md` on the declared worktree or path scope and paste its verdict:
+For a non-trivial change, collect the diff, the list of new files and the test
+output into files, give them to `agents/verifier.md`, and paste its verdict:
 
 - Verdict: SHIP / HOLD-FIX-FIRST / NEEDS-REWORK
 - BLOCKER: N / HIGH: N / MEDIUM: N / LOW: N

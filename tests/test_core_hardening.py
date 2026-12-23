@@ -67,7 +67,7 @@ class CoreHardeningRegressionTests(unittest.TestCase):
             queue = CaptureQueue(vault)
 
             dry_noop = queue.prune(keep_last=0, apply=False)
-            applied_noop = queue.prune(keep_last=0, apply=True)
+            applied_noop = queue.prune(keep_last=0, apply=True, approve=lambda names: None)
             self.assertEqual(set(dry_noop.keys()), set(applied_noop.keys()))
             self.assertEqual(applied_noop["prunable_count"], 0)
 
@@ -87,7 +87,7 @@ class CoreHardeningRegressionTests(unittest.TestCase):
                 )
 
             dry_prune = queue.prune(keep_last=0, apply=False)
-            applied_prune = queue.prune(keep_last=0, apply=True)
+            applied_prune = queue.prune(keep_last=0, apply=True, approve=lambda names: None)
             self.assertEqual(set(dry_prune.keys()), set(applied_prune.keys()))
             self.assertEqual(dry_prune["prunable_count"], 2)
             self.assertEqual(applied_prune["prunable_count"], 2)
@@ -107,7 +107,7 @@ class CoreHardeningRegressionTests(unittest.TestCase):
             (op_dir / "checkpoint.pending.json").symlink_to("/nonexistent-target")
 
             dry_run = prune_transactions(vault, keep_last=0, apply=False)
-            applied = prune_transactions(vault, keep_last=0, apply=True)
+            applied = prune_transactions(vault, keep_last=0, apply=True, approve=lambda names: None)
             self.assertEqual(dry_run["prunable_count"], 0)
             self.assertEqual(dry_run["retained_count"], 1)
             self.assertEqual(applied["prunable_count"], 0)

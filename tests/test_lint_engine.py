@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -722,6 +723,92 @@ tags:
         self.assertTrue(
             any("VAULT_FILE_TOO_LARGE" in m and "capacity compact" in m for m in messages),
             messages,
+        )
+
+    def _claim_ledger_text(self) -> str:
+        return json.dumps(
+            {
+                "schema": "claude-obsidian.claim-ledger.v1",
+                "generated_at": "2026-07-11T00:00:00Z",
+                "claims": {},
+            }
+        )
+
+    def test_oversized_source_ledger_with_claims_is_not_reported_missing(self) -> None:
+        # Refs #192: a source ledger just over the real read cap must yield
+        # only the capacity error, not a second "source ledger is required".
+        from claude_obsidian.limits import MAX_CANONICAL_LEDGER_BYTES
+
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "vault"
+            shutil.copytree(FIXTURE, copy)
+            ledgers = copy / "wiki/meta/ledgers"
+            ledgers.mkdir(parents=True)
+            prefix = (
+                '{"schema":"claude-obsidian.source-ledger.v1",'
+                '"generated_at":"2026-07-11T00:00:00Z","sources":{},"pad":"'
+            )
+            suffix = '"}'
+            pad = MAX_CANONICAL_LEDGER_BYTES + 1 - len(prefix) - len(suffix)
+            source_file = ledgers / "source-ledger.json"
+            with source_file.open("w", encoding="utf-8") as handle:
+                handle.write(prefix)
+                handle.write("x" * pad)
+                handle.write(suffix)
+            self.assertEqual(MAX_CANONICAL_LEDGER_BYTES + 1, source_file.stat().st_size)
+            (ledgers / "claim-ledger.json").write_text(
+                self._claim_ledger_text(), encoding="utf-8"
+            )
+            report = lint_engine.lint_vault(copy, as_of="2026-07-11")
+        errors = report["provenance_errors"]
+        self.assertEqual(1, len(errors), errors)
+        self.assertEqual("wiki/meta/ledgers/source-ledger.json", errors[0]["path"])
+        self.assertIn("VAULT_FILE_TOO_LARGE", errors[0]["message"])
+        self.assertIn("capacity compact", errors[0]["message"])
+
+    def test_invalid_source_ledger_with_claims_is_not_reported_missing(self) -> None:
+        # JSON null parses to None, so it must not be confused with an
+        # absent source ledger either.
+        for text in ("[]", "null"):
+            with self.subTest(source_ledger=text):
+                with tempfile.TemporaryDirectory() as directory:
+                    copy = Path(directory) / "vault"
+                    shutil.copytree(FIXTURE, copy)
+                    ledgers = copy / "wiki/meta/ledgers"
+                    ledgers.mkdir(parents=True)
+                    (ledgers / "source-ledger.json").write_text(text, encoding="utf-8")
+                    (ledgers / "claim-ledger.json").write_text(
+                        self._claim_ledger_text(), encoding="utf-8"
+                    )
+                    report = lint_engine.lint_vault(copy, as_of="2026-07-11")
+                self.assertEqual(
+                    [
+                        {
+                            "path": "wiki/meta/ledgers/source-ledger.json",
+                            "message": "provenance ledger must be a JSON object",
+                        }
+                    ],
+                    report["provenance_errors"],
+                )
+
+    def test_missing_source_ledger_with_claims_is_still_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "vault"
+            shutil.copytree(FIXTURE, copy)
+            ledgers = copy / "wiki/meta/ledgers"
+            ledgers.mkdir(parents=True)
+            (ledgers / "claim-ledger.json").write_text(
+                self._claim_ledger_text(), encoding="utf-8"
+            )
+            report = lint_engine.lint_vault(copy, as_of="2026-07-11")
+        self.assertEqual(
+            [
+                {
+                    "path": "wiki/meta/ledgers/source-ledger.json",
+                    "message": "source ledger is required when a claim ledger exists",
+                }
+            ],
+            report["provenance_errors"],
         )
 
     def test_provenance_freshness_uses_declared_audit_date(self) -> None:
@@ -2707,6 +2794,21 @@ class GitignoreDisambiguationTests(unittest.TestCase):
         self.assertEqual([], report["ambiguous_targets"])
         self.assertEqual([], report["dead_links"])
 
+    def test_negated_class_never_hides_an_ambiguous_link(self) -> None:
+        # git does not let [!s] match the slash, so neither note is ignored.
+        report = self._lint(
+            {
+                ".gitignore": "wiki[!s]a/Thing.md\n",
+                "wiki/a/Thing.md": "# Thing\n",
+                "wiki/b/Thing.md": "# Thing\n",
+                "wiki/Note.md": "[[Thing]]\n",
+            }
+        )
+        self.assertEqual(
+            [["wiki/a/Thing.md", "wiki/b/Thing.md"]],
+            [entry["candidates"] for entry in report["ambiguous_targets"]],
+        )
+
     def test_same_shadow_without_gitignore_stays_ambiguous(self) -> None:
         report = self._lint(
             {
@@ -2802,6 +2904,165 @@ class GitignoreDisambiguationTests(unittest.TestCase):
             "Extensionless wikilinks prefer Markdown notes over same-stem Base or Canvas files; Base versus Canvas ambiguity is retained",
             limitations,
         )
+
+
+class DocumentedRepairBundleTests(unittest.TestCase):
+    """The repair steps in skills/wiki-lint/SKILL.md must work as written."""
+
+    @unittest.skipIf(os.name == "nt", "transactions need a POSIX host")
+    def test_named_operation_type_passes_transaction_inspect(self) -> None:
+        skill = (ROOT / "skills/wiki-lint/SKILL.md").read_text(encoding="utf-8")
+        repair = skill.split("## Repair is a separate operation", 1)[1]
+        named = re.findall(r'"operation_type": "([a-z-]+)"', repair)
+        self.assertEqual(["lint-fix"], named)
+        cli = [sys.executable, str(ROOT / "scripts/claude-obsidian.py")]
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory) / "vault"
+            (vault / "wiki").mkdir(parents=True)
+            _mark_vault(vault)
+            before = b"# Page\n\n[[Mising]]\n"
+            after = "# Page\n\n[[Missing]]\n"
+            (vault / "wiki/Page.md").write_bytes(before)
+            bundle = Path(directory) / "bundle.json"
+
+            def inspect(relative: str) -> subprocess.CompletedProcess[str]:
+                bundle.write_text(
+                    json.dumps(
+                        {
+                            "schema": "claude-obsidian.transaction.v1",
+                            "operation_id": "lint-fix-example",
+                            "operation_type": named[0],
+                            "expected_hashes": {
+                                relative: hashlib.sha256(before).hexdigest()
+                            },
+                            "writes": [
+                                {
+                                    "path": relative,
+                                    "mode": "replace",
+                                    "content": after,
+                                    "sha256": hashlib.sha256(
+                                        after.encode("utf-8")
+                                    ).hexdigest(),
+                                }
+                            ],
+                            "address_requests": [],
+                            "source_manifest_updates": {},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return subprocess.run(
+                    [*cli, "transaction", "inspect", str(bundle), "--vault", str(vault)],
+                    capture_output=True, text=True, timeout=60, check=False,
+                )
+
+            accepted = inspect("wiki/Page.md")
+            self.assertEqual(0, accepted.returncode, accepted.stdout + accepted.stderr)
+            self.assertIn("approval_sha256", accepted.stdout)
+            (vault / "Page.md").write_bytes(before)
+            rejected = inspect("Page.md")
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("WRITE_SCOPE_VIOLATION", rejected.stdout + rejected.stderr)
+            self.assertEqual(before, (vault / "wiki/Page.md").read_bytes())
+
+
+class DocumentedResolutionOrderTests(unittest.TestCase):
+    """Pin the order written in skills/wiki-lint/references/link-resolution.md (#190)."""
+
+    CASES = (
+        # (name, files, link, expected resolved path, or "dead", or sorted candidates)
+        ("vault root path beats wiki prefix",
+         {"a/N.md": "# R\n", "wiki/a/N.md": "# W\n"}, "[[a/N]]", "a/N.md"),
+        ("explicit extension reaches double extension when it is the only file",
+         {"wiki/a/N.md.md": "# D\n"}, "[[N.md]]", "wiki/a/N.md.md"),
+        ("bare stem never reaches double extension",
+         {"wiki/a/N.md.md": "# D\n"}, "[[N]]", "dead"),
+        ("non-markdown formats other than canvas and base need the extension",
+         {"wiki/a/Fig.png": "x\n"}, "[[Fig]]", "dead"),
+        ("names compare case-insensitively",
+         {"wiki/a/Name.md": "# N\n"}, "[[name]]", "wiki/a/Name.md"),
+        ("bare alias resolves to the aliased note",
+         {"wiki/a/Long.md": "---\naliases: [Short]\n---\n# L\n"}, "[[Short]]",
+         "wiki/a/Long.md"),
+        ("trailing path matches a deeper folder",
+         {"wiki/x/a/N.md": "# X\n", "wiki/b/N.md": "# B\n"}, "[[a/N]]", "wiki/x/a/N.md"),
+        ("markdown preference applies to path-qualified links",
+         {"wiki/a/N.md": "# N\n", "wiki/a/N.canvas": "{}\n"}, "[[a/N]]", "wiki/a/N.md"),
+        ("markdown preference keeps two same-name notes ambiguous",
+         {"wiki/a/N.md": "# A\n", "wiki/b/N.md": "# B\n", "wiki/c/N.canvas": "{}\n"},
+         "[[N]]", ["wiki/a/N.md", "wiki/b/N.md"]),
+        ("note name versus alias stays ambiguous",
+         {"wiki/a/X.md": "# X\n", "wiki/b/Y.md": "---\naliases: [X]\n---\n# Y\n"},
+         "[[X]]", ["wiki/a/X.md", "wiki/b/Y.md"]),
+        ("case-only collision stays ambiguous",
+         {"wiki/a/Name.md": "# A\n", "wiki/b/name.md": "# B\n"}, "[[NAME]]",
+         ["wiki/a/Name.md", "wiki/b/name.md"]),
+        ("two trailing path matches stay ambiguous",
+         {"wiki/x/a/N.md": "# X\n", "wiki/y/a/N.md": "# Y\n"}, "[[a/N]]",
+         ["wiki/x/a/N.md", "wiki/y/a/N.md"]),
+        ("canvas versus base stays ambiguous with a folder path",
+         {"wiki/a/N.base": "views: []\n", "wiki/a/N.canvas": "{}\n"}, "[[a/N]]",
+         ["wiki/a/N.base", "wiki/a/N.canvas"]),
+        ("exact wiki path beats a same-name note in a subfolder",
+         {"wiki/N.md": "# W\n", "wiki/a/N.md": "# A\n"}, "[[N]]", "wiki/N.md"),
+        ("exact vault root path beats a same-name note under wiki",
+         {"N.md": "# R\n", "wiki/a/N.md": "# A\n"}, "[[N]]", "N.md"),
+        ("exact path note beats an alias on another note",
+         {"wiki/X.md": "# X\n", "wiki/b/Y.md": "---\naliases: [X]\n---\n# Y\n"},
+         "[[X]]", "wiki/X.md"),
+        ("leading slash is dropped, not anchored at the vault root",
+         {"wiki/x/a/N.md": "# X\n"}, "[[/a/N]]", "wiki/x/a/N.md"),
+        ("markdown link with leading slash still tries the source folder first",
+         {"N.md": "# R\n", "wiki/N.md": "# W\n"}, "[x](/N.md)", "wiki/N.md"),
+        ("dot slash wikilink falls through to a trailing path match",
+         {"wiki/z/N.md": "# Z\n"}, "[[./N]]", "wiki/z/N.md"),
+        ("escaped hash in a wikilink still starts the fragment",
+         {"wiki/a.md": "# b\n", "wiki/a#b.md": "# X\n"}, "[[a\\#b]]", "wiki/a.md"),
+        ("escaped hash in a markdown link still starts the fragment",
+         {"wiki/a.md": "# b\n", "wiki/a#b.md": "# X\n"}, "[x](a\\#b)", "wiki/a.md"),
+        ("percent-encoded hash in a markdown link stays in the file name",
+         {"wiki/a.md": "# b\n", "wiki/a#b.md": "# X\n"}, "[x](a%23b.md)",
+         "wiki/a#b.md"),
+        ("note and extensionless file in one folder stay ambiguous with the folder",
+         {"wiki/a/N.md": "# N\n", "wiki/a/N": "x\n"}, "[[a/N]]",
+         ["wiki/a/N", "wiki/a/N.md"]),
+        ("extension picks the note beside an extensionless file",
+         {"wiki/a/N.md": "# N\n", "wiki/a/N": "x\n"}, "[[a/N.md]]", "wiki/a/N.md"),
+    )
+
+    def _lint(self, files: dict[str, str]) -> dict:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "vault"
+            for relative, content in files.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            return lint_engine.lint_vault(root)
+
+    def test_documented_resolution_examples(self) -> None:
+        for name, files, link, expected in self.CASES:
+            with self.subTest(name):
+                report = self._lint({**files, "wiki/Probe.md": f"{link}\n"})
+                links = [
+                    entry for category in ("dead_links", "ambiguous_targets")
+                    for entry in report[category] if entry["source"] == "wiki/Probe.md"
+                ]
+                if expected == "dead":
+                    self.assertEqual(["target-not-found"],
+                                     [entry.get("reason") for entry in links])
+                elif isinstance(expected, list):
+                    self.assertEqual([expected], [entry["candidates"] for entry in links])
+                else:
+                    self.assertEqual([], links)
+                    orphans = {entry["path"] for entry in report["orphans"]}
+                    if expected.startswith("wiki/"):
+                        self.assertNotIn(expected, orphans)
+                    others = {
+                        relative for relative in files
+                        if relative.endswith(".md") and relative.startswith("wiki/")
+                        and relative != expected
+                    }
+                    self.assertTrue(others <= orphans, (others, orphans))
 
 
 if __name__ == "__main__":

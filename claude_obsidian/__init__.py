@@ -7,4 +7,4 @@ the plugin installation directory.
 
 from __future__ import annotations
 
-__version__ = "3.1.1"
+__version__ = "4.0.0"

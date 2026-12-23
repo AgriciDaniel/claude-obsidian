@@ -1,4 +1,5 @@
 {
+  "description": "Two status hooks for the selected vault, and a prompt that asks the person before a paid, remote or deleting action of this plugin runs. The prompt hook reads only shell commands that name approval_gate, its folder skill-approvals, --plan or an approval ticket, and the path of each file write, to keep writes out of that folder.",
   "hooks": {
     "SessionStart": [
       {
@@ -6,12 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/claude-obsidian.py",
-              "hook",
-              "session-start"
-            ],
+            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','claude-obsidian.py'),run_name='__main__')\" hook session-start",
             "timeout": 15
           }
         ]
@@ -22,13 +18,82 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/claude-obsidian.py",
-              "hook",
-              "stop"
-            ],
+            "command": "python3 -I -c \"import os,runpy; r=os.environ.get('CLAUDE_PLUGIN_ROOT'); r and runpy.run_path(os.path.join(r,'scripts','claude-obsidian.py'),run_name='__main__')\" hook stop",
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*approval_gate*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*skill-approvals*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*--plan*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "Bash(*APPROVAL_TICKET=*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*approval_gate*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*skill-approvals*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*--plan*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(*APPROVAL_TICKET*)",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py\" hook; exit 0",
+            "timeout": 10,
+            "onFailure": "continue"
           }
         ]
       }

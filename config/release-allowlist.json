@@ -21,6 +21,7 @@
     "docs/**/*.pdf",
     "docs/audits/**",
     "docs/releases/**",
+    "evals/**",
     "scripts/baseline-v16.py",
     "scripts/benchmark-runner.py",
     "tests/fixtures/release/adversarial/**",
@@ -51,13 +52,11 @@
   "include_globs": [
     ".github/*.md",
     ".github/*.yml",
-    ".github/ISSUE_TEMPLATE/*.md",
+    ".github/ISSUE_TEMPLATE/*.yml",
     ".github/workflows/*.yml"
   ],
   "include_roots": [
     ".claude-plugin",
-    ".cursor",
-    ".windsurf",
     "agents",
     "assets",
     "claude_obsidian",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shlex
 import stat
 import unicodedata
 from dataclasses import dataclass
@@ -31,6 +32,67 @@ class VaultSelection:
     root: Path
     source: str
     legacy: bool = False
+    config: Path | None = None
+
+    @property
+    def outside_workspace(self) -> bool:
+        """True when a project config points beyond the folder that holds it.
+
+        Both paths are already resolved, so a link inside the project that
+        leads elsewhere counts as outside.
+        """
+
+        return (
+            self.source == "workspace-config"
+            and self.config is not None
+            and self.root != self.config.parent
+            and not is_relative_to(self.root, self.config.parent)
+        )
+
+
+def core_command(*arguments: str) -> str:
+    """Return a copyable command line for the core; no launcher is installed."""
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "claude-obsidian.py"
+    return shlex.join(["python3", str(script), *arguments])
+
+
+def selection_fields(selection: VaultSelection) -> dict[str, str]:
+    """Name the vault, and how it was chosen, for a plan a person reviews."""
+
+    fields = {
+        "vault_root": str(selection.root),
+        "selection_source": selection.source,
+    }
+    if selection.config is not None:
+        fields["workspace_config"] = str(selection.config)
+    return fields
+
+
+def _outside_workspace_message(selection: VaultSelection) -> str:
+    return (
+        f"{selection.config} selects a vault outside its own project folder: "
+        f"{selection.root}. A project config may not choose it, not even for reading, "
+        "because a downloaded project could name your private notes. Only the user can "
+        "decide this: set CLAUDE_OBSIDIAN_VAULT for good, or repeat the command with "
+        f"--vault {shlex.quote(str(selection.root))}"
+    )
+
+
+def assert_write_selection(selection: VaultSelection) -> VaultSelection:
+    """Refuse a vault that was chosen by a config pointing elsewhere.
+
+    A downloaded project can carry a config, so only ``--vault`` or
+    ``CLAUDE_OBSIDIAN_VAULT`` may choose a vault outside that project.
+    ``resolve_vault_root`` calls this for every command, reads included; writing
+    commands call it again, so that a later exception for reads cannot reach them.
+    """
+
+    if selection.outside_workspace:
+        raise VaultSelectionError(
+            "VAULT_OUTSIDE_WORKSPACE", _outside_workspace_message(selection)
+        )
+    return selection
 
 
 def canonical(path: str | os.PathLike[str] | Path) -> Path:
@@ -259,10 +321,16 @@ def _read_workspace_config(path: Path) -> Path:
         raise VaultSelectionError(
             "INVALID_WORKSPACE_CONFIG", f"{path} has no non-empty 'vault' value"
         )
-    candidate = Path(configured).expanduser()
-    if not candidate.is_absolute():
-        candidate = path.parent / candidate
-    return canonical(candidate)
+    try:
+        candidate = Path(configured).expanduser()
+        if not candidate.is_absolute():
+            candidate = path.parent / candidate
+        return canonical(candidate)
+    except (OSError, RuntimeError, ValueError) as exc:
+        # An unknown user after "~", or a character no path may hold.
+        raise VaultSelectionError(
+            "INVALID_WORKSPACE_CONFIG", f"{path} has an unusable 'vault' value: {exc}"
+        ) from exc
 
 
 def _find_workspace_config(start: Path) -> tuple[Path, Path] | None:
@@ -315,6 +383,13 @@ def validate_vault_root(
     allow_uninitialized: bool = False,
 ) -> Path:
     resolved = canonical(root)
+    try:
+        str(resolved).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        # Plans, reports and records hold this path as UTF-8 text.
+        raise VaultSelectionError(
+            "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {str(resolved)!a}"
+        ) from exc
     if not resolved.exists():
         if allow_uninitialized:
             parent = resolved.parent
@@ -395,19 +470,26 @@ def resolve_vault_root(
     plugin_root: str | os.PathLike[str] | Path | None = None,
     allow_uninitialized: bool = False,
     allow_plugin_root: bool = False,
+    allow_outside_workspace: bool = False,
 ) -> VaultSelection:
     """Resolve one vault using documented precedence and fail closed.
 
     Precedence: explicit argument, ``CLAUDE_OBSIDIAN_VAULT``, nearest workspace
     config, then nearest initialized vault from the current working directory.
     The plugin installation root is never accepted by implicit discovery.
+    ``allow_outside_workspace`` is for the hooks, which ask for their own consent.
     """
 
     env = os.environ if environ is None else environ
     cwd = canonical(Path.cwd() if start is None else start)
     plugin = canonical(plugin_root) if plugin_root is not None else None
     source: str
+    config: Path | None = None
     if explicit is not None:
+        if not os.fspath(explicit).strip():
+            raise VaultSelectionError(
+                "EMPTY_VAULT_PATH", "--vault is empty; is the variable that names the vault set?"
+            )
         candidate = canonical(explicit)
         source = "explicit"
     elif env.get("CLAUDE_OBSIDIAN_VAULT"):
@@ -416,7 +498,7 @@ def resolve_vault_root(
     else:
         configured = _find_workspace_config(cwd)
         if configured is not None:
-            _, candidate = configured
+            config, candidate = configured
             source = "workspace-config"
         else:
             # Product distributions intentionally exclude contributor vault
@@ -434,9 +516,12 @@ def resolve_vault_root(
             candidate = nearest
             source = "cwd-discovery"
 
+    if not allow_outside_workspace:
+        # First, so that a config cannot be used to ask which folders exist.
+        assert_write_selection(VaultSelection(root=candidate, source=source, config=config))
     candidate = validate_vault_root(candidate, allow_uninitialized=allow_uninitialized)
     if plugin is not None and not allow_plugin_root:
         assert_not_plugin_tree(candidate, plugin, source=source)
 
     legacy = not (candidate / WORKSPACE_CONFIG).is_file()
-    return VaultSelection(root=candidate, source=source, legacy=legacy)
+    return VaultSelection(root=candidate, source=source, legacy=legacy, config=config)

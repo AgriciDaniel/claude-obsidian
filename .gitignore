@@ -157,3 +157,6 @@ _attachments/
 
 # Local release archive output from `make release-build`
 dist/
+
+# Eval runs
+evals/results/

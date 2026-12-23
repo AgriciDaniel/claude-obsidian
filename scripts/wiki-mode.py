@@ -18,20 +18,24 @@ CLI:
   wiki-mode.py config                   # print full config JSON
   wiki-mode.py route TYPE NAME          # print suggested path for new content
                                         # TYPE: source|entity|concept|session|research
+  wiki-mode.py route TYPE --name-file PATH
+                                        # read NAME from a UTF-8 file, so a title
+                                        # from a source never enters a shell command
   wiki-mode.py id                       # mint a Zettelkasten ID (timestamp)
   wiki-mode.py templates                # list per-mode template files
 
 Exit codes:
   0: success
-  2: usage error
-  3: invalid mode string
-  4: invalid content type
+  2: usage error, unsafe vault path, or a name that cannot be filed
+  4: unknown content type
   5: existing mode configuration is invalid
+  6: valid page type that has no filing destination
 """
 
 import argparse
 import hashlib
 import json
+import os
 import re
 import stat
 import sys
@@ -46,6 +50,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.ledgers import strict_json_loads
 from claude_obsidian.mode_config import (
     DEFAULT_MODE_CONFIG as DEFAULT_CONFIG,
@@ -62,6 +67,7 @@ from claude_obsidian.page_schema import (
 from claude_obsidian.paths import (
     RESERVED_WINDOWS_DEVICE_NAMES,
     VaultSelectionError,
+    read_open_flags,
     resolve_vault_root,
 )
 from claude_obsidian.transaction import (
@@ -78,6 +84,7 @@ MODE_PATH = META_DIR / "mode.json"
 # The legacy `research` alias stays accepted on the command line.
 VALID_TYPES = ROUTABLE_TYPES + tuple(LEGACY_TYPE_ALIASES)
 MAX_COMPONENT_BYTES = 255
+MAX_NAME_FILE_BYTES = 4096
 _WINDOWS_RESERVED_STEMS = RESERVED_WINDOWS_DEVICE_NAMES
 
 
@@ -164,6 +171,11 @@ def slugify(name):
     return s or "untitled"
 
 
+# Characters with a meaning in a shell, also inside double or single quotes. The
+# routed path is a file name that people and agents paste into commands.
+_SHELL_CHARACTERS = re.compile(r"[$`;&'()]+")
+
+
 def safe_name(name):
     """Sanitize a name that intentionally preserves case + spaces
     (entity/concept/source/question).
@@ -171,8 +183,13 @@ def safe_name(name):
     hyphens so the returned string cannot escape its parent directory or be
     interpreted as a hidden file or flag. Spaces and case are preserved.
     Obsidian link syntax (``#``, ``^``, ``[``, ``]``) is also stripped, since a
-    filename holding it cannot be the target of a wikilink.
+    filename holding it cannot be the target of a wikilink. Shell characters are
+    stripped as well.
     """
+    return _portable_name(_SHELL_CHARACTERS.sub("", unicodedata.normalize("NFC", name)))
+
+
+def _portable_name(name):
     name = unicodedata.normalize("NFC", name)
     cleaned = re.sub(r"[/\\\x00-\x1f\x7f<>:\"|?*#^\[\]\ud800-\udfff]+", "", name)
     cleaned = re.sub(r" {2,}", " ", cleaned)
@@ -232,6 +249,16 @@ def _existing_page(relative):
         return stat.S_ISREG((VAULT_ROOT / relative).lstat().st_mode)
     except (OSError, ValueError):
         return False
+
+
+def _older_name_exists(relative, name):
+    """Whether a page has the file name this title got before 4.0.0.
+
+    Its shell characters were kept then. Only the fact is reported, never the name.
+    """
+    older = _markdown_filename(_portable_name(name))
+    folder, _, routed = relative.rpartition("/")
+    return routed == _markdown_filename(safe_name(name)) != older and _existing_page(f"{folder}/{older}")
 
 
 def mint_zettel_id():
@@ -315,8 +342,39 @@ def route_path(mode, content_type, name, cfg):
     return validate_wiki_route(result)
 
 
+def read_name_file(path):
+    """Return the one-line UTF-8 name stored in a small regular file."""
+    descriptor = os.open(path, read_open_flags())
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("it is not a regular file")
+        raw = handle.read(MAX_NAME_FILE_BYTES + 1)
+    if len(raw) > MAX_NAME_FILE_BYTES:
+        raise ValueError(f"it is larger than {MAX_NAME_FILE_BYTES} bytes")
+    lines = raw.decode("utf-8-sig").splitlines()
+    if len(lines) != 1 or not lines[0].strip():
+        raise ValueError("it must hold exactly one non-empty line")
+    return lines[0]
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Methodology-mode router for v1.8 Compound Vault.")
+    force_utf8_stdio()
+    # Accept --vault after the subcommand as well as before it. Extract it in a
+    # tiny pre-pass, then let the existing subparser validate everything else.
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if "--" in raw_argv:
+        sep = raw_argv.index("--")
+        head_argv, tail_argv = raw_argv[:sep], raw_argv[sep:]
+    else:
+        head_argv, tail_argv = raw_argv, []
+    uses_name_file = any(
+        item == "--name-file" or item.startswith("--name-file=") for item in head_argv
+    )
+    parser = argparse.ArgumentParser(
+        description="Methodology-mode router: suggest where a note belongs.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root (overrides environment and cwd discovery)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -332,21 +390,22 @@ def main(argv=None):
         metavar="TYPE",
         help="Page type to file. Routable: " + ", ".join(VALID_TYPES),
     )
-    sp_route.add_argument("name", help="Content name (will be slugified for filenames)")
+    # An optional positional would break `route TYPE --mode MODE NAME`, so NAME
+    # is required exactly when --name-file is absent.
+    if not uses_name_file:
+        sp_route.add_argument("name", help="Content name (will be slugified for filenames)")
+    sp_route.add_argument(
+        "--name-file",
+        metavar="PATH",
+        help="Read the name from this UTF-8 file (one line, at most "
+             f"{MAX_NAME_FILE_BYTES} bytes) instead of NAME",
+    )
     sp_route.add_argument("--mode", choices=VALID_MODES, default=None,
                           help="Preview routing under MODE without writing mode.json (default: use current vault mode)")
 
     sub.add_parser("id", help="Mint a Zettelkasten ID (timestamp)")
     sub.add_parser("templates", help="List per-mode template files")
 
-    # Accept --vault after the subcommand as well as before it. Extract it in a
-    # tiny pre-pass, then let the existing subparser validate everything else.
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if "--" in raw_argv:
-        sep = raw_argv.index("--")
-        head_argv, tail_argv = raw_argv[:sep], raw_argv[sep:]
-    else:
-        head_argv, tail_argv = raw_argv, []
     vault_parser = argparse.ArgumentParser(add_help=False)
     vault_parser.add_argument("--vault")
     vault_args, remaining_head = vault_parser.parse_known_args(head_argv)
@@ -366,7 +425,29 @@ def main(argv=None):
 
     if args.cmd == "route":
         active_mode = args.mode if args.mode else cfg["mode"]
-        path = route_path(active_mode, args.type, args.name, cfg)
+        if args.name_file is None:
+            name = args.name
+        else:
+            try:
+                name = read_name_file(args.name_file)
+            except (OSError, ValueError) as exc:
+                print(f"ERR: cannot use --name-file: {exc}", file=sys.stderr)
+                return 2
+        try:
+            path = route_path(active_mode, args.type, name, cfg)
+        except ValueError as exc:
+            print(
+                f"ERR: this name cannot be filed: {exc}. Remove invisible or "
+                "control characters from it.",
+                file=sys.stderr,
+            )
+            return 2
+        if _older_name_exists(path, name):
+            print(
+                "NOTE: this title already has a page under its older file name, with "
+                "characters that new names leave out. Update that page instead of adding one.",
+                file=sys.stderr,
+            )
         print(path)
         return 0
 

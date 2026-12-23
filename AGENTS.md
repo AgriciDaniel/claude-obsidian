@@ -23,6 +23,9 @@ The portable workflow is implemented in `skills/` and the standard-library
 Resolve a vault in this order: explicit `--vault`,
 `CLAUDE_OBSIDIAN_VAULT`, nearest `.claude-obsidian.json`, then an unambiguous
 vault at or above the current directory. Fail closed when no vault is selected.
+`python3 scripts/claude-obsidian.py vault` does this and prints the result. A config
+may only choose a vault inside its own folder. Never copy another path from it into
+`--vault` before the user said yes to that path.
 
 ## Bootstrap
 
@@ -37,7 +40,7 @@ vault at or above the current directory. Fail closed when no vault is selected.
 
 ## Canonical skills
 
-All 15 skills live at `skills/<name>/SKILL.md`. They use the portable Agent
+All skills live at `skills/<name>/SKILL.md`. They use the portable Agent
 Skills frontmatter subset: exactly `name` and `description`. Do not add mirrored
 files under `commands/`; Claude invokes plugin skills by namespaced names such
 as `/claude-obsidian:wiki`.
@@ -62,6 +65,12 @@ generic lifecycle auto-commits. Git checkpointing is separate and explicit.
 Raw source payloads are create-only; `.raw/.manifest.json` is the only mutable
 legacy raw metadata file. Destructive repairs, remote egress, and canonical
 research merges require explicit consent.
+
+Some scripts print a plan with `"status": "approval_required"` and exit 3: paid
+requests, page text for a remote Ollama server, pruning history, and forcing a
+lock. Show the plan to the user and stop. Claude Code asks them when you run the
+printed `run` command. On any other host, pass on the printed `approve` command;
+the user runs it in their own terminal window. Never run `approve` yourself.
 
 ## Vault conventions
 
@@ -95,4 +104,4 @@ workspace-configured vault outside the project also requires an exact
 
 - Public canonical repository: https://github.com/AgriciDaniel/claude-obsidian
 - LLM Wiki pattern: https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f
-- Obsidian primitives: https://github.com/kepano/obsidian-skills
+- Obsidian primitives: https://github.com/obsidianmd/obsidian-skills

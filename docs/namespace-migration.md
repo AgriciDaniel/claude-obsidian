@@ -16,7 +16,7 @@ host validator's reserved-name error is an approved exception; the project's
 own `package validate` accepts `claude-obsidian` and still rejects every other
 reserved name. Anthropic's plugin directory would not list the plugin under
 this name. See the
-[current manifest reference](https://code.claude.com/docs/en/plugins-reference#name).
+[current manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#name).
 
 ## Try it from a checkout
 
@@ -115,7 +115,7 @@ git marketplace served over local smart HTTP that moved between the v2.2.0,
 - From 3.0.0, `marketplace update` rewrote the enabled key to
   `claude-obsidian@agricidaniel-claude-obsidian` and uninstalled
   `agricidaniel-obsidian`; one `plugin install` then installed 3.0.1, enabled.
-- In a session loaded with `--plugin-dir`, all 15 skills and 3 agents were
+- In a session loaded with `--plugin-dir`, every skill and agent was
   listed under `claude-obsidian:`.
 - `claude plugin validate` reported one error, the reserved name, for the
   plugin and the marketplace.

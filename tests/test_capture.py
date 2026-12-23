@@ -1262,7 +1262,7 @@ def test_queue_list_is_strictly_read_only_and_prune_removes_terminal_entries() -
         assert preview["retained_count"] == 3
         assert len(queue.list()) == 5
 
-        applied = queue.prune(keep_last=2, apply=True)
+        applied = queue.prune(keep_last=2, apply=True, approve=lambda names: None)
         assert applied["status"] == "pruned"
         assert applied["pruned_count"] == 2
         assert applied["retained_count"] == 3

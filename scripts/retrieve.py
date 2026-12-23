@@ -13,10 +13,12 @@ gracefully when index or rerank stage is missing:
 - If .vault-meta/bm25/index.json is absent     → exit 10 with friendly message;
                                                   caller falls back to v1.6 legacy
                                                   hot→index→drill read order.
+- If the index has an older schema or is corrupt → exit 10 with the rebuild
+                                                  command.
 - If .vault-meta/chunks/ is empty              → exit 10 (same).
 - If rerank stage cannot embed (no ollama)     → no-op rerank, returns BM25 order.
 
-Output schema (JSON to stdout):
+Output schema (UTF-8 JSON to stdout, independent of the console code page):
 {
   "query": "...",
   "strategy": "bm25+rerank:cosine:<model>" | "bm25+noop-rerank",
@@ -48,7 +50,11 @@ Usage:
 Exit codes:
   0: success
   2: usage error
-  10: feature unavailable (missing/corrupt index or no chunks); caller falls
+  3: stdout holds JSON with "status": "approval_required": a person has to
+     approve this search on a remote Ollama server first
+  4: stdout holds JSON with "status": "refused": the plan is unknown, expired,
+     used, not needed, or does not match this search any more
+  10: feature unavailable (missing/outdated/corrupt index or no chunks); caller falls
        back to the standard vault query path and may rebuild derived caches
 """
 
@@ -71,7 +77,9 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
+from claude_obsidian.approval import refuse_unneeded_plan
 from claude_obsidian.fs_confined import read_confined_regular_bytes
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import TransactionError, _safe_vault_path
@@ -134,6 +142,16 @@ def configure_vault(explicit=None):
 
 def log(msg):
     print(msg, file=sys.stderr)
+
+
+def log_build_command():
+    """Name the command that writes chunks and index; without --apply it only previews."""
+    log(
+        "  Build chunks and index with: bash "
+        f"{shlex.quote(str(SCRIPTS_DIR / 'setup-retrieve.sh'))} "
+        f"--vault {shlex.quote(str(VAULT_ROOT))} --apply"
+    )
+    log("  Until built, fall back to the standard vault query/text-search path.")
 
 
 def import_sibling(name, filename):
@@ -268,7 +286,12 @@ def chunk_is_current(hit, chunk, page_path, page_hash_cache):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Hybrid retrieval over the vault.")
+    force_utf8_stdio()
+    parser = argparse.ArgumentParser(
+        description="Hybrid retrieval over the vault.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Exit codes:" + (__doc__ or "").partition("Exit codes:")[2],
+    )
     parser.add_argument("--vault", help="Explicit vault root")
     parser.add_argument("query", help="Natural-language query")
     parser.add_argument("--top", type=parse_top_k, default=5, help="Final result count (post-rerank)")
@@ -286,10 +309,15 @@ def main(argv=None):
     parser.add_argument("--explain", action="store_true",
                         help="Include per-stage diagnostics in output")
     parser.add_argument("--allow-remote-ollama", action="store_true",
-                        help="Forwarded to rerank.py")
+                        help="Accept a server on another machine; each search needs an approved plan")
+    parser.add_argument("--ollama-url",
+                        help="Ollama base URL; defaults to OLLAMA_URL, then to this machine")
+    parser.add_argument("--plan", metavar="ID", help="Run one approved plan")
     args = parser.parse_args(argv)
     if not configure_vault(args.vault):
         return EXIT_USAGE
+    if args.no_rerank:
+        refuse_unneeded_plan(args.plan)
 
     reranker = import_sibling("rerank", "rerank.py")
     try:
@@ -301,12 +329,12 @@ def main(argv=None):
         return EXIT_USAGE
 
     if not BM25_INDEX.is_file():
-        log(f"ERR: no BM25 index at {BM25_INDEX}. Run `bash scripts/setup-retrieve.sh` "
-            "to provision, or fall back to legacy hot→index→drill.")
+        log(f"ERR: no BM25 index at {BM25_INDEX}.")
+        log_build_command()
         return EXIT_NOT_PROVISIONED
     if not CHUNKS_DIR.is_dir() or not any(CHUNKS_DIR.iterdir()):
-        log(f"ERR: no chunks at {CHUNKS_DIR}. Run "
-            "`python3 scripts/contextual-prefix.py --all` first.")
+        log(f"ERR: no chunks at {CHUNKS_DIR}.")
+        log_build_command()
         return EXIT_NOT_PROVISIONED
 
     bm25 = import_sibling("bm25_index", "bm25-index.py")
@@ -314,6 +342,7 @@ def main(argv=None):
         return EXIT_NOT_PROVISIONED
     if not reranker.configure_vault(str(VAULT_ROOT)):
         return EXIT_NOT_PROVISIONED
+    reranker.SERVER_URL = args.ollama_url
 
     try:
         bm25_hits = bm25.query(args.query, top_k=args.bm25_top)
@@ -323,9 +352,9 @@ def main(argv=None):
     except SystemExit as exc:
         if exc.code != getattr(bm25, "EXIT_INDEX_MISSING", 3):
             raise
-        log("ERR RETRIEVAL_INDEX_UNAVAILABLE: the BM25 index is missing or corrupt.")
+        log("ERR RETRIEVAL_INDEX_UNAVAILABLE: the BM25 index is missing, outdated or corrupt.")
         log(
-            "  Rebuild with: python3 scripts/bm25-index.py "
+            f"  Rebuild with: python3 {shlex.quote(str(SCRIPTS_DIR / 'bm25-index.py'))} "
             f"--vault {shlex.quote(str(VAULT_ROOT))} build"
         )
         log("  Until rebuilt, fall back to the standard vault query/text-search path.")
@@ -387,6 +416,7 @@ def main(argv=None):
             c["rerank_score"] = c["bm25_score"]
             c["rerank_source"] = "skipped"
     elif not candidates:
+        refuse_unneeded_plan(args.plan)
         final = []
         strategy = "bm25+noop-rerank:no-current-candidates"
     else:
@@ -394,6 +424,7 @@ def main(argv=None):
             args.query, candidates, top_k=len(candidates),
             allow_remote=args.allow_remote_ollama,
             model=selected_model,
+            plan_id=args.plan,
         )
         # Derive strategy from first candidate's rerank_source
         first_src = (final[0].get("rerank_source") if final else "unknown")

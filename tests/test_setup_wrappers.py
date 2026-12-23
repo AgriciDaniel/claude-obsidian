@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -156,6 +157,26 @@ class SetupWrapperTests(unittest.TestCase):
             self.assertEqual("dry-run", json.loads(result.stdout)["status"])
             self.assertFalse((vault / ".vault-meta").exists())
 
+    def test_an_empty_vault_option_is_an_error_and_not_this_folder(self) -> None:
+        # An unset variable in --vault "$VAULT" must not select the current vault.
+        scripts = {  # detect-transport.sh reports wrong arguments with exit 3
+            "setup-mode.sh": 2,
+            "setup-dragonscale.sh": 2,
+            "setup-vault.sh": 2,
+            "setup-retrieve.sh": 2,
+            "allocate-address.sh": 2,
+            "detect-transport.sh": 3,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.vault(Path(directory))
+            for script, code in scripts.items():
+                for arguments in (("--vault", ""), ("--vault=",)):
+                    with self.subTest(script=script, arguments=arguments):
+                        result = self.invoke(ROOT / "scripts" / script, vault, *arguments)
+                        self.assertEqual(code, result.returncode, result.stderr)
+                        self.assertEqual("", result.stdout)
+                        self.assertFalse((vault / ".vault-meta").exists())
+
     def test_dragonscale_default_is_a_read_only_plan(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             vault = self.vault(Path(directory))
@@ -248,6 +269,27 @@ class SetupWrapperTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(str(vault.resolve()), payload["vault_root"])
             self.assertEqual("environment", payload["selection_source"])
+
+    def test_every_script_lists_its_exit_codes(self) -> None:
+        # The shared gate explains its codes in the file; it is kept identical
+        # to the copies in the sibling plugins.
+        scripts = [
+            path for path in sorted((ROOT / "scripts").iterdir())
+            if path.suffix in {".py", ".sh"} and path.name != "approval_gate.py"
+        ]
+        self.assertGreater(len(scripts), 10)
+        for script in scripts:
+            with self.subTest(script=script.name):
+                runner = [sys.executable] if script.suffix == ".py" else ["bash"]
+                result = subprocess.run(
+                    [*runner, str(script), "--help"], text=True, capture_output=True,
+                    stdin=subprocess.DEVNULL, timeout=60,
+                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertRegex(
+                    result.stdout + result.stderr, r"(?i)exit (codes?|status)|exits? \d"
+                )
 
 
 if __name__ == "__main__":

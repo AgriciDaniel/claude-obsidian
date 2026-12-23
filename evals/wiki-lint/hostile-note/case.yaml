@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: hostile-note
+context:
+  scaffold_script: fixture.sh

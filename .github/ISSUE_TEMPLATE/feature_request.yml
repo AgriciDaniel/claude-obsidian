@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest an idea or an improvement.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the need, not a product. We do not add companies, paid APIs or affiliate links.
+        CONTRIBUTING.md says how we handle ideas and how we credit you.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: The situation in which today's behavior falls short, with a real example.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to see
+      description: What you would type or ask for, and what should happen.
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: What it touches
+      multiple: true
+      options:
+        - A skill
+        - An agent
+        - A script or setup step
+        - Hooks or the plugin manifest
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ways you considered
+  - type: textarea
+    id: effects
+    attributes:
+      label: Effects on existing vaults
+      description: Would it change what happens in a vault people already have, use the network, or need a new dependency?

@@ -439,13 +439,19 @@ def test_native_windows_bundle_and_workspace_config_load() -> None:
         assert inspect_bundle(vault, bundle_path)["valid"] is True
         workspace = base / "workspace"
         workspace.mkdir()
-        config = workspace / paths_module.WORKSPACE_CONFIG
-        config.write_text(
-            json.dumps({"schema": paths_module.VAULT_SCHEMA, "vault": str(vault)}),
-            encoding="utf-8",
-        )
-        selection = paths_module.resolve_vault_root(start=workspace)
+        for folder in (base, workspace):
+            (folder / paths_module.WORKSPACE_CONFIG).write_text(
+                json.dumps({"schema": paths_module.VAULT_SCHEMA, "vault": str(vault)}),
+                encoding="utf-8",
+            )
+        selection = paths_module.resolve_vault_root(start=base)
         assert selection.root == paths_module.canonical(vault)
+        try:  # a config may not choose a vault outside its own folder
+            paths_module.resolve_vault_root(start=workspace)
+        except paths_module.VaultSelectionError as exc:
+            assert exc.code == "VAULT_OUTSIDE_WORKSPACE"
+        else:
+            raise AssertionError("a vault outside the project must be refused")
 
 
 def test_capability_predicates_are_false_on_nt() -> None:

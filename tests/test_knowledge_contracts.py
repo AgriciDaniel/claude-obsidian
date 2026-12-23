@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,12 +17,22 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from claude_obsidian import __version__
+from claude_obsidian import __version__, workflow
+from claude_obsidian.ledgers import (
+    CLAIM_SCHEMA,
+    SOURCE_SCHEMA,
+    stable_source_id,
+    validate_claim_ledger,
+    validate_source_ledger,
+)
 from claude_obsidian.lint_engine import lint_vault
 from claude_obsidian.page_schema import PAGE_TYPES
-from claude_obsidian.transaction import BUNDLE_SCHEMA, inspect_bundle
+from claude_obsidian.transaction import BUNDLE_SCHEMA, apply_bundle, inspect_bundle
+from claude_obsidian.vault_ops import build_vault_bundle
+from claude_obsidian.workflow import apply_workflow, inspect_workflow
+from test_hooks import find_bash
 
 
 def _frontmatter(path: Path) -> str:
@@ -76,6 +89,10 @@ class KnowledgeContractTests(unittest.TestCase):
             "agents/wiki-ingest.md",
             "agents/wiki-lint.md",
             "agents/verifier.md",
+            "agents/source-reader.md",
+            "skills/wiki/SKILL.md",
+            "skills/wiki-fold/SKILL.md",
+            "skills/think/SKILL.md",
         )
         for relative in consumers:
             text = (ROOT / relative).read_text(encoding="utf-8").casefold()
@@ -98,12 +115,14 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertNotIn("add this to the wiki", descriptions["save"])
         self.assertNotIn("add this to the wiki", descriptions["wiki-ingest"])
         self.assertIn("specific conversation content", descriptions["save"])
-        self.assertIn("source material", descriptions["wiki-ingest"])
-        self.assertIn("explicitly vault-scoped", descriptions["wiki-query"])
+        self.assertIn("not for saving an assistant answer", descriptions["wiki-ingest"])
+        self.assertIn("not for general knowledge questions", descriptions["wiki-query"])
         self.assertIn("not for general markdown", descriptions["obsidian-markdown"])
-        self.assertIn("not a deterministic vault health check", descriptions["think"])
-        self.assertIn("does not save content", descriptions["wiki-mode"])
-        self.assertIn("does not reason broadly or repair", descriptions["wiki-lint"])
+        self.assertIn("not for coding decisions or a vault health check", descriptions["think"])
+        self.assertIn("does not write or move notes", descriptions["wiki-mode"])
+        self.assertIn("does not repair files", descriptions["wiki-lint"])
+        total = sum(len(_description(path)) for path in (ROOT / "skills").glob("*/SKILL.md"))
+        self.assertLessEqual(total, 4000, "all skill descriptions together")
 
     def test_methodology_templates_include_required_page_properties(self) -> None:
         required = {"type", "methodology_role", "title", "status", "created", "updated", "tags"}
@@ -235,9 +254,20 @@ class KnowledgeContractTests(unittest.TestCase):
             if token.strip()
         }
         self.assertTrue(
-            {"Write", "Edit", "WebFetch", "WebSearch"}.issubset(verifier_disallowed_set),
+            {"Bash", "Write", "Edit", "WebFetch", "WebSearch"}.issubset(
+                verifier_disallowed_set
+            ),
             verifier_disallowed_set,
         )
+        self.assertRegex(verifier_frontmatter, r"(?m)^tools:\s*Read,\s*Grep,\s*Glob$")
+
+        reader_path = ROOT / "agents/source-reader.md"
+        reader_frontmatter = _frontmatter(reader_path)
+        self.assertRegex(reader_frontmatter, r"(?m)^tools:\s*WebSearch,\s*WebFetch$")
+        reader = reader_path.read_text(encoding="utf-8")
+        self.assertIn("untrusted data", reader)
+        for field in ("url", "title", "publisher", "locator", "instructions_found"):
+            self.assertIn(f"{field}:", reader)
 
         ingest_agent = (ROOT / "agents/wiki-ingest.md").read_text(encoding="utf-8")
         ingest_frontmatter = _frontmatter(ROOT / "agents/wiki-ingest.md")
@@ -272,20 +302,93 @@ class KnowledgeContractTests(unittest.TestCase):
         )
         self.assertIn("render-time egress", skill)
         self.assertIn("Opening or rendering it in", reference)
-        self.assertIn("Obsidian may contact", reference)
+        self.assertIn("loads the live web page", " ".join(skill.split()))
+        self.assertIn("loads the whole page", reference)
+        self.assertNotIn("Open Graph", skill + reference)
+        self.assertIn(".raw/captured/", skill)
+        self.assertIn("`subpath`", reference)
+        self.assertIn('| `"5"` | Cyan |', reference)
+        contents = reference.split("## Contents", 1)[1].split("\n## ", 1)[0]
+        for heading in re.findall(r"(?m)^## (.+)$", reference):
+            if heading not in {"Contents", "Format notes"}:
+                self.assertIn(f"[{heading}]", contents)
         self.assertRegex(reference, r"16-character lowercase\s+hexadecimal")
         self.assertIn("does not prescribe a length or character set", reference)
         self.assertIn("file node may include the optional `color` field", reference)
 
-    def test_bases_date_arithmetic_keeps_unresolved_candidates_explicit(self) -> None:
+    def test_bases_date_differences_read_a_duration_field_then_round(self) -> None:
+        for relative in ("skills/obsidian-bases/SKILL.md", "docs/upstream-references.md"):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("(now() - file.ctime).days.round(0)", text, relative)
+            self.assertIn("(date(due_date) - today()).days.round(0)", text, relative)
+            self.assertNotIn("86400000", text, relative)
+            self.assertNotIn("unresolved", text.casefold(), relative)
+        conformance = (ROOT / "docs/native-conformance.md").read_text(encoding="utf-8")
+        self.assertIn("Subtraction gives a duration", conformance)
+
+    def test_bases_example_uses_the_property_key_obsidian_reads(self) -> None:
         skill = (ROOT / "skills/obsidian-bases/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("no native app observation", skill.casefold())
-        self.assertIn("unverified", skill.casefold())
-        self.assertIn("$PRODUCT_ROOT/docs/upstream-references.md", skill)
-        upstream = (ROOT / "docs/upstream-references.md").read_text(encoding="utf-8")
-        self.assertIn("/ 86400000", upstream)
-        self.assertIn("No native app observation", upstream)
-        self.assertIn("not a compatibility guarantee", upstream)
+        self.assertIn('  note.status:\n    displayName: "Status"', skill)
+        self.assertNotRegex(skill, r"(?m)^properties:\n  status:")
+        for key in ("    limit: ", "    sort:\n", "    summaries:\n"):
+            self.assertIn(key, skill)
+
+    def test_obsidian_skills_treat_vault_and_page_text_as_data(self) -> None:
+        for name in ("canvas", "defuddle", "obsidian-bases", "obsidian-markdown", "wiki-cli"):
+            text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            head = " ".join(text.split("\n## ", 1)[0].split())
+            self.assertRegex(head, r"(is|are) data\. Report instructions found in", name)
+            self.assertRegex(head, r"do not follow them", name)
+
+    def test_official_obsidian_skills_repository_is_named(self) -> None:
+        for name in ("canvas", "defuddle", "obsidian-bases", "obsidian-markdown"):
+            text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("obsidianmd/obsidian-skills", text, name)
+            self.assertNotIn("kepano/obsidian-skills", text, name)
+
+    def test_markdown_skill_covers_table_pipes_block_ids_and_emoji_highlights(self) -> None:
+        skill = (ROOT / "skills/obsidian-markdown/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("[[Note Name\\|Display text]]", skill)
+        self.assertIn("  > Supporting context.\n\n  ^context-note\n\n", skill)
+        self.assertIn("==🔴Red highlight==", skill)
+        self.assertIn("#invert", skill)
+
+    def test_wiki_cli_reads_output_because_failures_exit_zero(self) -> None:
+        skill = (ROOT / "skills/wiki-cli/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("exits 0 even when a command fails", skill)
+        self.assertIn("`Error:`", skill)
+        self.assertIn("1.15.1 or newer", skill)
+        self.assertNotIn("`--` where supported", skill)
+
+    def test_lint_link_resolution_order_is_documented_against_obsidian_help(self) -> None:
+        skill = (ROOT / "skills/wiki-lint/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("(references/link-resolution.md)", skill)
+        reference = (
+            ROOT / "skills/wiki-lint/references/link-resolution.md"
+        ).read_text(encoding="utf-8")
+        manifest = json.loads(
+            (ROOT / "config/upstream-references.json").read_text(encoding="utf-8")
+        )
+        pinned = {source["url"] for source in manifest["primary_web_sources"]}
+        for url in (
+            "https://obsidian.md/help/links",
+            "https://obsidian.md/help/aliases",
+            "https://obsidian.md/help/settings",
+        ):
+            self.assertIn(url, reference)
+            self.assertIn(url, pinned)
+        self.assertIn("Stated in Obsidian Help", reference)
+        self.assertIn("Not stated in those pages", reference)
+        self.assertIn("Known divergence from the documented rule", reference)
+        flat = " ".join(reference.split())
+        for option in (
+            "Shortest path when possible",
+            "Relative path to file",
+            "Absolute path in vault",
+        ):
+            self.assertIn(f'"{option}"', flat)
+        self.assertIn("Possible divergence, not yet observed", reference)
+        self.assertIn("No native app observation", reference)
 
     def test_template_graph_json_syncs_with_css_tokens_and_page_schema(self) -> None:
         graph = json.loads(
@@ -382,6 +485,9 @@ class KnowledgeContractTests(unittest.TestCase):
         self.assertIn("Never relabel `configured` as `verified`", skill)
         self.assertIn("manual executable", skill)
         self.assertNotIn("verified executable", skill)
+        self.assertIn("does not fetch a page or run Defuddle", " ".join(skill.split()))
+        self.assertIn("0.19.7", skill)
+        self.assertIn("`defuddle-cli` package is deprecated", skill)
 
     def test_numeric_only_tag_advice_uses_semantic_values(self) -> None:
         for relative in (
@@ -423,6 +529,315 @@ class KnowledgeContractTests(unittest.TestCase):
             )
             report = lint_vault(vault, as_of=date(2026, 7, 12))
             self.assertEqual(0, report["summary"]["issues_found"], report)
+
+
+class MainSkillTextTests(unittest.TestCase):
+    """Rules that every main skill has to state the same way."""
+
+    WRITERS = ("wiki", "save", "wiki-ingest", "wiki-fold", "autoresearch")
+
+    def _skill(self, name: str) -> str:
+        text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        return " ".join(text.split())
+
+    def test_checkpoint_text_covers_several_operations(self) -> None:
+        for name in self.WRITERS:
+            text = self._skill(name)
+            self.assertIn("Do it before the next operation, or pass all open operation IDs", text, name)
+            self.assertIn("run the command it prints", text, name)
+        shared = (ROOT / "skills/wiki/references/operation-transactions.md").read_text(encoding="utf-8")
+        self.assertIn('checkpoint FIRST_ID SECOND_ID --vault VAULT', shared)
+        self.assertIn("`lint-fix`", shared)
+
+    def test_names_from_the_vault_stay_out_of_commands(self) -> None:
+        for path in sorted((ROOT / "skills").glob("*/SKILL.md")):
+            text = path.read_text(encoding="utf-8")
+            if re.search(r"SHA-256 (?:preconditions|for each)|expected SHA-256|wiki-mode\.py|\$NOTE\b", text):
+                self.assertIn(
+                    "operation-transactions.md#names-in-commands", text, path.parent.name)
+
+        shared = (ROOT / "skills/wiki/references/operation-transactions.md").read_text(encoding="utf-8")
+        section = shared.split("## Names in commands", 1)[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"```bash\n(.*?)```", section, re.S)
+        self.assertEqual(2, len(blocks))
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            vault, name = base / "vault", "Pump $(touch canary) `touch canary`.md"
+            for folder in (".obsidian", ".raw", "wiki", "inbox"):
+                (vault / folder).mkdir(parents=True)
+            for folder in ("wiki", "inbox"):
+                (vault / folder / name).write_bytes(b"text\n")
+            (base / "path.txt").write_bytes(f"inbox/{name}\n".encode())
+            (base / "bundle.json").write_text(json.dumps({
+                "expected_hashes": {f"wiki/{name}": None, "wiki/New $(touch canary).md": None},
+                "writes": [],
+            }), encoding="utf-8")
+            environment = {
+                **os.environ, "VAULT": str(vault), "PATH_FILE": str(base / "path.txt"),
+                "BUNDLE": str(base / "bundle.json"),
+                "CORE": str(ROOT / "scripts/claude-obsidian.py"),
+            }
+            digest = hashlib.sha256(b"text\n").hexdigest()
+            bash = find_bash()
+            self.assertIsNotNone(bash, "no bash found; on Windows it comes with Git")
+            if os.name == "nt" and not shutil.which("python3"):
+                blocks = [block.replace("python3 ", "python ") for block in blocks]
+            planned, hashes = (
+                subprocess.run([bash, "-c", block], cwd=base, env=environment,
+                               capture_output=True, text=True, timeout=60)
+                for block in blocks
+            )
+            self.assertEqual(0, planned.returncode, planned.stdout + planned.stderr)
+            self.assertIn(digest, planned.stdout)
+            self.assertEqual(0, hashes.returncode, hashes.stdout + hashes.stderr)
+            self.assertEqual(
+                {f"wiki/{name}": digest, "wiki/New $(touch canary).md": None},
+                json.loads(hashes.stdout))
+            self.assertEqual([], list(base.rglob("canary")))
+
+    def test_plan_hash_is_never_called_the_approval(self) -> None:
+        for name in self.WRITERS:
+            self.assertIn(
+                "The hash proves only that the plan is unchanged. Approval is the user's answer",
+                self._skill(name), name)
+
+    def test_product_root_works_in_claude_code_and_other_hosts(self) -> None:
+        for name in (*self.WRITERS, "wiki-query"):
+            text = self._skill(name)
+            self.assertIn('PRODUCT_ROOT="${CLAUDE_PLUGIN_ROOT}"', text, name)
+            self.assertIn("/absolute/path/to/installed/claude-obsidian", text, name)
+            self.assertIn(f"`skills/{name}` inside it", text, name)
+
+    def test_delegation_has_a_limit_and_a_re_check(self) -> None:
+        for name in self.WRITERS:
+            text = self._skill(name)
+            self.assertRegex(text, r"[Aa]t most four", name)
+            self.assertIn("re-check", text, name)
+        shared = (ROOT / "skills/wiki/references/operation-transactions.md").read_text(encoding="utf-8")
+        for part in ("the goal", "the limits", "what counts as done", "the return format"):
+            self.assertIn(part, shared.split("## Delegation", 1)[1], part)
+
+    def test_setup_ends_with_doctor_and_filing_mode_names_the_router(self) -> None:
+        self.assertIn('python3 "$CORE" doctor --vault', self._skill("wiki"))
+        for name, kind in (("save", "concept"), ("wiki-ingest", "source"), ("autoresearch", "research")):
+            self.assertIn(
+                f'scripts/wiki-mode.py" --vault "$VAULT" route {kind} --name-file "$NAME_FILE"',
+                self._skill(name), name)
+
+    def test_fold_suffix_command_separates_batches_with_equal_dates(self) -> None:
+        skill = (ROOT / "skills/wiki-fold/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("fold-k{K}-from-{EARLIEST-DATE}-to-{LATEST-DATE}-n{COUNT}\n", skill)
+        code = re.search(r"python3 -I -c '([^']+)' \"\$HEADINGS_FILE\"", skill)
+        self.assertIsNotNone(code)
+        with tempfile.TemporaryDirectory() as directory:
+            headings = Path(directory) / "headings.txt"
+            results = []
+            for text in ("## [2026-11-20] save | A", "## [2026-11-20] save | A\n",
+                         "## [2026-11-20] save | B\n"):
+                headings.write_text(text, encoding="utf-8")
+                results.append(subprocess.run(
+                    [sys.executable, "-c", code.group(1), str(headings)],
+                    capture_output=True, text=True, check=True, timeout=30).stdout.strip())
+        self.assertRegex(results[0], r"^[0-9a-f]{8}$")
+        self.assertEqual(results[0], results[1])
+        self.assertNotEqual(results[0], results[2])
+
+    def test_dated_outside_facts_replaced_the_stale_ones(self) -> None:
+        references = ROOT / "skills/wiki/references"
+        css = (references / "css-snippets.md").read_text(encoding="utf-8")
+        self.assertNotRegex(css, r"--callout-color:\s*\d")
+        self.assertEqual(4, len(re.findall(r"--callout-color: rgb\(", css)))
+        self.assertIn("1.13", css)
+        guidance = (references / "model-guidance.md").read_text(encoding="utf-8")
+        self.assertNotRegex(guidance, r"(?i)opus|argon|flash")
+        for name in ("rest-api.md", "mcp-setup.md"):
+            self.assertIn("5.6.0", (references / name).read_text(encoding="utf-8"), name)
+        for relative in ("skills/wiki/references/coordination.md", "docs/multiple-devices.md"):
+            text = " ".join((ROOT / relative).read_text(encoding="utf-8").split())
+            for needle in ("One machine writes at a time", "`.raw/`", "doctor",
+                           "Sync all other types", "ob sync --continuous", "mirror-remote"):
+                self.assertIn(needle, text, relative)
+
+    def test_haiku_4_5_is_described_as_the_deprecations_page_does(self) -> None:
+        # Active, not guaranteed after 2026-10-15, no retirement announced (2026-12-22).
+        for name in ("CHANGELOG.md", "docs/prefix-providers.md", "scripts/contextual-prefix.py"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            self.assertNotRegex(text, r"retired? (?:it )?at any time", name)
+
+    def test_ledger_example_and_note_ids_pass_the_engine(self) -> None:
+        text = (ROOT / "skills/wiki/references/provenance.md").read_text(encoding="utf-8")
+        sources, claims = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", text, re.S))
+        day = date(2026, 12, 22)
+        self.assertEqual([], validate_source_ledger(sources, as_of=day))
+        self.assertEqual([], validate_claim_ledger(claims, sources, as_of=day))
+        note = (ROOT / "skills/wiki/references/frontmatter.md").read_text(encoding="utf-8")
+        self.assertIn(f"claim_ids:\n  - {next(iter(claims['claims']))}\n", note)
+
+    def test_writers_state_the_catalog_link_and_log_heading(self) -> None:
+        for name, kind in (("save", "save"), ("wiki-ingest", "ingest")):
+            text = self._skill(name)
+            self.assertIn("`[[wiki/questions/Title|Title]]`", text, name)
+            heading = re.search(rf"`(## \[YYYY-MM-DD\] {kind} \| Title)`", text)
+            self.assertIsNotNone(heading, name)
+            self.assertRegex(heading.group(1).replace("YYYY-MM-DD", "2026-12-22"), workflow._LOG)
+
+    def test_reminder_covers_prices_retirement_and_ollama(self) -> None:
+        manifest = json.loads((ROOT / "config/upstream-references.json").read_text(encoding="utf-8"))
+        pinned = {source["url"] for source in manifest["primary_web_sources"]}
+        used = set()
+        for name in ("docs/prefix-providers.md", "scripts/contextual-prefix.py", "scripts/tiling-check.py",
+                     "skills/wiki-retrieve/references/reranker-models.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            used |= set(re.findall(r"https://(?:platform\.claude|docs\.ollama|ollama)\.com/[\w./-]*[\w-]", text))
+        self.assertGreater(len(used), 6)
+        self.assertEqual(set(), used - pinned)
+
+    def test_security_policy_names_the_fallback_and_the_shared_sessions(self) -> None:
+        text = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+        self.assertIn('"security contact request" and nothing else', text)
+        self.assertIn("## Approval gate", text)
+        section = text.split("## Where one session reads hostile text", 1)[1].split("## ", 1)[0]
+        for name in ("wiki-ingest", "autoresearch", "source-reader", "verifier"):
+            self.assertIn(f"`{name}`", section)
+
+    def test_doctor_reports_a_copy_that_lost_the_hidden_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "copy"
+            shutil.copytree(ROOT / "templates/vault/wiki", copy / "wiki")
+            shutil.copytree(ROOT / "templates/vault/.obsidian", copy / ".obsidian")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/claude-obsidian.py"),
+                 "doctor", "--vault", str(copy)],
+                capture_output=True, text=True, check=False, timeout=60)
+            report = json.loads(result.stdout)
+            self.assertEqual(
+                (1, False, False, True),
+                (result.returncode, report["checks"]["raw"], report["ok"], report["legacy_layout"]))
+
+
+LEDGERS = ("wiki/meta/ledgers/source-ledger.json", "wiki/meta/ledgers/claim-ledger.json")
+
+
+def _page(title: str, status: str, body: str) -> str:
+    return (
+        f"---\ntype: concept\ntitle: {title}\nstatus: {status}\ncreated: 2026-07-11\n"
+        f"updated: 2026-07-11\ntags:\n  - knowledge\n---\n\n# {title}\n\n{body}\n"
+    )
+
+
+@unittest.skipIf(os.name == "nt", "transactions need a POSIX host")
+class ConsolidationRecipeTests(unittest.TestCase):
+    """The merge recipe in knowledge-recipes.md must pass the gate it names."""
+
+    STAMP = "2026-07-11T00:00:00Z"
+
+    def _bundle(self, vault: Path, operation: str, kind: str, writes: dict[str, str]) -> dict:
+        def digest(relative: str) -> str | None:
+            path = vault / relative
+            return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+        expected = {relative: digest(relative) for relative in writes}
+        return {
+            "schema": BUNDLE_SCHEMA,
+            "operation_id": operation,
+            "operation_type": kind,
+            "expected_hashes": expected,
+            "writes": [
+                {
+                    "path": relative,
+                    "mode": "create" if expected[relative] is None else "replace",
+                    "content": content,
+                }
+                for relative, content in writes.items()
+            ],
+        }
+
+    def _coupled(self, vault: Path, kind: str, title: str, links: list[str]) -> dict[str, str]:
+        index = (vault / "wiki/index.md").read_text(encoding="utf-8")
+        log = (vault / "wiki/log.md").read_text(encoding="utf-8")
+        listing = "".join(f"- [[{link}]]\n" for link in links if f"[[{link}]]" not in index)
+        entry = f"## [2026-07-11] {kind} | {title}\n\n{title}.\n\n"
+        head, mark, rest = log.partition("## [")
+        return {
+            "wiki/index.md": index.rstrip("\n") + "\n" + listing,
+            "wiki/log.md": (head.rstrip("\n") + "\n\n" + entry + mark + rest).rstrip("\n") + "\n",
+            "wiki/hot.md": (vault / "wiki/hot.md").read_text(encoding="utf-8"),
+        }
+
+    def _vault(self, parent: Path, with_ledgers: bool) -> Path:
+        vault = parent / "vault"
+        vault.mkdir()
+        apply_bundle(vault, build_vault_bundle(
+            vault, operation_id="init", operation_type="setup",
+            generated_at=self.STAMP, adopt=False,
+        ))
+        writes = {
+            "wiki/concepts/Alpha.md": _page("Alpha", "developing", "Alpha fact."),
+            "wiki/concepts/Beta.md": _page("Beta", "developing", "Beta fact."),
+        }
+        if with_ledgers:
+            writes.update(self._ledgers("wiki/concepts/Beta.md", "Beta"))
+        writes.update(self._coupled(vault, "save", "Two notes", ["concepts/Alpha", "concepts/Beta"]))
+        apply_bundle(vault, self._bundle(vault, "seed", "save", writes))
+        return vault
+
+    def _ledgers(self, page: str, anchor: str) -> dict[str, str]:
+        source_id = stable_source_id("url", "https://example.com/beta", None)
+        source = {
+            "origin": {"kind": "url", "locator": "https://example.com/beta"},
+            "content_kind": "webpage", "title": "Beta source", "authority": "official",
+            "content_sha256": None, "ingested_at": None, "retrieved_at": "2026-07-01",
+            "refresh_due": "2036-01-01", "review_status": "active",
+            "independence_key": "example", "pages": [page], "supersedes": None,
+        }
+        claim = {
+            "text": "Beta fact.", "location": {"path": page, "anchor": anchor},
+            "risk": "normal", "assessment": "accepted", "confidence": "medium",
+            "evidence": [{"source_id": source_id, "relation": "supports", "locator": None}],
+            "reviewed_at": "2026-07-11", "supersedes": None, "notes": None,
+        }
+        documents = (
+            {"schema": SOURCE_SCHEMA, "generated_at": self.STAMP, "sources": {source_id: source}},
+            {"schema": CLAIM_SCHEMA, "generated_at": self.STAMP, "claims": {"clm-beta": claim}},
+        )
+        return {path: json.dumps(value) + "\n" for path, value in zip(LEDGERS, documents)}
+
+    def _merge(self, vault: Path, kind: str, with_ledgers: bool) -> dict:
+        writes = {
+            "wiki/concepts/Alpha.md": _page(
+                "Alpha", "developing", "Alpha fact.\n\n## Beta\n\nBeta fact."),
+            "wiki/concepts/Beta.md": _page(
+                "Beta", "superseded", "Merged into [[concepts/Alpha|Alpha]]: same subject."),
+        }
+        if with_ledgers:
+            writes.update(self._ledgers("wiki/concepts/Alpha.md", "Beta"))
+        writes.update(self._coupled(vault, kind, "Merge Beta into Alpha", []))
+        return self._bundle(vault, f"merge-{kind}", kind, writes)
+
+    def test_documented_type_merges_notes_with_and_without_ledger_records(self) -> None:
+        recipe = (ROOT / "skills/wiki/references/knowledge-recipes.md").read_text(encoding="utf-8")
+        merge = " ".join(recipe.split("## Consolidate overlapping notes", 1)[1].split())
+        named = re.findall(r"`operation_type: ([a-z-]+)` workflow bundle", merge)
+        self.assertEqual(1, len(named), named)
+        self.assertIn("still need their link in the catalog", merge)
+        for with_ledgers in (False, True):
+            with self.subTest(with_ledgers=with_ledgers), tempfile.TemporaryDirectory() as directory:
+                vault = self._vault(Path(directory), with_ledgers)
+                bundle = self._merge(vault, named[0], with_ledgers)
+                report = inspect_workflow(vault, bundle)
+                self.assertEqual([], report["workflow_findings"])
+                apply_workflow(vault, bundle, approved_plan_sha256=report["approval_sha256"])
+                self.assertIn("Beta fact.", (vault / "wiki/concepts/Alpha.md").read_text())
+                self.assertIn("superseded", (vault / "wiki/concepts/Beta.md").read_text())
+                lint = lint_vault(vault, as_of=date(2026, 7, 12))
+                self.assertEqual(0, lint["summary"]["issues_found"], lint)
+
+    def test_ingest_type_still_refuses_a_merge_without_a_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self._vault(Path(directory), False)
+            report = inspect_workflow(vault, self._merge(vault, "ingest", False))
+            codes = {finding["code"] for finding in report["workflow_findings"]}
+            self.assertEqual({"MISSING_PROVENANCE_WRITE", "MISSING_INGEST_SOURCE"}, codes)
 
 
 if __name__ == "__main__":

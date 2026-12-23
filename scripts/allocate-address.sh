@@ -10,6 +10,9 @@
 #   scripts/allocate-address.sh [--vault PATH] [--peek]
 #
 # Legacy `allocate` and `--rebuild` modes fail closed with migration guidance.
+#
+# Exit codes: 0 done, 2 wrong arguments, a retired mode or no usable vault,
+# 3 the stored counter is damaged.
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -21,15 +24,18 @@ MODE="peek"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --vault)
-      [ "$#" -ge 2 ] || { echo "ERR: --vault requires a path" >&2; exit 2; }
+      { [ "$#" -ge 2 ] && [ -n "$2" ]; } || { echo "ERR: --vault requires a path" >&2; exit 2; }
       EXPLICIT_VAULT="$2"
       shift
       ;;
-    --vault=*) EXPLICIT_VAULT="${1#--vault=}" ;;
+    --vault=*)
+      EXPLICIT_VAULT="${1#--vault=}"
+      [ -n "$EXPLICIT_VAULT" ] || { echo "ERR: --vault requires a path" >&2; exit 2; }
+      ;;
     --peek) MODE="peek" ;;
     allocate|--rebuild) MODE="disabled" ;;
     -h|--help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "ERR: unknown argument: $1" >&2; exit 2 ;;
@@ -42,11 +48,14 @@ if [ "$MODE" = "disabled" ]; then
   exit 2
 fi
 
-PYTHONPATH="$PLUGIN_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 - "$EXPLICIT_VAULT" "$PLUGIN_ROOT" <<'PY'
+# -I keeps modules of the current folder out: a cloned project may hold a json.py.
+# It ignores the PYTHON* variables too, so -B and the path are set here.
+python3 -I -B - "$EXPLICIT_VAULT" "$PLUGIN_ROOT" <<'PY'
 import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, sys.argv[2])
 from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
 from claude_obsidian.transaction import TransactionError, read_vault_regular
 

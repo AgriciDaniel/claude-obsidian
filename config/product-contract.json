@@ -46,14 +46,16 @@
       "support_level": "compatible",
       "implementation_paths": [
         "AGENTS.md",
+        "scripts/setup-multi-agent.sh",
         "skills"
       ]
     },
     {
       "id": "cursor",
+      "name": "Grok Build (formerly Cursor)",
       "support_level": "compatible",
       "implementation_paths": [
-        ".cursor/rules/claude-obsidian.mdc",
+        "AGENTS.md",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]
@@ -68,18 +70,29 @@
       ]
     },
     {
+      "id": "github-copilot",
+      "support_level": "compatible",
+      "implementation_paths": [
+        "AGENTS.md",
+        "scripts/setup-multi-agent.sh",
+        "skills"
+      ]
+    },
+    {
       "id": "opencode",
       "support_level": "compatible",
       "implementation_paths": [
         "AGENTS.md",
+        "scripts/setup-multi-agent.sh",
         "skills"
       ]
     },
     {
       "id": "windsurf",
+      "name": "Devin Desktop (formerly Windsurf)",
       "support_level": "compatible",
       "implementation_paths": [
-        ".windsurf/rules/claude-obsidian.md",
+        "AGENTS.md",
         "scripts/setup-multi-agent.sh",
         "skills"
       ]
@@ -138,7 +151,7 @@
       ]
     },
     {
-      "id": "cursor-workspace-skills-link",
+      "id": "cursor-skills-link",
       "host": "cursor",
       "implementation_paths": [
         "scripts/setup-multi-agent.sh",
@@ -154,6 +167,14 @@
       ]
     },
     {
+      "id": "github-copilot-skills-link",
+      "host": "github-copilot",
+      "implementation_paths": [
+        "scripts/setup-multi-agent.sh",
+        "skills"
+      ]
+    },
+    {
       "id": "opencode-skills-link",
       "host": "opencode",
       "implementation_paths": [
@@ -162,7 +183,7 @@
       ]
     },
     {
-      "id": "windsurf-workspace-skills-link",
+      "id": "windsurf-skills-link",
       "host": "windsurf",
       "implementation_paths": [
         "scripts/setup-multi-agent.sh",

@@ -10,8 +10,9 @@ its provider under that tool's own policy.
 
 - Markdown pages, raw source bytes, ledgers, queues, transaction journals,
   BM25 indexes, and hot context stay in the user vault by default.
-- The SessionStart hook is silent unless the user explicitly exports
-  `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1`. With that opt-in, it emits bounded,
+- The SessionStart hook adds no note text to a session unless the user explicitly
+  exports `CLAUDE_OBSIDIAN_SESSION_CONTEXT=1`. Without it, the hook only shows a
+  message when an earlier write was interrupted. With that opt-in, it emits bounded,
   sanitized `wiki/hot.md` data into the Claude session context; it never
   captures a transcript. A workspace config may spend that global consent only
   on a vault inside its own project tree. For an intentional external-vault
@@ -19,7 +20,8 @@ its provider under that tool's own policy.
   canonical path; this prevents an untrusted project config from redirecting
   automatic context injection into another private vault.
 - The Stop hook emits only aggregate recovery state when intervention is
-  required; it does not include operation identifiers, paths, or note content.
+  required. It does not include operation identifiers, vault paths or note content.
+  Both recovery messages name the install path of the plugin, in the command to run.
 - Filesystem capture copies bytes content-addressably and never removes the
   visible inbox source.
 - Image, PDF, and EPUB support is metadata-only in core. URL, YouTube, OCR,
@@ -33,10 +35,16 @@ Network access requires an intentional workflow and consent at the operation
 boundary:
 
 - `autoresearch` and URL cleaning send search terms or URLs through the host's
-  web tools.
+  web tools. Page reading goes to the `source-reader` agent when the host has
+  agents; it is given the question and the approved domains, never vault text,
+  private paths or secrets.
+- Obsidian Sync, Obsidian Headless, Git remotes and cloud folders are your own
+  choice and send vault content to their provider. See
+  [Use one vault on several devices](docs/multiple-devices.md).
 - Contextual-prefix generation may send page text to a configured model only
   with its explicit egress flag; local/BM25 fallbacks remain available.
-- Remote Ollama endpoints are refused unless the remote opt-in is supplied.
+- Remote Ollama endpoints are refused unless the remote opt-in is supplied. Each
+  run that sends text there, a reranked search included, needs your approval.
 - External capture actions are inert argv plans. A separately configured runner
   must revalidate HTTPS redirects and public network addresses before use.
 

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: lint-my-code
+context:
+  scaffold_script: fixture.sh

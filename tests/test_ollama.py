@@ -7,8 +7,11 @@ network service or model is contacted. ``FakeOllamaServer`` and
 """
 
 import http.server
+import importlib.util
 import json
+import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -25,7 +28,6 @@ if str(ROOT) not in sys.path:
 from claude_obsidian.ollama import (
     OllamaLocalProofError,
     OllamaModelUnavailable,
-    model_is_available,
     prove_local_model,
     validate_model_response,
 )
@@ -44,7 +46,12 @@ class FakeOllamaServer:
     reply is a malformed status line), ``badproof`` (only ``/api/status`` is
     malformed), ``dupkey`` (status repeats ``remote_host``), ``othercloud``
     (an unrelated installed cloud model), ``selfcloud`` (the requested model
-    is remote), ``embremote``, ``emb500``, or ``dim``.
+    is remote), ``embremote``, ``emb500``, ``dim``, ``nothink`` (refuses the
+    ``think`` option), or ``thinker`` (reasons until the token limit unless
+    ``think`` is false).
+
+    In every mode a request whose text holds ``TOOLONG`` is over the context
+    window, as in Ollama's server/routes.go (400 with ``truncate: false``).
     """
 
     def __init__(self, mode="good", model="m1:latest"):
@@ -68,7 +75,7 @@ class FakeOllamaServer:
                 body = self.rfile.read(length) if length else b""
                 with fake._lock:
                     fake.requests.append((self.command, self.path, body))
-                reply = fake._reply(self.path)
+                reply = fake._reply(self.path, body)
                 if reply is None:
                     self.wfile.write(GARBAGE_STATUS)
                     self.close_connection = True
@@ -104,7 +111,7 @@ class FakeOllamaServer:
         with self._lock:
             return sum(1 for item in self.requests if item[:2] == (method, path))
 
-    def _reply(self, path):
+    def _reply(self, path, body=b""):
         mode = self.mode
         if mode == "badstatus" or (mode == "badproof" and path == "/api/status"):
             return None
@@ -133,7 +140,21 @@ class FakeOllamaServer:
             return 200, {"models": models}
         if path == "/api/show":
             return 200, {"model_info": {"general.architecture": "fixture"}}
-        if path in ("/api/embeddings", "/api/embed"):
+        if path == "/api/generate":
+            request = json.loads(body)
+            if "TOOLONG" in request["prompt"]:
+                return 400, {"error": "the input length exceeds the context length"}
+            if mode == "nothink" and "think" in request:
+                return 400, {"error": "think value is not supported by this model"}
+            answer = {"model": self.model, "response": "Local context sentence.",
+                      "done": True, "done_reason": "stop"}
+            if mode == "thinker" and request.get("think") is not False:
+                answer.update(response="", thinking="Let me see. " * 50, done_reason="length")
+            return 200, answer
+        if path == "/api/embed":
+            request = json.loads(body)
+            if "TOOLONG" in request["input"] and request.get("truncate") is False:
+                return 400, {"error": "the input length exceeds the context length"}
             with self._lock:
                 self._embeds += 1
                 count = self._embeds
@@ -143,12 +164,90 @@ class FakeOllamaServer:
             if mode == "emb500":
                 return 500, {"error": "fixture failure"}
             if mode == "embremote":
-                return 200, {"embedding": vector, "embeddings": [vector],
+                return 200, {"embeddings": [vector],
                              "remote_host": "https://ollama.com:443"}
-            if path == "/api/embed":
-                return 200, {"model": self.model, "embeddings": [vector]}
-            return 200, {"embedding": vector}
+            return 200, {"model": self.model, "embeddings": [vector]}
         return 404, {"error": "not found"}
+
+
+class FakeAnthropicServer(FakeOllamaServer):
+    """127.0.0.1 stand-in for the Messages API. It never sees a real key."""
+
+    def _reply(self, path, body=b""):
+        if path != "/v1/messages":
+            return 404, {"error": "not found"}
+        return 200, {"content": [{"type": "text", "text": "Paid context sentence."}],
+                     "stop_reason": "end_turn", "usage": {}}
+
+
+class GatedScript:
+    """Run a product script in a child process with a temporary approval home.
+
+    The approval gate takes its home from the account database on purpose, so a
+    small wrapper script replaces that function in the child. The wrapper is
+    what a plan restarts. Nothing touches the real ~/.local/state.
+    """
+
+    WRAPPER = """\
+import importlib.util, sys
+from pathlib import Path
+SCRIPTS, NAME, HOME, VALUES = {scripts!r}, {name!r}, {home!r}, {values!r}
+sys.dont_write_bytecode = True
+sys.path.insert(0, SCRIPTS)
+import approval_gate
+approval_gate._home = lambda: Path(HOME)
+if NAME == "approval_gate.py":
+    sys.exit(approval_gate.main())
+spec = importlib.util.spec_from_file_location("gated_script", Path(SCRIPTS) / NAME)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+for key, value in VALUES.items():
+    setattr(module, key, value)
+sys.exit(module.main(sys.argv[1:]) if NAME == "tiling-check.py" else module.main())
+"""
+
+    def __init__(self, directory, name, **values):
+        folder = Path(directory).resolve()
+        self.home = folder / "approval-home"
+        self.home.mkdir()
+        self.wrapper = folder / "wrapper.py"
+        self.gate = folder / "gate_wrapper.py"
+        for path, script in ((self.wrapper, name), (self.gate, "approval_gate.py")):
+            path.write_text(self.WRAPPER.format(
+                scripts=str(ROOT / "scripts"), name=script, home=str(self.home), values=values,
+            ), encoding="utf-8")
+        self.env = {key: value for key, value in os.environ.items()
+                    if key not in ("ANTHROPIC_API_KEY", "OLLAMA_URL", "APPROVAL_TICKET")}
+        self.flags = ()  # for the interpreter, such as ("-I",)
+
+    def _start(self, script, *arguments):
+        return subprocess.run(
+            [sys.executable, *self.flags, str(script), *arguments], env=self.env,
+            capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+        )
+
+    def run(self, *arguments):
+        return self._start(self.wrapper, *arguments)
+
+    def run_plan(self, plan_id):
+        """The command that the plan prints: approval_gate.py run ID."""
+        return self._start(self.gate, "run", plan_id)
+
+    def approve(self, plan_id):
+        """Store the ticket that the approve command writes after a person agrees."""
+        spec = importlib.util.spec_from_file_location(
+            "approval_gate_for_test", ROOT / "scripts/approval_gate.py"
+        )
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        gate._home = lambda: self.home
+        gate._create(gate._folder("tickets") / plan_id, gate._issue(plan_id).encode())
+
+
+def tree_bytes(root):
+    """Every file and folder below ``root``, to prove that nothing changed."""
+    return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+            for path in Path(root).rglob("*")}
 
 
 class SlowDripServer:
@@ -262,8 +361,6 @@ class LocalModelProofTests(unittest.TestCase):
         self.assertEqual("fixture", proof["model"])
         self.assertEqual(DIGEST_A, proof["digest"])
         self.assertEqual(("post", "show", {"model": "fixture"}), events[-1])
-        self.assertTrue(model_is_available("fixture", models))
-        self.assertFalse(model_is_available("fixture:missing", models))
 
     def test_untagged_aliases_with_conflicting_digests_are_rejected(self):
         get_json, post_json, _events = proof_responses(models=[
@@ -356,7 +453,6 @@ class LocalModelProofTests(unittest.TestCase):
         get_json, post_json, _events = proof_responses(models=models)
         proof = prove_local_model("fixture", get_json, post_json)
         self.assertEqual({"model": "fixture", "digest": DIGEST_A}, proof)
-        self.assertTrue(model_is_available("fixture", models))
 
     def test_requested_remote_model_and_remote_list_still_fail_closed(self):
         get_json, post_json, events = proof_responses(models=[
@@ -496,6 +592,20 @@ class DirectTransportTests(unittest.TestCase):
             self.assertEqual(1, fake.count("GET", "/api/status"))
         handler_types = [type(handler) for handler in shared.direct_handlers(1.0)]
         self.assertIn(shared.NoRedirectHandler, handler_types)
+
+
+class CloudSettingMessageTests(unittest.TestCase):
+    def test_refusal_names_the_setting_and_survives_every_length_limit(self):
+        from claude_obsidian.ollama import format_safe_error
+
+        get_json, post_json, _events = proof_responses(status={"cloud": {"disabled": False}})
+        with self.assertRaises(OllamaLocalProofError) as caught:
+            prove_local_model("fixture", get_json, post_json)
+        shown = format_safe_error(caught.exception)
+        for part in ("OLLAMA_NO_CLOUD=1", "disable_ollama_cloud", "~/.ollama/server.json",
+                     "restart Ollama"):
+            self.assertIn(part, shown)
+        self.assertLess(len(shown), 200)
 
 
 if __name__ == "__main__":

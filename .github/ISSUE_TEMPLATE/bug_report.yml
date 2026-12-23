@@ -1,0 +1,70 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. Please leave out private notes, private paths and keys.
+        For a security problem, follow SECURITY.md in this repository instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, with the exact error text if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you typed or asked for, in order, starting from a new session if possible.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: claude-obsidian version
+      description: Shown by `claude plugin list`, or by `python3 scripts/claude-obsidian.py --version` in the plugin folder.
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Agent and its version
+      description: For example Claude Code with the output of `claude --version`, or Codex, Gemini CLI, Cursor.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: macOS 26, Ubuntu 24.04, Windows 11, Windows 11 with WSL
+    validations:
+      required: true
+  - type: input
+    id: surface
+    attributes:
+      label: Skill, agent or script involved
+      placeholder: /claude-obsidian:wiki-ingest
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or logs
+      description: The `doctor --vault <vault>` output helps most. Replace private paths first.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: What you already tried, related issues, screenshots.

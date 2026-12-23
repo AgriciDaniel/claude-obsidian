@@ -11,7 +11,8 @@ python3 "$CORE" workflow apply "$BUNDLE" --vault "$VAULT" \
   --approved-plan-sha256 "$APPROVAL_SHA256"
 ```
 
-Set `APPROVAL_SHA256` only from the reviewed inspect result. Generic
+Set `APPROVAL_SHA256` only from the reviewed inspect result. The hash proves that
+the plan did not change; the person approves by answering. Generic
 `transaction inspect/apply` remains the storage interface for other authorized
 operations; it does not substitute for this workflow acceptance check.
 

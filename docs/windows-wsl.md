@@ -12,8 +12,15 @@ exists, and how to unstick WSL when it misbehaves.
 | Vault writes (`transaction apply`, `init`, `adopt`, `migrate`, `capture apply`, `mode set`) | Yes | No: refused with `UNSUPPORTED_PLATFORM` |
 | Mutating capture queue commands (`enqueue`, `claim`, `complete`, `fail`, `prune`) | Yes | No: refused with `UNSUPPORTED_PLATFORM`; tracked in [#151](https://github.com/AgriciDaniel/claude-obsidian/issues/151) |
 | Git checkpoints (`checkpoint`) | Yes (WSL, Linux, and macOS) | No |
+| Approving a paid, remote or deleting action | Yes | Paid or remote: yes, see [below](#claude-code-hooks-and-python3-on-windows). Deleting history needs vault writes, so WSL |
 | Bash setup scripts and shell test suites | Yes | No (POSIX-only) |
-| Claude Code hooks (`SessionStart`, `Stop`) | Yes (works out of the box) | Partial: requires `python3` on `PATH`; see [below](#claude-code-hooks-and-python3-on-windows) |
+| Claude Code hooks (`SessionStart`, `Stop`, `PreToolUse`) | Yes (works out of the box) | Partial: requires `python3` on `PATH`; see [below](#claude-code-hooks-and-python3-on-windows) |
+
+On WSL the Obsidian command is `Obsidian.com`. The detector finds it when the
+Windows `PATH` is shared with WSL.
+
+CI runs the read-only parts and the hook commands on Windows. Claude Code itself
+on Windows, and WSL, are untested for this release.
 
 Vaults must live on a filesystem with stable file identity: NTFS is fine, but
 FAT/exFAT volumes (typical USB sticks) and some network shares are refused with
@@ -21,30 +28,41 @@ FAT/exFAT volumes (typical USB sticks) and some network shares are refused with
 
 ## Claude Code hooks and python3 on Windows
 
-`hooks/hooks.json` spawns each hook using the [Claude Code exec-form command
-hook](https://code.claude.com/docs/en/hooks): `"command": "python3"` with an
-`args` array. Claude Code resolves `python3` as an executable on `PATH` and
-spawns it directly; there is no shell, so no `.bat` shim, alias function, or
-shell profile is consulted.
+Each hook in `hooks/hooks.json` is one command string that starts with `python3`.
+On Windows, Claude Code
+[runs such a command](https://code.claude.com/docs/en/hooks) in Git Bash, or in
+PowerShell when Git Bash is not installed. The hooks are written so that both
+read them the same way. The shell looks for `python3` on `PATH`.
 
-WSL and most Linux and macOS Python installs provide a `python3` on `PATH` by
-default, so hooks work there without extra setup. Native Windows commonly does
-not:
+WSL and most Linux and macOS Python installs have a `python3` command, so hooks
+work there without extra setup. On native Windows:
 
-- python.org installer: installs `python.exe`, not `python3.exe`. Either add
-  a `python3.exe` shim earlier on `PATH` than the interpreter, install a
-  distribution that provides `python3.exe`, or run Claude Code from WSL so
-  hooks resolve the WSL `python3`.
-- Microsoft Store Python: the `python3` app execution alias can be a stub
-  that opens the Store instead of running Python. Disable the `python3` app
-  execution alias in Windows Settings, then install Python from python.org
-  or WSL and confirm the real interpreter is on `PATH`.
+- **Use the [Python install manager](https://docs.python.org/3/using/windows.html)**,
+  from python.org or the Microsoft Store. It includes a `python3` command.
+- The older full installer from python.org gives you `python.exe` only. It is
+  deprecated since Python 3.14, and there will be none for Python 3.16.
+- If `python3` opens the Store or is not found, check **Manage app execution
+  aliases** in the Windows Start menu, as the same page describes.
+- Or run Claude Code from WSL.
 
-When `python3` cannot be resolved, Claude Code fails to spawn the hook
-process, so claude-obsidian's own code never runs and cannot emit a
-diagnostic. SessionStart context and Stop recovery warnings are both silently
-absent in that case; the rest of claude-obsidian (skills and the CLI) is
-unaffected, since only the optional hook path depends on `python3`.
+Test it with `python3 --version` in the terminal where you start Claude Code.
+
+Without `python3` the hooks do nothing, and claude-obsidian cannot tell you so.
+
+The approval question works in the Bash tool. In the PowerShell tool the hook refuses
+the run and names the `approve` command for your own terminal window. After that the
+same command works there too.
+
+Without `python3`, or without Git Bash, this happens:
+
+- Without `python3`, the recovery messages and the optional session context are
+  missing.
+- Claude Code does not ask you before a paid or remote action. The action is
+  still refused, because the script checks for your approval itself. Approve it
+  in your own terminal window with the `approve` command that the script prints,
+  using `python` or `py` instead of `python3`.
+
+Skills and the command line do not depend on the hooks.
 
 ## Why writes require WSL
 
@@ -72,7 +90,7 @@ roughly in the order worth trying:
 | WSL worked before and stopped after an update or software change | Do not assume a cause. Update Windows and WSL, then follow Microsoft's WSL troubleshooting flow. |
 | Approval hash from a native dry-run fails inside WSL with `PLAN_CHANGED` | By design: the approval hash binds the reviewing environment's filesystem identity. Run the dry-run review inside WSL when the apply will happen there; a natively produced `approved_plan_sha256` cannot be replayed from WSL. |
 | Writes fail with `UNSAFE_VAULT_IDENTITY` mentioning stable file identity | The vault sits on FAT/exFAT or an unsupported network share. Move it to NTFS, or keep it inside the WSL filesystem. |
-| Empty stray operation directories appear at the vault root on `/mnt/c` with iCloud Drive or cloud sync | WSL2 DrvFs (`/mnt/c`) plus desktop cloud-sync clients (such as iCloud Drive for Windows) can race directory renames and leave empty folders matching `.vault-meta/transactions/<op_id>` ([#181](https://github.com/AgriciDaniel/claude-obsidian/issues/181)). Run `claude-obsidian doctor` to spot `stray_operation_dirs`, verify they are empty before deleting, and move active vaults off `/mnt/c` cloud-synced folders into native WSL storage. |
+| Empty stray operation directories appear at the vault root on `/mnt/c` with iCloud Drive or cloud sync | WSL2 DrvFs (`/mnt/c`) plus desktop cloud-sync clients (such as iCloud Drive for Windows) can race directory renames and leave empty folders matching `.vault-meta/transactions/<op_id>` ([#181](https://github.com/AgriciDaniel/claude-obsidian/issues/181)). Run `python3 scripts/claude-obsidian.py doctor --vault <vault>` in the plugin folder to spot `stray_operation_dirs`, verify they are empty before deleting, and move active vaults off `/mnt/c` cloud-synced folders into native WSL storage. |
 
 WSL troubleshooting checklist:
 

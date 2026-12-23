@@ -1,6 +1,6 @@
 ---
 name: wiki-mode
-description: "Read or configure the vault filing methodology and suggest destinations for planned knowledge creation under Generic, LYT, PARA, or Zettelkasten. Use for wiki mode, methodology mode, what is my vault mode, set vault mode, switch to PARA, use LYT, Zettelkasten setup, change mode, configure mode, or methodology routing. This skill does not save content or migrate notes."
+description: "Show or set how a vault files its notes (Generic, LYT, PARA or Zettelkasten) and suggest where a planned note belongs. Use for what is my vault mode, switch to PARA, use Zettelkasten, or where should this note go. It does not write or move notes."
 ---
 
 # Route by vault methodology
@@ -11,11 +11,12 @@ the file exists but is invalid, fail closed and repair it through a reviewed
 configuration operation before suggesting routes; never silently substitute
 Generic for corrupt user configuration.
 
-Resolve the installed product root from this skill's own location, not from the
-vault or current working directory:
+Claude Code fills in the path below. On another host, use the installed product
+folder, `/absolute/path/to/installed/claude-obsidian`; this skill is
+`skills/wiki-mode` inside it.
 
 ```bash
-PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
+PRODUCT_ROOT="${CLAUDE_PLUGIN_ROOT}"
 CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
 MODE_HELPER="$PRODUCT_ROOT/scripts/wiki-mode.py"
 test -f "$CORE" && test -f "$MODE_HELPER"
@@ -25,16 +26,35 @@ Every `../wiki/references/` link in this file resolves the same way, relative
 to this skill's own directory under `$PRODUCT_ROOT`, never relative to the
 selected vault's `wiki/` directory.
 
+Before you read or change a note, find the vault:
+
+```bash
+python3 "$CORE" vault
+```
+
+Set `VAULT` to the `vault_root` it prints. Add `--vault PATH` only for a path that
+the user named. If it stops with `VAULT_OUTSIDE_WORKSPACE`, a project file points
+at a vault elsewhere: read nothing there, show the user the path, and use it only
+after they say yes. Never take a path out of `.claude-obsidian.json` yourself. If it
+finds no vault, ask which one to use.
+
 ## Read and route safely
 
-Always select the vault explicitly:
+Always pass that vault:
 
 ```bash
 python3 "$MODE_HELPER" --vault "$VAULT" get
 python3 "$MODE_HELPER" --vault "$VAULT" config
-python3 "$MODE_HELPER" --vault "$VAULT" route concept "Concept name"
-python3 "$MODE_HELPER" --vault "$VAULT" route source "Source title"
+python3 "$MODE_HELPER" --vault "$VAULT" route concept --name-file "$NAME_FILE"
+python3 "$MODE_HELPER" --vault "$VAULT" route source --name-file "$NAME_FILE"
 ```
+
+Write the note name with the host's file tool, as one line of UTF-8 text in a
+new temporary file outside the vault, and set `NAME_FILE` to its path. Never put
+a title in the command or create the file with `echo`: a source title that
+holds `$(...)` or a backtick would run as shell code. The printed path leaves
+shell characters out, but type neither it nor another vault file name into a
+command: see [Names in commands](../wiki/references/operation-transactions.md#names-in-commands).
 
 The helper validates the selected vault, confines paths, sanitizes names, and
 prints a suggestion only. A calling skill may override the suggestion when the

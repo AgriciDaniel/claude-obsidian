@@ -200,8 +200,9 @@ python3 scripts/claude-obsidian.py transaction apply <bundle> --vault <vault> \
 ```
 
 Use the inspect result's exact `approval_sha256`. It binds the expanded plan
-to the canonical resolved vault root, so approval for one vault cannot be
-reused against another vault.
+to the canonical resolved vault root, so a hash from one vault does not work for
+another. It proves that the plan did not change. It is not the approval: the
+person approves by answering.
 
 Parallel workers never apply bundles or edit shared pages. They return draft
 packets with evidence, target paths, and expected hashes to one orchestrator.
@@ -248,7 +249,9 @@ are separate transaction proposals.
 - Run `doctor` to verify vault selection.
 - Run `lint` after meaningful operation batches.
 - Run `transaction recover` after an interrupted apply.
-- Use explicit `checkpoint` only when Git history is wanted.
+- Use explicit `checkpoint` only when Git history is wanted. Run it before the
+  next save, or pass all open operation IDs together.
+- Let one machine write at a time; see `docs/multiple-devices.md`.
 - Keep backups independent from transaction journals.
 - Never treat the product repository, plugin cache, a setup-file existence
   check, or an AI statement as proof that a capability is verified.

@@ -6,14 +6,12 @@ does not execute a model, open a network connection, or mutate a vault.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
 import re
 import shutil
 import stat
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Mapping
@@ -853,62 +851,3 @@ def validate_emitted_bundle(
         "workflow_findings": workflow_findings,
         "vault_mutation": False,
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point supporting default frozen cases or a custom --cases FILE."""
-
-    product_root = Path(__file__).resolve().parents[1]
-    parser = argparse.ArgumentParser(
-        description="Build or score offline prompt acceptance packets without provider execution."
-    )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    packet_parser = subparsers.add_parser(
-        "packet", help="Print a packet bound to the current Query and Save sources"
-    )
-    packet_parser.add_argument(
-        "--cases",
-        help="Optional custom claude-obsidian.prompt-cases.v1 JSON file instead of the frozen default fixture",
-    )
-
-    evaluate_parser = subparsers.add_parser(
-        "evaluate", help="Evaluate one supplied response without provider execution"
-    )
-    evaluate_parser.add_argument(
-        "response", help="Strict claude-obsidian.prompt-response.v1 JSON file"
-    )
-    evaluate_parser.add_argument(
-        "--packet",
-        help="Previously generated prompt-packet.v1 JSON; current sources are rechecked",
-    )
-    evaluate_parser.add_argument(
-        "--cases",
-        help="Optional custom claude-obsidian.prompt-cases.v1 JSON file matching the packet",
-    )
-
-    args = parser.parse_args(argv)
-    try:
-        if args.command == "packet":
-            result = generate_packet(product_root, cases_path=args.cases)
-        else:
-            packet = args.packet or generate_packet(
-                product_root, cases_path=args.cases
-            )
-            result = evaluate_response(
-                packet,
-                args.response,
-                product_root=product_root,
-                cases_path=args.cases,
-            )
-    except PromptEvaluationError as exc:
-        print(f"PROMPT_EVALUATION_ERROR: {exc}", file=sys.stderr)
-        return 2
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    if args.command == "evaluate" and not result["summary"]["passed"]:
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

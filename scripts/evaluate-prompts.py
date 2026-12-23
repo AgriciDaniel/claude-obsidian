@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Build or score the frozen offline Query and Save prompt acceptance packet."""
+"""Build or score the frozen offline Query and Save prompt acceptance packet.
+
+Exit codes:
+  0: packet printed, or the response passed
+  1: the evaluated response failed
+  2: usage error, or an invalid packet, case or response file
+"""
 
 from __future__ import annotations
 
@@ -12,6 +18,7 @@ sys.dont_write_bytecode = True
 PRODUCT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PRODUCT_ROOT))
 
+from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.prompt_eval import (
     PromptEvaluationError,
     evaluate_response,
@@ -20,7 +27,10 @@ from claude_obsidian.prompt_eval import (
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    force_utf8_stdio()
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     packet_parser = subparsers.add_parser(

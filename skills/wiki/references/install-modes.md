@@ -1,13 +1,6 @@
 # Supported installation modes
 
-Resolve the installed product root from the invoking skill's own location, not
-from the user-vault working directory:
-
-```bash
-PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
-CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
-test -f "$CORE"
-```
+`$PRODUCT_ROOT` and `$CORE` below are the paths that the invoking skill set.
 
 ## Claude marketplace plugin
 
@@ -54,6 +47,9 @@ python3 "$CORE" adopt /path/to/vault \
   --generated-at <ISO-UTC> --operation-id adopt-reviewed \
   --approved-plan-sha256 <reviewed-sha256> --apply
 ```
+
+Then run `python3 "$CORE" doctor --vault /path/to/vault`. It must exit 0 with
+`"ok": true` and the intended `vault_root`.
 
 Both commands default to dry-run. New user vaults receive no upstream product
 remote.

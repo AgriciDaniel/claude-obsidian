@@ -3,6 +3,19 @@
 Canvas files are JSON with two top-level keys: `nodes` (array) and `edges` (array).
 Obsidian reads and writes them as UTF-8 JSON files with `.canvas` extension.
 
+## Contents
+
+- [Coordinate System](#coordinate-system)
+- [Node Types](#node-types): text, file, group, link
+- [Edges](#edges)
+- [Color Reference](#color-reference)
+- [Image Sizing Guidelines](#image-sizing-guidelines)
+- [Auto-Positioning Pseudocode](#auto-positioning-pseudocode)
+- [Full Example: Two-Zone Canvas](#full-example-two-zone-canvas)
+- [Common Mistakes](#common-mistakes)
+
+## Format notes
+
 This reference aligns with the [JSON Canvas 1.0 open specification](https://jsoncanvas.org/spec/1.0/). All structures support arbitrary additional fields (`[key: string]: any`) for forward compatibility. Obsidian will preserve unknown fields when reading and writing canvas files.
 
 **ID format**: JSON Canvas 1.0 requires each node and edge ID to be a unique
@@ -76,7 +89,11 @@ Renders an image, PDF, markdown note, or other vault file inline.
 ```
 
 - `file`: **vault-relative path** (not absolute, not `~/`).
-- Supported: `.png` `.jpg` `.webp` `.gif` `.pdf` `.md` `.canvas`
+- `subpath` *(optional)*: shows one part of a note. It always starts with `#`:
+  `"#Heading"` or `"#^block-id"`.
+- Works with notes, images, audio, video, PDFs, other canvases and `.base`
+  files. Files in a folder whose name starts with a dot, such as `.raw/`, are
+  not indexed by Obsidian and cannot be shown.
 - For `.md` files: renders as a preview card.
 - For `.pdf` files: renders the first page as preview.
 - Like every generic node, a file node may include the optional `color` field.
@@ -117,7 +134,7 @@ Nodes placed "inside" a group are just positioned within its bounding box.
 
 ### Link node
 
-Renders a web URL as an embedded preview card.
+Embeds a live web page in a card.
 
 ```json
 {
@@ -132,10 +149,10 @@ Renders a web URL as an embedded preview card.
 ```
 
 - `url`: must be a valid `https://` URL.
-- Obsidian fetches the Open Graph preview (title, description, thumbnail).
 - Writing the node itself performs no fetch. Opening or rendering it in
-  Obsidian may contact the URL's host, so disclose that egress first and use a
-  text node when preview fetching is not acceptable.
+  Obsidian loads the whole page, including its scripts, media and third-party
+  requests. Disclose that egress first and use a text node when it is not
+  acceptable.
 
 ---
 
@@ -178,8 +195,11 @@ Most edges represent directed relationships, so the asymmetric defaults (`fromEn
 | `"2"` | Orange | #d09035 | Active work |
 | `"3"` | Yellow / Gold | #d0a023 | WIP, notes |
 | `"4"` | Green / Teal | #448361 | Content, sources |
-| `"5"` | Blue / Cyan | #3ea7d3 | Navigation, info |
+| `"5"` | Cyan | #3ea7d3 | Navigation, info |
 | `"6"` | Purple / Violet | #9063d2 | Title, identity |
+
+The standard names the six colors but leaves the exact shade to the app, so the
+hex values are only a guide.
 
 Omit `color` entirely for the default (no border color, transparent label).
 
@@ -190,7 +210,7 @@ Omit `color` entirely for the default (no border color, transparent label).
 Calculate from actual image dimensions using PIL or `identify`:
 
 ```bash
-python3 -c "from PIL import Image; img=Image.open('path.png'); print(img.width, img.height)"
+python3 -P -c "from PIL import Image; img=Image.open('path.png'); print(img.width, img.height)"
 # or
 identify -format '%w %h' path.png
 ```
@@ -213,7 +233,8 @@ identify -format '%w %h' path.png
 ```
 function place_node(canvas, zone_label, new_w, new_h):
   zone = find group node where label == zone_label
-  padding = 20
+  padding = 20  # inside the zone
+  gap = 40      # between nodes, in both directions
 
   if zone not found:
     max_y = max(n.y + n.height for n in canvas.nodes) + 60
@@ -232,12 +253,12 @@ function place_node(canvas, zone_label, new_w, new_h):
   last_row_y = max(n.y for n in inside)
   last_row = [n for n in inside if n.y == last_row_y]
   rightmost = max(n.x + n.width for n in last_row)
-  next_x = rightmost + 40
+  next_x = rightmost + gap
 
   if next_x + new_w > zone.x + zone.width - padding:
     # Overflow -> new row
     bottom_of_row = max(n.y + n.height for n in inside)
-    return (zone.x + padding, bottom_of_row + padding)
+    return (zone.x + padding, bottom_of_row + gap)
 
   # Same row
   return (next_x, last_row_y)

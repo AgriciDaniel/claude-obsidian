@@ -7,9 +7,11 @@ import json
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,26 +50,293 @@ def test_hook_schema_uses_supported_session_start_shape() -> None:
     assert session[0]["matcher"] == "startup|resume|clear|compact|fork"
     for handler in session[0]["hooks"]:
         assert handler["type"] in {"command", "mcp_tool"}
-        assert handler["command"] == "python3"
-        assert handler["args"][0].startswith("${CLAUDE_PLUGIN_ROOT}/")
         assert handler["timeout"] == 15
+    for handler in [*session[0]["hooks"], *hooks["Stop"][0]["hooks"]]:
+        # Copilot CLI ignores a separate args list next to command (#220), so
+        # the whole call is one string. Without shell characters it reads the
+        # same in sh, Git Bash and PowerShell.
+        assert "args" not in handler
+        assert handler["command"].startswith("python3 -I -c ")
+        assert not set("$`%\\!\n") & set(handler["command"])
+        assert handler["command"].count('"') == 2
     assert hooks["Stop"][0]["hooks"][0]["type"] == "command"
     assert hooks["Stop"][0]["hooks"][0]["timeout"] == 15
     assert "matcher" not in hooks["Stop"][0]
+
+
+def find_bash() -> str | None:
+    """Bash by its path. On Windows the bare name can start the one of WSL in System32."""
+
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    # Git for Windows has several git.exe files at different depths.
+    parents = Path(git).resolve().parents if git else ()
+    return next((str(p / "bin/bash.exe") for p in parents if (p / "bin/bash.exe").is_file()), None)
+
+
+def _hook_shells() -> list[list[str]]:
+    """Every shell a host may use for a one-string hook on this system."""
+
+    if os.name != "nt":
+        found = [["sh", "-c"]]
+        if shutil.which("pwsh"):
+            found.append(["pwsh", "-NoProfile", "-Command"])
+        return found
+    found = []
+    bash = find_bash()
+    if bash:
+        found.append([bash, "-c"])
+    for name in ("powershell", "pwsh"):
+        if shutil.which(name):
+            found.append([name, "-NoProfile", "-Command"])
+    if os.environ.get("CI"):
+        assert len(found) >= 2, f"Windows CI must run Git Bash and PowerShell: {found}"
+    return found
+
+
+def test_approval_hook_never_blocks_unrelated_commands_and_never_lets_a_ticket_in() -> None:
+    config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
+    groups = config["hooks"]["PreToolUse"]
+    assert [group["matcher"] for group in groups] == ["Bash|PowerShell", "Write|Edit|MultiEdit|NotebookEdit"]
+    shells, files = (group["hooks"] for group in groups)
+    assert [handler["if"] for handler in shells] == [
+        "Bash(*approval_gate*)", "Bash(*skill-approvals*)", "Bash(*--plan*)", "Bash(*APPROVAL_TICKET=*)",
+        "PowerShell(*approval_gate*)", "PowerShell(*skill-approvals*)", "PowerShell(*--plan*)",
+        "PowerShell(*APPROVAL_TICKET*)",
+    ]
+    assert len(files) == 1 and "if" not in files[0]  # an "if" compares text and would miss a link
+    for handler in shells + files:
+        # Copilot CLI ignores args, if and onFailure, and denies a tool call
+        # when a PreToolUse hook exits non-zero. So: one string, always exit 0.
+        assert set(handler) - {"if"} == {"type", "command", "timeout", "onFailure"}
+        assert handler["onFailure"] == "continue"
+        # The shared form, the same in every plugin that ships the gate.
+        assert handler["command"] == (
+            'python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/approval_gate.py" hook; exit 0'
+        )
+    command = _hook_command("PreToolUse")
+    gate = ROOT / "scripts/approval_gate.py"
+
+    def run(shell: list[str], tool_command: str, root: str | None = str(ROOT), line: str = command,
+            write: str | None = None) -> str:
+        env = {key: value for key, value in os.environ.items() if key != "CLAUDE_PLUGIN_ROOT"}
+        if root is not None:
+            env["CLAUDE_PLUGIN_ROOT"] = root
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "permission_mode": "default",
+                 "cwd": str(ROOT), "tool_input": {"command": tool_command, "run_in_background": False}}
+        if write is not None:
+            event |= {"tool_name": "Write", "tool_input": {"file_path": write, "content": "x"}}
+        if "-Command" in shell:
+            # Claude Code rewrites its placeholders to this form for PowerShell.
+            line = line.replace("${CLAUDE_PLUGIN_ROOT}", "${env:CLAUDE_PLUGIN_ROOT}")
+        result = subprocess.run([*shell, line], env=env, input=json.dumps(event).encode(), capture_output=True, timeout=30)
+        assert result.returncode == 0, (shell, tool_command, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    for shell in _hook_shells():
+        assert run(shell, "ls -la") == ""
+        assert run(shell, "make release --plan x") == ""
+        assert run(shell, "ls", root=None) == ""
+        assert run(shell, "ls", root=str(ROOT / "missing")) == ""
+        assert run(shell, "ls", line=command.replace("python3 ", "no-such-python ").replace("python ", "no-such-python ")) == ""
+        approve = f"python3 {gate.as_posix()} approve {'a' * 24}"
+        for refused in (
+            "APPROVAL_TICKET=1.a.b python3 x.py --plan 1", approve, f'bash -c "{approve}"',
+            f"script -qec '{approve}' /dev/null", "ls ~/.local/state/skill-approvals",
+        ):
+            decision = json.loads(run(shell, refused))["hookSpecificOutput"]
+            assert decision["permissionDecision"] == "deny", decision
+        assert run(shell, "", write=str(ROOT / "wiki/Note.md")) == ""
+        state = Path.home() / ".local/state/skill-approvals/tickets/x"
+        decision = json.loads(run(shell, "", write=str(state)))["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny", decision
+
+
+def _hook_command(event: str) -> str:
+    config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
+    command = config["hooks"][event][0]["hooks"][0]["command"]
+    if os.name == "nt" and not shutil.which("python3"):
+        command = command.replace("python3 ", "python ", 1)
+    return command
+
+
+def test_one_string_hooks_run_in_every_shell_and_with_awkward_plugin_paths() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()  # the message shows the resolved path; TEMP can be a short name
+        plugin = base / "plugin dir's & (copy)"
+        for name in ("claude_obsidian", "scripts"):
+            shutil.copytree(ROOT / name, plugin / name, ignore=shutil.ignore_patterns("__pycache__"))
+        vault = make_vault(base / "vault", "SHELL_SENTINEL caf\u00e9\n")
+        operation = vault / ".vault-meta/transactions/op-1"
+        operation.mkdir(parents=True)
+        (operation / "journal.json").write_text('{"state": "applying"}', encoding="utf-8")
+
+        def check(shell: list[str]) -> None:
+            for event in ("SessionStart", "Stop"):
+                result = subprocess.run(
+                    [*shell, _hook_command(event)],
+                    cwd=vault,
+                    env={**_hook_env(vault), "CLAUDE_PLUGIN_ROOT": str(plugin)},
+                    input=json.dumps({"hook_event_name": event, "background_tasks": []}).encode(),
+                    capture_output=True,
+                    timeout=30,
+                )
+                label = (shell, event, result.stderr)
+                assert result.returncode == 0, label
+                payload = json.loads(result.stdout.decode("utf-8"))
+                assert "applying=1" in payload["systemMessage"], label
+                assert str(plugin / "scripts") in payload["systemMessage"], (label, payload["systemMessage"])
+                if event == "SessionStart":
+                    context = payload["hookSpecificOutput"]["additionalContext"]
+                    assert "SHELL_SENTINEL caf\u00e9" in context, label
+            silent = subprocess.run(
+                [*shell, _hook_command("Stop")],
+                cwd=vault,
+                env={key: value for key, value in _hook_env(vault).items() if key != "CLAUDE_PLUGIN_ROOT"},
+                input=b"{}", capture_output=True, timeout=30,
+            )
+            assert (silent.returncode, silent.stdout) == (0, b""), silent.stderr
+
+        failed = []
+        for shell in _hook_shells():
+            try:
+                check(shell)
+            except Exception:  # one shell must not hide the next
+                failed.append(f"{shell[0]}:\n{traceback.format_exc()}")
+        assert not failed, "\n".join(failed)
+
+
+def test_session_start_warns_about_an_interrupted_write_without_the_context_opt_in() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        vault = make_vault(Path(directory) / "vault", "PRIVATE_SENTINEL\n")
+        operation = vault / ".vault-meta/transactions/op-secret-name"
+        operation.mkdir(parents=True)
+        journal = operation / "journal.json"
+        env = _hook_env(vault)
+        env.pop("CLAUDE_OBSIDIAN_SESSION_CONTEXT")
+
+        def start() -> str:
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/claude-obsidian.py"), "hook", "session-start"],
+                cwd=vault, env=env, capture_output=True, encoding="utf-8", timeout=20,
+            )
+            assert result.returncode == 0, result.stderr
+            return result.stdout
+
+        journal.write_text('{"state": "complete"}', encoding="utf-8")
+        assert start() == ""
+        # A lock alone may belong to another live session: Stop reports it, start does not.
+        (vault / ".vault-meta/mutation.lock").write_text("{}", encoding="utf-8")
+        assert start() == ""
+        journal.write_text('{"state": "applying"}', encoding="utf-8")
+        payload = json.loads(start())
+        assert list(payload) == ["systemMessage"]
+        assert "transaction recover" in payload["systemMessage"]
+        assert "PRIVATE_SENTINEL" not in payload["systemMessage"]
+        assert "op-secret-name" not in payload["systemMessage"]
+
+
+def test_session_start_finds_a_home_vault_and_survives_a_deleted_folder() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()
+        operation = make_vault(base / "vault", "text\n") / ".vault-meta/transactions/op-1"
+        operation.mkdir(parents=True)
+        (operation / "journal.json").write_text('{"state": "applying"}', encoding="utf-8")
+        command = [sys.executable, str(ROOT / "scripts/claude-obsidian.py"), "hook", "session-start"]
+        env = {key: value for key, value in _hook_env(base / "vault").items()
+               if key not in ("CLAUDE_OBSIDIAN_SESSION_CONTEXT", "CLAUDE_PROJECT_DIR", "PWD")}
+        home = subprocess.run(
+            command, cwd=base,  # Windows takes "~" from USERPROFILE
+            env={**env, "HOME": str(base), "USERPROFILE": str(base), "CLAUDE_OBSIDIAN_VAULT": "~/vault"},
+            capture_output=True, encoding="utf-8", timeout=20,
+        )
+        assert "transaction recover" in home.stdout, (home.returncode, home.stdout, home.stderr)
+        assert "in the vault folder" in home.stdout, home.stdout
+        if os.name == "posix":
+            env.pop("CLAUDE_OBSIDIAN_VAULT", None)
+            gone = subprocess.run(
+                ["bash", "-c", 'mkdir gone && cd gone && rmdir ../gone && exec "$@"', "x", *command],
+                cwd=base, env=env, capture_output=True, encoding="utf-8", timeout=20,
+            )
+            assert (gone.returncode, gone.stdout, gone.stderr) == (0, "", ""), gone.stderr
+
+
+def test_stop_is_silent_while_background_work_runs() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        vault = make_vault(Path(directory) / "vault", "safe\n")
+        operation = vault / ".vault-meta/transactions/op-1"
+        operation.mkdir(parents=True)
+        (operation / "journal.json").write_text('{"state": "applying"}', encoding="utf-8")
+
+        def stop(data: bytes) -> bytes:
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/claude-obsidian.py"), "hook", "stop"],
+                cwd=vault, env=_hook_env(vault), input=data, capture_output=True, timeout=20,
+            )
+            assert result.returncode == 0, result.stderr
+            return result.stdout
+
+        running = {"background_tasks": [{"id": "1", "type": "shell", "status": "running"}]}
+        assert stop(json.dumps(running).encode()) == b""
+        for data in (b"", b"not json", b"[]", b'{"background_tasks": []}', b"x" * (2 * 1024 * 1024)):
+            assert b"transaction recover" in stop(data), data[:20]
+
+        # A host that never closes stdin must not hold the hook until its timeout.
+        process = subprocess.Popen(
+            [sys.executable, str(ROOT / "scripts/claude-obsidian.py"), "hook", "stop"],
+            cwd=vault, env=_hook_env(vault), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        )
+        try:
+            assert process.wait(timeout=10) == 0
+            assert b"transaction recover" in process.stdout.read()
+        finally:
+            process.kill()
+            process.stdin.close()
+            process.stdout.close()
+
+
+def _finished_history(vault: Path, count: int, *, pending: bool) -> None:
+    for index in range(count):
+        operation = vault / f".vault-meta/transactions/done-{index:04d}"
+        operation.mkdir(parents=True)
+        (operation / "journal.json").write_text(
+            json.dumps({"state": "complete", "completed_epoch": index}), encoding="utf-8"
+        )
+        (operation / "changed-paths.json").write_text("{}", encoding="utf-8")
+        if pending:
+            (operation / "checkpoint.pending.json").write_text("{}", encoding="utf-8")
+
+
+def test_scan_limit_warning_names_a_prune_command_that_exists() -> None:
+    for pending in (False, True):
+        with tempfile.TemporaryDirectory() as directory:
+            vault = make_vault(Path(directory) / "vault", "safe\n")
+            _finished_history(vault, 300, pending=pending)
+            status = stop_status(start=vault, environ={}, plugin_root=ROOT)
+            assert "transaction scan limit (256) reached" in status
+            assert "checkpoint step first" in status
+            commands = re.findall(r'`python3 "([^"]+)" transaction (prune|recover)`', status)
+            assert [verb for _, verb in commands] == ["prune", "recover"], status
+            result = subprocess.run(
+                [sys.executable, commands[0][0], "transaction", "prune"],
+                cwd=vault, env=_hook_env(vault), capture_output=True, encoding="utf-8", timeout=30,
+            )
+            assert result.returncode == 0, result.stderr
+            assert json.loads(result.stdout)["prunable_count"] == (0 if pending else 236)
 
 
 def test_fork_dispatch_keeps_session_context_explicit_and_read_only() -> None:
     config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
     matches = [group for group in config["hooks"]["SessionStart"] if re.fullmatch(group.get("matcher", ".*"), "fork")]
     assert len(matches) == 1, "fork must dispatch the current SessionStart handler"
-    handler = matches[0]["hooks"][0]
-    command = [handler["command"], *[arg.replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT)) for arg in handler["args"]]]
+    command = [*_hook_shells()[0], _hook_command("SessionStart")]
     with tempfile.TemporaryDirectory() as directory:
         vault = make_vault(Path(directory) / "vault", "FORK_CONTEXT_SENTINEL\n")
         before = {p.relative_to(vault).as_posix(): p.read_bytes() for p in vault.rglob("*") if p.is_file()}
         for enabled in (False, True):
             env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE_OBSIDIAN_")}
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
             env["CLAUDE_OBSIDIAN_VAULT"] = str(vault)
             if enabled:
                 env["CLAUDE_OBSIDIAN_SESSION_CONTEXT"] = "1"
@@ -699,31 +968,17 @@ def test_stop_status_enforces_consent_and_flags_dangling_transactions_symlink() 
 
 
 def main() -> None:
-    test_hook_dispatch_avoids_full_cli_imports()
-    test_session_start_script_emits_utf8_under_a_legacy_console_encoding()
-    test_session_context_fifo_hot_cache_never_blocks()
-    test_hook_schema_uses_supported_session_start_shape()
-    test_fork_dispatch_keeps_session_context_explicit_and_read_only()
-    test_context_is_bounded_and_delimiter_safe()
-    test_context_strips_c1_bidi_and_invisible_unicode_controls()
-    test_context_is_silent_without_explicit_environment_opt_in()
-    test_project_config_cannot_redirect_global_context_consent()
-    test_non_vault_and_plugin_root_are_silent()
-    test_context_rejects_symlinked_hot_cache_and_parent()
-    test_context_parent_swap_reads_only_from_pinned_directory()
-    test_stop_status_is_bounded_and_emitted_as_supported_json()
-    test_stop_status_reads_journals_at_transaction_bound()
-    test_stop_status_rejects_journals_above_transaction_bound()
-    test_stop_status_unreadable_journal_warning_does_not_recommend_recover()
-    test_stop_status_non_object_journal_requires_manual_inspection()
-    test_stop_status_journal_recursion_failure_requires_manual_inspection()
-    test_stop_status_actual_read_failure_requires_manual_inspection()
-    test_stop_status_regular_journal_read_failure_requires_manual_inspection()
-    test_stop_status_scopes_recovery_advice_for_mixed_journals()
-    test_stop_status_uses_o1_active_state_over_large_completed_history()
-    test_stop_status_opt_in_fold_backlog_advisory()
-    test_stop_status_enforces_consent_and_flags_dangling_transactions_symlink()
-    print("All hook tests passed.")
+    tests = [value for name, value in globals().items() if name.startswith("test_")]
+    failed = []
+    for test in tests:
+        try:
+            test()
+        except Exception:  # go on, so that one run shows every failure
+            failed.append(test.__name__)
+            traceback.print_exc()
+    if failed:
+        sys.exit(f"{len(failed)} of {len(tests)} hook tests failed: {', '.join(failed)}")
+    print(f"All {len(tests)} hook tests passed.")
 
 
 def _hook_env(vault: Path) -> dict[str, str]:

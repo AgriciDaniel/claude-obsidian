@@ -1557,12 +1557,17 @@ def _provenance_errors(root: Path, *, as_of: date) -> list[dict[str, str]]:
     """Validate source and claim ledgers without filesystem writes."""
 
     source_path, claim_path, validate_source, validate_claim = _ledger_contracts()
-    source, errors = _read_ledger(root, source_path)
+    source, source_read_errors = _read_ledger(root, source_path)
     claim, claim_read_errors = _read_ledger(root, claim_path)
-    errors.extend(claim_read_errors)
+    errors = [*source_read_errors, *claim_read_errors]
     if source is None and claim is None:
         return sorted(errors, key=_entry_sort_key)
     if source is None:
+        # A source ledger that exists but could not be read (too large,
+        # invalid JSON, not an object) already has its own error above.
+        # Only a genuinely absent source ledger is reported as missing.
+        if source_read_errors:
+            return sorted(errors, key=_entry_sort_key)
         errors.append(
             {
                 "path": source_path,

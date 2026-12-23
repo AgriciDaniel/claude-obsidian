@@ -19,6 +19,8 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -48,7 +50,12 @@ bm25 = import_script("bm25", BM25)
 
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
-from test_ollama import FakeOllamaServer, SlowDripServer  # noqa: E402
+from test_ollama import (  # noqa: E402
+    FakeOllamaServer,
+    GatedScript,
+    SlowDripServer,
+    tree_bytes,
+)
 
 PROOF_DIGEST = "sha256:" + "a" * 64
 
@@ -456,6 +463,71 @@ def test_rerank_malformed_candidate_and_chunk_files_are_controlled():
                 result = rerank.rerank("query", candidates, top_k=1)
             assert_eq("non-text chunk keeps whole-set fallback", "noop-missing-chunk", result[0]["rerank_source"])
             assert_eq("non-text chunk keeps BM25 score", 2.0, result[0]["rerank_score"])
+
+
+# ─── a server on another machine ─────────────────────────────────────────────
+def test_remote_rerank_needs_one_approved_plan():
+    """Both entry points: no text leaves before a person approved this search."""
+    if _skip_without_write_confinement("test_remote_rerank_needs_one_approved_plan"):
+        return
+    with (tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as folder,
+          FakeOllamaServer("good", FAKE_MODEL) as server, FakeOllamaServer("good", FAKE_MODEL) as other):
+        vault = Path(directory).resolve()
+        (vault / "wiki").mkdir()
+        for index in range(3):
+            (vault / f"wiki/P{index}.md").write_text(
+                f"---\ntype: concept\ntitle: P{index}\n---\n\nsecret widget text {index}\n", encoding="utf-8")
+        for script, arguments in (("contextual-prefix.py", ()), ("bm25-index.py", ("build",))):
+            subprocess.run([sys.executable, str(ROOT / "scripts" / script), "--vault", str(vault), *arguments],
+                           check=True, capture_output=True, timeout=60)
+        remote = server.url.replace("127.0.0.1", "0.0.0.0")
+        (Path(folder) / "a").mkdir()
+        (Path(folder) / "b").mkdir()
+        search = GatedScript(Path(folder) / "a", "retrieve.py")
+        direct = GatedScript(Path(folder) / "b", "rerank.py")
+        listed = json.loads(search.run("--vault", str(vault), "widget", "--no-rerank").stdout)
+        passages = [{key: item[key] for key in ("chunk_id", "path")} | {"score": 1.0}
+                    for item in listed["candidates"]]
+        (vault / "candidates.json").write_text(json.dumps(passages), encoding="utf-8")
+        common = ("--vault", str(vault), "--model", "m1", "--allow-remote-ollama", "widget")
+        direct.env["OLLAMA_URL"] = remote
+        peek = direct.run(*common, "--peek")
+        assert_eq("preview of a remote server: refused", 2, peek.returncode)
+        assert_eq("preview of a remote server: zero requests", [], server.requests)
+        for label, script, arguments in (
+            ("retrieve", search, common),
+            ("rerank", direct, (*common, "--candidates", str(vault / "candidates.json"))),
+        ):
+            (vault / ".vault-meta/embed-cache.json").unlink(missing_ok=True)
+            server.requests.clear()
+            script.env["OLLAMA_URL"] = remote
+            before = tree_bytes(vault)
+            planned = script.run(*arguments)
+            assert_eq(f"{label}: no approval, exit 3", 3, planned.returncode)
+            plan = json.loads(planned.stdout)
+            assert_eq(f"{label}: no approval, zero requests", [], server.requests)
+            assert_eq(f"{label}: three passages in the plan", 3, plan["plan"]["items"])
+            assert_eq(f"{label}: the plan names the server", remote[7:], plan["plan"]["target"])
+            assert_true(f"{label}: no passage text in the plan", "secret widget" not in planned.stdout)
+            script.approve(plan["plan_id"])
+            another = [word if word != "widget" else "secret" for word in arguments]
+            assert_eq(f"{label}: another search is refused", 4,
+                      script.run(*another, "--plan", plan["plan_id"]).returncode)
+            script.env["OLLAMA_URL"] = other.url
+            assert_eq(f"{label}: a local server refuses the plan", 4,
+                      script.run(*arguments, "--plan", plan["plan_id"]).returncode)
+            assert_eq(f"{label}: nothing was written or sent", (before, [], []),
+                      (tree_bytes(vault), server.requests, other.requests))
+            done = script.run_plan(plan["plan_id"])
+            assert_eq(f"{label}: approved run, exit 0", 0, done.returncode)
+            assert_true(f"{label}: approved run reranked", "cosine:" in done.stdout)
+            assert_eq(f"{label}: query and passages sent once", 4, server.count("POST", "/api/embed"))
+            assert_eq(f"{label}: used plan, exit 4", 4, script.run_plan(plan["plan_id"]).returncode)
+            script.env["OLLAMA_URL"] = remote
+        assert_eq("candidates from stdin cannot be planned", 2,
+                  direct.run(*common, "--candidates", "-").returncode)
+        assert_eq("a search without rerank refuses a plan", 4,
+                  search.run(*common, "--no-rerank", "--plan", "0" * 24).returncode)
 
 
 # ─── rerank.rerank() no-op fallback ──────────────────────────────────────────
@@ -1029,6 +1101,16 @@ def test_retrieve_exits_10_without_index():
             "no BM25 index" in result.stderr,
             hint=result.stderr[:200],
         )
+        assert_true(
+            "missing index names the command that builds, not the preview",
+            f"bash {shlex.quote(str(ROOT / 'scripts/setup-retrieve.sh'))} "
+            f"--vault {shlex.quote(str(sandbox.resolve()))} --apply" in result.stderr,
+            hint=result.stderr,
+        )
+        assert_true(
+            "missing index keeps the fallback guidance",
+            "fall back to the standard vault query/text-search path" in result.stderr,
+        )
 
 
 def test_retrieve_validates_and_forwards_explicit_model():
@@ -1092,7 +1174,7 @@ def test_retrieve_validates_and_forwards_explicit_model():
                 return True
 
             @staticmethod
-            def rerank(query, candidates, top_k, allow_remote, model):
+            def rerank(query, candidates, top_k, allow_remote, model, plan_id):
                 received.update(
                     {
                         "query": query,
@@ -1184,8 +1266,8 @@ def test_retrieve_translates_corrupt_index_to_documented_fallback_exit():
         )
         assert_true(
             "retrieve provides exact rebuild guidance",
-            "python3 scripts/bm25-index.py" in result.stderr
-            and " build" in result.stderr,
+            f"python3 {shlex.quote(str(BM25))} "
+            f"--vault {shlex.quote(str(sandbox.resolve()))} build" in result.stderr,
             hint=result.stderr,
         )
         assert_true(
@@ -1198,6 +1280,101 @@ def test_retrieve_translates_corrupt_index_to_documented_fallback_exit():
             "Traceback" not in result.stderr and "KeyError" not in result.stderr,
             hint=result.stderr,
         )
+
+
+def test_printed_commands_recover_missing_and_schema_3_indexes():
+    """Run the printed commands: a preview or a wrong path would leave exit 10."""
+    if _skip_without_write_confinement(
+        "test_printed_commands_recover_missing_and_schema_3_indexes"
+    ):
+        return
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vault = Path(tmpdir) / "my vault"
+        (vault / ".obsidian").mkdir(parents=True)
+        (vault / "wiki").mkdir()
+        (vault / "wiki" / "Depo.md").write_text(
+            "---\ntype: concept\ntitle: Depo\naddress: c-000301\n---\n\nİkinci depo.\n",
+            encoding="utf-8",
+        )
+        command = [sys.executable, str(RETRIEVE), "--vault", str(vault), "ikinci", "--no-rerank"]
+
+        def ask():
+            return subprocess.run(
+                command, cwd=tmpdir, capture_output=True, encoding="utf-8", timeout=20
+            )
+
+        def run_printed(stderr, marker):
+            line = next(line for line in stderr.splitlines() if marker in line)
+            done = subprocess.run(
+                shlex.split(line.split(marker, 1)[1]),
+                cwd=tmpdir, capture_output=True, encoding="utf-8", timeout=40,
+            )
+            assert_eq(f"printed command after {marker!r} succeeds", 0, done.returncode)
+
+        missing = ask()
+        assert_eq("missing index exits 10", 10, missing.returncode)
+        run_printed(missing.stderr, "Build chunks and index with: ")
+        found = ask()
+        assert_eq("query works after the build command", 0, found.returncode)
+        assert_eq("ikinci finds İkinci", 1, len(json.loads(found.stdout)["candidates"]))
+
+        index_path = vault / ".vault-meta" / "bm25" / "index.json"
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        assert_eq("built index schema", 4, index["schema_version"])
+        index["schema_version"] = 3
+        index_path.write_text(json.dumps(index), encoding="utf-8")
+        outdated = ask()
+        assert_eq("schema 3 index exits 10", 10, outdated.returncode)
+        assert_true("schema 3 is named", "schema_version 3" in outdated.stderr)
+        run_printed(outdated.stderr, "Rebuild with: ")
+        assert_eq("query works after the rebuild command", 0, ask().returncode)
+
+
+def test_rerank_console_streams_are_utf8_under_a_legacy_code_page():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vault = Path(tmpdir) / "İkinci"
+        (vault / "wiki").mkdir(parents=True)
+        (vault / ".vault-meta").mkdir()
+        env = {
+            **os.environ,
+            "PYTHONIOENCODING": "cp1252",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "OLLAMA_URL": "http://127.0.0.1:9",
+        }
+        base = [sys.executable, str(RERANK), "--vault", str(vault), "東京", "--candidates"]
+        candidates = [{"chunk_id": "c-000001:0", "path": ".vault-meta/chunks/x.json",
+                       "score": 1.0, "title": "İkinci 東京"}]
+        piped = subprocess.run(
+            [*base, "-"], env=env, capture_output=True, timeout=20,
+            input=json.dumps(candidates, ensure_ascii=False).encode("utf-8"),
+        )
+        assert_eq("cp1252 rerank rc=0", 0, piped.returncode)
+        assert_eq("cp1252 rerank keeps piped text", "İkinci 東京",
+                  json.loads(piped.stdout)[0]["title"])
+        outside = subprocess.run(
+            [*base, str(Path(tmpdir) / "東京.json")], env=env, capture_output=True, timeout=20
+        )
+        assert_eq("outside candidates refused", 3, outside.returncode)
+        assert_true("cp1252 rerank error is UTF-8, not escapes",
+                    "東京.json" in outside.stderr.decode("utf-8"),
+                    hint=repr(outside.stderr))
+
+
+def test_help_documents_exit_codes():
+    for script, codes in (
+        ("retrieve.py", (0, 2, 3, 4, 10)),
+        ("rerank.py", (0, 2, 3, 4)),
+        ("evaluate-retrieval.py", (0, 2, 10)),
+        ("evaluate-prompts.py", (0, 1, 2)),
+    ):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert_eq(f"{script} --help exits 0", 0, result.returncode)
+        section = result.stdout.partition("Exit codes:")[2]
+        listed = tuple(int(code) for code in re.findall(r"^  (\d+)[: ]", section, re.M))
+        assert_eq(f"{script} --help lists its exit codes", codes, listed)
 
 
 # ─── Integration smoke test: end-to-end with synthetic data ──────────────────
@@ -1672,6 +1849,83 @@ def test_no_rerank_flag_strategy_bm25_only():
         )
 
 
+def test_retrieve_emits_utf8_under_a_legacy_console_encoding():
+    """Non-ASCII queries and snippets must not crash a cp1252 stdout."""
+    if _skip_without_write_confinement(
+        "test_retrieve_emits_utf8_under_a_legacy_console_encoding"
+    ):
+        return
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sandbox = Path(tmpdir)
+        chunks_dir = sandbox / ".vault-meta" / "chunks"
+        (chunks_dir / "c-000030").mkdir(parents=True)
+        (sandbox / ".vault-meta" / "bm25").mkdir(parents=True)
+        page_dir = sandbox / "wiki" / "fake"
+        page_dir.mkdir(parents=True)
+        page_text = "café in ıstanbul serves çay and 東京 tea"
+        (page_dir / "c-000030.md").write_text(page_text, encoding="utf-8")
+        (chunks_dir / "c-000030" / "chunk-000.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "page_path": "wiki/fake/c-000030.md",
+                    "page_address": "c-000030",
+                    "chunk_index": 0,
+                    "raw_text": page_text,
+                    "contextualized_text": page_text,
+                    "prefix": "",
+                    "prefix_source": "synthetic",
+                    "char_count": len(page_text),
+                    "body_hash": sha256_text(page_text),
+                    "page_body_hash": sha256_text(page_text),
+                    "created_at": "2026-05-17T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        env = sandbox_env(sandbox)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        subprocess.run(
+            [sys.executable, str(BM25), "--vault", str(sandbox), "build"],
+            env=env,
+            capture_output=True,
+            timeout=10,
+            check=True,
+        )
+        env["PYTHONIOENCODING"] = "cp1252"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(RETRIEVE),
+                "--vault",
+                str(sandbox),
+                "--no-rerank",
+                "--",
+                "café",
+            ],
+            env=env,
+            capture_output=True,
+            timeout=10,
+        )
+        stderr = result.stderr.decode("utf-8", "replace")
+        assert_eq("cp1252 retrieve rc=0", 0, result.returncode)
+        assert_true(
+            "cp1252 retrieve has no traceback",
+            "UnicodeEncodeError" not in stderr,
+            hint=stderr[-500:],
+        )
+        out = json.loads(result.stdout.decode("utf-8"))
+        assert_eq("cp1252 retrieve keeps the query", "café", out.get("query"))
+        candidates = out.get("candidates", [])
+        assert_eq("cp1252 retrieve returns the page", 1, len(candidates))
+        snippet = candidates[0].get("snippet", "")
+        assert_true(
+            "cp1252 retrieve keeps non-cp1252 snippet text",
+            "ıstanbul" in snippet and "東京" in snippet,
+            hint=repr(snippet),
+        )
+
+
 def test_json_conversion_failures_preserve_rerank_fallbacks():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -2095,6 +2349,7 @@ def test_retrieve_reports_top_level_stale_count_and_sanitizes_output():
 
 def main():
     print("=== test_retrieve.py ===")
+    test_remote_rerank_needs_one_approved_plan()
     test_rerank_save_cache_evicts_oldest_entries_under_byte_cap()
     test_rerank_candidates_rejects_symlinks_and_duplicate_keys()
     test_rerank_embed_errors_are_sanitized_and_narrowed()
@@ -2134,6 +2389,9 @@ def main():
     test_rerank_localhost_transport_uses_numeric_loopback()
     test_rerank_rejects_chunk_path_escape()
     test_retrieve_exits_10_without_index()
+    test_printed_commands_recover_missing_and_schema_3_indexes()
+    test_rerank_console_streams_are_utf8_under_a_legacy_code_page()
+    test_help_documents_exit_codes()
     test_retrieve_validates_and_forwards_explicit_model()
     test_retrieve_translates_corrupt_index_to_documented_fallback_exit()
     test_end_to_end_with_synthetic_chunks()
@@ -2143,6 +2401,7 @@ def main():
     test_chunk_currency_accepts_crlf_pages()
     test_explain_flag_adds_diagnostics_block()
     test_no_rerank_flag_strategy_bm25_only()
+    test_retrieve_emits_utf8_under_a_legacy_console_encoding()
     test_json_conversion_failures_preserve_rerank_fallbacks()
     test_retrieve_keeps_healthy_hits_when_one_chunk_is_corrupt()
     test_retrieve_falls_back_when_ollama_port_returns_garbage()

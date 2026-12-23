@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+from .approval import require_person, require_person_for_deletion
 from . import __version__
 from .capture import (
     CaptureBudget,
@@ -47,7 +48,9 @@ from .paths import (
     VaultSelectionError,
     assert_not_plugin_tree,
     assert_unaliased_directory,
+    assert_write_selection,
     resolve_vault_root,
+    selection_fields,
 )
 from .release import audit_artifact, build_public_artifact
 from .transaction import (
@@ -66,6 +69,20 @@ from .vault_ops import VaultOperationError, build_vault_bundle, scan_vault
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+MAX_PRUNE_NAMES_SHOWN = 50
+
+
+EXIT_CODES = """exit codes:
+  0    done, or a preview was printed
+  1    the command ran and its report is not clean, or the capture failed
+  2    wrong arguments, or the request, plan or data was refused
+  3    a person has to approve first: the plan is on stdout. Or an interrupted
+       write needs recovery: the ERR line on stderr says so
+  4    a checkpoint was refused, or a plan or approval does not match any more
+  10   the search index is missing or outdated
+  75   another process holds the lock, or a file changed since the plan
+  143  stopped by a termination signal
+"""
 
 
 def _emit(value: Any, *, pretty: bool = True) -> None:
@@ -77,6 +94,12 @@ def _emit(value: Any, *, pretty: bool = True) -> None:
             value, indent=2 if pretty else None, sort_keys=True, ensure_ascii=False
         )
     )
+
+
+def _emit_plan(value: dict[str, Any], selection: VaultSelection) -> None:
+    """Emit a reviewable result that names the vault it is about."""
+
+    _emit({**value, **selection_fields(selection)})
 
 
 def _approval_fields(
@@ -138,15 +161,27 @@ def _add_approval_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_plan_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--plan",
+        metavar="ID",
+        help="Plan a person approved; without it the command only makes a plan",
+    )
+
+
 def _selection(
-    args: argparse.Namespace, *, allow_uninitialized: bool = False
+    args: argparse.Namespace,
+    *,
+    allow_uninitialized: bool = False,
+    write: bool = False,
 ) -> VaultSelection:
-    return resolve_vault_root(
+    selection = resolve_vault_root(
         args.vault,
         plugin_root=PLUGIN_ROOT,
         allow_uninitialized=allow_uninitialized,
         allow_plugin_root=False,
     )
+    return assert_write_selection(selection) if write else selection
 
 
 def _plain_directory_state(path: Path) -> bool | None:
@@ -195,6 +230,18 @@ def _find_stray_operation_dirs(root: Path, metadata: Path) -> list[str]:
         except OSError:
             continue
     return sorted(strays)
+
+
+def command_vault(args: argparse.Namespace) -> int:
+    """Name the vault that every command would use, and what selected it.
+
+    Skills call this first and pass on only what it prints. A vault that a
+    project config selects elsewhere is refused in ``resolve_vault_root``, so its
+    path cannot come back here and turn into an explicit ``--vault``.
+    """
+
+    _emit(selection_fields(_selection(args)))
+    return 0
 
 
 def command_doctor(args: argparse.Namespace) -> int:
@@ -249,7 +296,7 @@ def os_access_writable(path: Path) -> bool:
 
 
 def command_transaction_apply(args: argparse.Namespace) -> int:
-    selection = _selection(args)
+    selection = _selection(args, write=True)
     if not args.approved_plan_sha256:
         raise TransactionValidationError(
             "PLAN_APPROVAL_REQUIRED",
@@ -266,20 +313,63 @@ def command_transaction_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def _approved_lock_takeover(
+    args: argparse.Namespace, root: Path, lock: str, *, stale_after: float
+) -> bool:
+    """Say whether to force the lock; without a lock there is nothing to force."""
+
+    if not args.force_stale_lock or not os.path.lexists(root / lock):
+        return False
+    try:
+        owner = read_vault_regular(root, f"{lock}/owner.json", limit=64 * 1024) or b""
+    except TransactionError:
+        owner = b"unreadable"
+    require_person(
+        args.plan,
+        action="remove a write lock by force; if its owner still writes, the vault can be damaged",
+        vault=root,
+        items=1,
+        details=[f"lock: {lock}", f"recorded owner: {owner.decode('utf-8', 'replace') or 'none'}"],
+        params={"lock": lock, "stale_after": stale_after},
+        subject=owner,
+    )
+    return True
+
+
+def _emit_prune(result: dict[str, Any], selection: VaultSelection, field: str) -> None:
+    """Emit counts, the oldest names to be deleted, and the command that asks."""
+
+    names = result.get(field)
+    if names is not None:
+        result[field] = names[:MAX_PRUNE_NAMES_SHOWN]
+        if names and result["status"] == "dry-run":
+            result["next"] = (
+                "Repeat the command with --apply. It deletes nothing by itself: it "
+                "makes a plan that a person has to approve."
+            )
+    _emit_plan(result, selection)
+
+
 def command_transaction_recover(args: argparse.Namespace) -> int:
-    selection = _selection(args)
+    selection = _selection(args, write=True)
+    forced = _approved_lock_takeover(
+        args,
+        selection.root,
+        ".vault-meta/mutation.lock",
+        stale_after=args.stale_after,
+    )
     with MutationLock(
         selection.root,
         timeout=args.timeout,
         stale_after=args.stale_after,
-        force_stale_lock=args.force_stale_lock,
+        force_stale_lock=forced,
     ) as mutation_lock:
         recovered = recover_incomplete(selection.root, mutation_lock=mutation_lock)
     _emit(
         {
             "schema": "claude-obsidian.transaction-recovery.v1",
             "recovered": recovered,
-            "forced_stale_lock": bool(args.force_stale_lock),
+            "forced_stale_lock": forced,
         }
     )
     return 0
@@ -287,28 +377,47 @@ def command_transaction_recover(args: argparse.Namespace) -> int:
 
 def command_transaction_inspect(args: argparse.Namespace) -> int:
     selection = _selection(args)
-    _emit(inspect_bundle(selection.root, args.bundle))
+    _emit_plan(inspect_bundle(selection.root, args.bundle), selection)
     return 0
 
 
 def command_transaction_prune(args: argparse.Namespace) -> int:
-    selection = _selection(args)
-    _emit(
-        prune_transactions(
-            selection.root,
+    selection = _selection(args, write=args.apply)
+
+    def approve(names: Sequence[str]) -> None:
+        require_person_for_deletion(
+            args.plan,
+            kind="finished transaction records with their backups",
+            note="saves that are not in Git yet lose the record a checkpoint needs",
+            vault=selection.root,
+            names=names,
             keep_last=args.keep_last,
-            apply=args.apply,
-            timeout=args.timeout,
-            stale_after=args.stale_after,
         )
+
+    if args.apply and not args.plan:
+        # Plan from the read-only listing, so asking leaves no trace in the vault.
+        names = prune_transactions(selection.root, keep_last=args.keep_last).get(
+            "prunable_operations"
+        )
+        if names:
+            approve(names)
+    result = prune_transactions(
+        selection.root,
+        keep_last=args.keep_last,
+        apply=args.apply,
+        approve=approve,
+        timeout=args.timeout,
+        stale_after=args.stale_after,
     )
+    _emit_prune(result, selection, "prunable_operations")
     return 0
 
 
 def command_workflow_inspect(args: argparse.Namespace) -> int:
     from .workflow import inspect_workflow
-    report = inspect_workflow(_selection(args).root, args.bundle)
-    _emit(report)
+    selection = _selection(args)
+    report = inspect_workflow(selection.root, args.bundle)
+    _emit_plan(report, selection)
     return 0 if report['workflow_complete'] else 1
 
 
@@ -316,7 +425,7 @@ def command_workflow_apply(args: argparse.Namespace) -> int:
     from .workflow import apply_workflow
     if not args.approved_plan_sha256:
         raise TransactionValidationError('PLAN_APPROVAL_REQUIRED', 'workflow apply requires --approved-plan-sha256')
-    _emit(apply_workflow(_selection(args).root, args.bundle,
+    _emit(apply_workflow(_selection(args, write=True).root, args.bundle,
                         approved_plan_sha256=args.approved_plan_sha256,
                         timeout=args.timeout, stale_after=args.stale_after))
     return 0
@@ -345,15 +454,16 @@ def command_bench(args: argparse.Namespace) -> int:
 
 def command_capacity_compact(args: argparse.Namespace) -> int:
     from .capacity import compaction_bundle
-    root = _selection(args).root
+    selection = _selection(args, write=args.apply)
+    root = selection.root
     operation = compaction_bundle(root, operation_id=args.operation_id)
     if not operation['writes']:
-        _emit({'schema': 'claude-obsidian.capacity-compaction.v1', 'status': 'noop', 'changed_paths': []})
+        _emit_plan({'schema': 'claude-obsidian.capacity-compaction.v1', 'status': 'noop', 'changed_paths': []}, selection)
         return 0
     if not args.apply:
         plan = inspect_bundle(root, operation)
-        _emit({'schema': 'claude-obsidian.capacity-compaction.v1', 'status': 'dry-run',
-               'operation': operation, 'plan': plan, 'approved_plan_sha256': plan['approval_sha256']})
+        _emit_plan({'schema': 'claude-obsidian.capacity-compaction.v1', 'status': 'dry-run',
+                    'operation': operation, 'plan': plan, 'approved_plan_sha256': plan['approval_sha256']}, selection)
         return 0
     if not args.approved_plan_sha256:
         raise TransactionValidationError('PLAN_APPROVAL_REQUIRED', 'capacity compact --apply requires the dry-run approved_plan_sha256')
@@ -487,8 +597,11 @@ def command_release_gates(args: argparse.Namespace) -> int:
 
 def _capture_inputs(
     args: argparse.Namespace,
-) -> tuple[Path, CaptureConfig, CaptureBudget, list[Path]]:
-    root = _selection(args).root
+    *,
+    write: bool = False,
+) -> tuple[VaultSelection, CaptureConfig, CaptureBudget, list[Path]]:
+    selection = _selection(args, write=write)
+    root = selection.root
     config = CaptureConfig.load(root, inbox=args.inbox)
     budget = CaptureBudget(
         max_items=args.max_items,
@@ -498,7 +611,7 @@ def _capture_inputs(
     sources = [Path(value) for value in args.sources]
     if not sources:
         sources = discover_files(root, config=config, budget=budget)
-    return root, config, budget, sources
+    return selection, config, budget, sources
 
 
 def command_capture_adapters(args: argparse.Namespace) -> int:
@@ -507,9 +620,9 @@ def command_capture_adapters(args: argparse.Namespace) -> int:
 
 
 def command_capture_plan(args: argparse.Namespace) -> int:
-    root, config, budget, sources = _capture_inputs(args)
-    plans = plan_filesystem_batch(root, sources, config=config, budget=budget)
-    _emit(
+    selection, config, budget, sources = _capture_inputs(args)
+    plans = plan_filesystem_batch(selection.root, sources, config=config, budget=budget)
+    _emit_plan(
         {
             "schema": "claude-obsidian.capture-plan.v1",
             "status": "dry-run",
@@ -518,13 +631,15 @@ def command_capture_plan(args: argparse.Namespace) -> int:
                 "items": len(plans),
                 "would_change": sum(bool(item["would_change"]) for item in plans),
             },
-        }
+        },
+        selection,
     )
     return 0
 
 
 def command_capture_apply(args: argparse.Namespace) -> int:
-    root, config, budget, sources = _capture_inputs(args)
+    selection, config, budget, sources = _capture_inputs(args, write=args.apply)
+    root = selection.root
     plans = plan_filesystem_batch(root, sources, config=config, budget=budget)
     timestamp = _timestamp_argument(args)
     writes = []
@@ -560,7 +675,7 @@ def command_capture_apply(args: argparse.Namespace) -> int:
         }
         if writes:
             payload.update(_approval_fields(root, operation, timestamp))
-        _emit(payload)
+        _emit_plan(payload, selection)
         return 0
     if writes:
         approval = _require_approved_operation(args, root, operation)
@@ -607,12 +722,14 @@ def command_capture_external_plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _capture_queue(args: argparse.Namespace) -> CaptureQueue:
+def _capture_queue(
+    args: argparse.Namespace, *, write: bool = True, forced: bool = False
+) -> CaptureQueue:
     return CaptureQueue(
-        _selection(args).root,
+        _selection(args, write=write).root,
         timeout=args.timeout,
         stale_after=args.lock_stale_after,
-        force_stale_lock=bool(getattr(args, "force_stale_lock", False)),
+        force_stale_lock=forced,
     )
 
 
@@ -620,7 +737,7 @@ def command_capture_queue_list(args: argparse.Namespace) -> int:
     _emit(
         {
             "schema": "claude-obsidian.capture-queue-list.v1",
-            "entries": _capture_queue(args).list(state=args.state),
+            "entries": _capture_queue(args, write=False).list(state=args.state),
         }
     )
     return 0
@@ -692,12 +809,35 @@ def command_capture_queue_resume(args: argparse.Namespace) -> int:
 
 
 def command_capture_queue_recover(args: argparse.Namespace) -> int:
-    _emit(_capture_queue(args).recover())
+    forced = _approved_lock_takeover(
+        args,
+        _selection(args, write=True).root,
+        ".vault-meta/capture/queue.lock",
+        stale_after=args.lock_stale_after,
+    )
+    _emit(_capture_queue(args, forced=forced).recover())
     return 0
 
 
 def command_capture_queue_prune(args: argparse.Namespace) -> int:
-    _emit(_capture_queue(args).prune(keep_last=args.keep_last, apply=args.apply))
+    selection = _selection(args, write=args.apply)
+    queue = _capture_queue(args, write=args.apply)
+
+    def approve(names: Sequence[str]) -> None:
+        require_person_for_deletion(
+            args.plan,
+            kind="finished capture queue entries",
+            vault=selection.root,
+            names=names,
+            keep_last=args.keep_last,
+        )
+
+    if args.apply and not args.plan:
+        names = queue.prune(keep_last=args.keep_last)["prunable_entry_ids"]
+        if names:
+            approve(names)
+    result = queue.prune(keep_last=args.keep_last, apply=args.apply, approve=approve)
+    _emit_prune(result, selection, "prunable_entry_ids")
     return 0
 
 
@@ -752,7 +892,8 @@ def command_mode_get(args: argparse.Namespace) -> int:
 
 
 def command_mode_set(args: argparse.Namespace) -> int:
-    root = _selection(args).root
+    selection = _selection(args, write=args.apply)
+    root = selection.root
     document, expected = _load_mode_document(root)
     timestamp = _timestamp_argument(args)
     document["schema_version"] = 1
@@ -777,7 +918,7 @@ def command_mode_set(args: argparse.Namespace) -> int:
     }
     plan = inspect_bundle(root, operation)
     if not args.apply:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.mode-plan.v1",
                 "status": "dry-run",
@@ -785,7 +926,8 @@ def command_mode_set(args: argparse.Namespace) -> int:
                 "plan": plan,
                 "operation": operation,
                 **_approval_fields(root, operation, timestamp, plan=plan),
-            }
+            },
+            selection,
         )
         return 0
     approval = _require_approved_operation(args, root, operation)
@@ -794,7 +936,8 @@ def command_mode_set(args: argparse.Namespace) -> int:
 
 
 def command_extension_dragonscale(args: argparse.Namespace) -> int:
-    root = _selection(args).root
+    selection = _selection(args, write=args.apply)
+    root = selection.root
     timestamp = _timestamp_argument(args)
     operation = dragonscale_bundle(
         root,
@@ -803,29 +946,31 @@ def command_extension_dragonscale(args: argparse.Namespace) -> int:
     )
     if args.check:
         missing = [write["path"] for write in operation["writes"]]
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.extension-check.v1",
                 "extension": "dragonscale",
                 "status": "ready" if not missing else "incomplete",
                 "ready": not missing,
                 "missing_paths": missing,
-            }
+            },
+            selection,
         )
         return 0 if not missing else 1
     if not operation["writes"]:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.extension-plan.v1",
                 "extension": "dragonscale",
                 "status": "noop",
                 "changed_paths": [],
-            }
+            },
+            selection,
         )
         return 0
     plan = inspect_bundle(root, operation)
     if not args.apply:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.extension-plan.v1",
                 "extension": "dragonscale",
@@ -833,7 +978,8 @@ def command_extension_dragonscale(args: argparse.Namespace) -> int:
                 "plan": plan,
                 "operation": operation,
                 **_approval_fields(root, operation, timestamp, plan=plan),
-            }
+            },
+            selection,
         )
         return 0
     approval = _require_approved_operation(args, root, operation)
@@ -855,7 +1001,7 @@ def _add_capture_queue_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def command_migrate(args: argparse.Namespace) -> int:
-    selection = _selection(args)
+    selection = _selection(args, write=args.apply)
     generated_at = args.generated_at or datetime.now(timezone.utc).replace(
         microsecond=0
     ).isoformat().replace("+00:00", "Z")
@@ -868,24 +1014,26 @@ def command_migrate(args: argparse.Namespace) -> int:
         generated_at=generated_at,
     )
     if not operation["writes"]:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.migration-plan.v1",
                 "status": "noop",
                 "vault_layout": "v1",
                 "changed_paths": [],
-            }
+            },
+            selection,
         )
         return 0
     if not args.apply:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.migration-plan.v1",
                 "status": "dry-run",
                 "operation": operation,
                 "changed_paths": [write["path"] for write in operation["writes"]],
                 **_approval_fields(selection.root, operation, generated_at),
-            }
+            },
+            selection,
         )
         return 0
     approval = _require_approved_operation(args, selection.root, operation)
@@ -909,6 +1057,7 @@ def _operation_id(prefix: str, timestamp: str, supplied: str | None) -> str:
 def command_init(args: argparse.Namespace) -> int:
     destination = Path(args.path).expanduser().resolve(strict=False)
     assert_not_plugin_tree(destination, PLUGIN_ROOT)
+    selection = VaultSelection(destination, "path-argument")
     generated_at = _timestamp_argument(args)
     operation = build_vault_bundle(
         destination,
@@ -920,17 +1069,18 @@ def command_init(args: argparse.Namespace) -> int:
     )
     scan = scan_vault(destination)
     if not operation["writes"]:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.initialization-plan.v1",
                 "status": "noop",
                 "scan": scan,
                 "changed_paths": [],
-            }
+            },
+            selection,
         )
         return 0
     if not args.apply:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.initialization-plan.v1",
                 "status": "dry-run",
@@ -938,7 +1088,8 @@ def command_init(args: argparse.Namespace) -> int:
                 "changed_paths": [write["path"] for write in operation["writes"]],
                 "operation": operation,
                 **_approval_fields(destination, operation, generated_at),
-            }
+            },
+            selection,
         )
         return 0
     # Refuse unsupported write platforms before creating the destination
@@ -995,6 +1146,7 @@ def command_adopt(args: argparse.Namespace) -> int:
     assert_not_plugin_tree(destination, PLUGIN_ROOT)
     if not destination.is_dir():
         raise VaultOperationError(f"not a directory: {destination}")
+    selection = VaultSelection(destination, "path-argument")
     generated_at = _timestamp_argument(args)
     operation = build_vault_bundle(
         destination,
@@ -1005,17 +1157,18 @@ def command_adopt(args: argparse.Namespace) -> int:
         force=args.force,
     )
     if not operation["writes"]:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.adoption-plan.v1",
                 "status": "noop",
                 "scan": scan_vault(destination),
                 "changed_paths": [],
-            }
+            },
+            selection,
         )
         return 0
     if not args.apply:
-        _emit(
+        _emit_plan(
             {
                 "schema": "claude-obsidian.adoption-plan.v1",
                 "status": "dry-run",
@@ -1023,7 +1176,8 @@ def command_adopt(args: argparse.Namespace) -> int:
                 "changed_paths": [write["path"] for write in operation["writes"]],
                 "operation": operation,
                 **_approval_fields(destination, operation, generated_at),
-            }
+            },
+            selection,
         )
         return 0
     approval = _require_approved_operation(args, destination, operation)
@@ -1033,10 +1187,10 @@ def command_adopt(args: argparse.Namespace) -> int:
 
 
 def command_checkpoint(args: argparse.Namespace) -> int:
-    selection = _selection(args)
+    selection = _selection(args, write=True)
     result = checkpoint_operation(
         selection.root,
-        args.operation_id,
+        args.operation_ids,
         message=args.message,
         include_raw=args.include_raw,
         run_lint=not args.skip_lint,
@@ -1047,9 +1201,19 @@ def command_checkpoint(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="claude-obsidian")
+    parser = argparse.ArgumentParser(
+        prog="claude-obsidian.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=EXIT_CODES,
+    )
     parser.add_argument("--version", action="version", version=__version__)
     subcommands = parser.add_subparsers(dest="command", required=True)
+
+    vault = subcommands.add_parser(
+        "vault", help="Print the selected vault and what selected it; read no note"
+    )
+    _add_vault_argument(vault)
+    vault.set_defaults(handler=command_vault)
 
     doctor = subcommands.add_parser(
         "doctor", help="Inspect vault selection and core readiness"
@@ -1090,6 +1254,7 @@ def build_parser() -> argparse.ArgumentParser:
             "active"
         ),
     )
+    _add_plan_argument(recover)
     recover.set_defaults(handler=command_transaction_recover)
     inspect = transaction_commands.add_parser(
         "inspect", help="Validate a bundle without writing"
@@ -1106,6 +1271,7 @@ def build_parser() -> argparse.ArgumentParser:
     prune_tx.add_argument("--apply", action="store_true")
     prune_tx.add_argument("--timeout", type=float, default=10.0)
     prune_tx.add_argument("--stale-after", type=float, default=3600.0)
+    _add_plan_argument(prune_tx)
     prune_tx.set_defaults(handler=command_transaction_prune)
 
     workflow = subcommands.add_parser('workflow', help='Inspect named workflow completeness or apply its reviewed transaction')
@@ -1266,6 +1432,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_capture_queue_arguments(queue_prune)
     queue_prune.add_argument("--keep-last", type=int, default=256)
     queue_prune.add_argument("--apply", action="store_true")
+    _add_plan_argument(queue_prune)
     queue_prune.set_defaults(handler=command_capture_queue_prune)
     queue_enqueue = queue_commands.add_parser("enqueue")
     _add_capture_queue_arguments(queue_enqueue)
@@ -1316,6 +1483,7 @@ def build_parser() -> argparse.ArgumentParser:
             "no queue worker is active"
         ),
     )
+    _add_plan_argument(queue_recover)
     queue_recover.set_defaults(handler=command_capture_queue_recover)
 
     mode = subcommands.add_parser(
@@ -1406,10 +1574,15 @@ def build_parser() -> argparse.ArgumentParser:
     adopt.set_defaults(handler=command_adopt)
 
     checkpoint = subcommands.add_parser(
-        "checkpoint", help="Explicitly commit one completed vault operation"
+        "checkpoint", help="Explicitly commit completed vault operations"
     )
     _add_vault_argument(checkpoint)
-    checkpoint.add_argument("operation_id")
+    checkpoint.add_argument(
+        "operation_ids",
+        nargs="+",
+        metavar="operation_id",
+        help="Completed operations for one commit; list all that changed the same files",
+    )
     checkpoint.add_argument("--message")
     checkpoint.add_argument("--include-raw", action="store_true")
     checkpoint.add_argument("--skip-lint", action="store_true")

@@ -3,6 +3,25 @@
 The Local REST API is an optional third-party Obsidian plugin. claude-obsidian
 does not install it, require it, or use it as a mutation transport.
 
+## Version floor and access
+
+- Use 5.6.0 or newer. Older versions up to 5.5.2 let a crafted path leave the
+  vault ([GHSA-h363-vqpq-479g](https://github.com/coddingtonbear/obsidian-local-rest-api/security/advisories/GHSA-h363-vqpq-479g),
+  high, 2026-11-27). It is the fourth high severity advisory of 2026, so read the
+  [advisory list](https://github.com/coddingtonbear/obsidian-local-rest-api/security/advisories)
+  again before each use.
+- One API key opens everything, read and write. The README describes no
+  read-only key, so read-only use is a rule this client keeps, not one the plugin
+  enforces.
+- Leave `Allow access to the configuration directory` off. It is off by default,
+  and a write there can run code in Obsidian.
+- The plugin has its own MCP server with the same key; see
+  [mcp-setup.md](mcp-setup.md).
+
+Source, opened 2026-12-22: the
+[plugin README](https://github.com/coddingtonbear/obsidian-local-rest-api)
+(changed 2026-11-24) and its advisories.
+
 ## Before use
 
 - Confirm the user installed and enabled the plugin intentionally.

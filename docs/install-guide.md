@@ -11,7 +11,10 @@ for development, but a normal user vault should be a separate directory.
 ## Requirements
 
 - Python 3.11 or newer
-- an Agent Skills compatible host, or Claude Code for the plugin adapter
+- an Agent Skills compatible host, or Claude Code 2.1.295 or newer for the
+  plugin. Its hooks use a field that arrived in 2.1.295 (2026-10-08); the
+  session types they name arrived by 2.1.214 (2026-07-18), see the
+  [Claude Code changelog](https://code.claude.com/docs/en/changelog)
 - Obsidian when you want its visual editor
 - Bash for installer and optional legacy-extension scripts
 - Git only for source development, release builds, or explicit checkpoints
@@ -26,6 +29,13 @@ Add the public catalog and install the namespaced plugin:
 claude plugin marketplace add AgriciDaniel/claude-obsidian
 claude plugin install claude-obsidian@agricidaniel-claude-obsidian
 claude plugin list
+```
+
+With Claude Code 2.1.292 or newer, [one command](https://code.claude.com/docs/en/plugins/publish)
+adds the catalog and installs the plugin:
+
+```bash
+claude plugin install claude-obsidian --marketplace AgriciDaniel/claude-obsidian
 ```
 
 Upgrading from 2.x or 3.0.0? See [Upgrade and rollback](#upgrade-and-rollback).
@@ -56,59 +66,70 @@ not convert the product repository into a user vault.
 
 ## Portable Agent Skills hosts
 
-The installer defaults to a no-write preview for Codex, OpenCode, and Gemini:
+Most hosts read one shared folder, `~/.agents/skills/`. The installer links the
+skills there once. It shows a preview until you add `--apply`:
 
 ```bash
 bash scripts/setup-multi-agent.sh
 bash scripts/setup-multi-agent.sh --apply
 ```
 
-It links each canonical `skills/<name>/` directory into the host's direct
-`<skill-root>/<name>/SKILL.md` discovery layout and deduplicates by resolved
-destination root. Codex and Gemini CLI both discover `~/.agents/skills/`, so the
-default install writes those 15 links once instead of creating a duplicate copy
-under `~/.gemini/skills/`. Destinations are created only when absent; an
-existing skill or link is never replaced. Check readiness without writing:
+Each skill is a link `~/.agents/skills/<name>` to `<product-repository>/skills/<name>`.
+You can also make these links by hand. A link is created only when nothing is
+there; an existing skill or link is never replaced. Check readiness without
+writing:
 
 ```bash
 bash scripts/setup-multi-agent.sh --check
 ```
 
-Antigravity supports either user-level (`~/.gemini/config/skills/`) or
-workspace-local (`<workspace>/.agents/skills/`) discovery:
+Where each host looks for skills in your home folder, from its own documentation,
+opened on 2026-12-22:
+
+| Host | Folder | `--host` value | Source |
+|---|---|---|---|
+| Antigravity app and CLI | `~/.agents/skills/` | `antigravity` | [Skills](https://antigravity.google/docs/skills) |
+| Antigravity IDE (standalone) | `~/.gemini/config/skills/` | `antigravity-ide` | [Skills](https://antigravity.google/docs/skills) |
+| Codex | `~/.agents/skills/` | `codex` | [Build skills](https://learn.chatgpt.com/docs/build-skills) |
+| Devin Desktop (was Windsurf) | `~/.agents/skills/` | `devin` | [Customizations](https://docs.devin.ai/desktop/devin-local/customizations) |
+| Gemini CLI | `~/.agents/skills/` | `gemini` | [Skills](https://geminicli.com/docs/cli/skills/) |
+| GitHub Copilot | `~/.agents/skills/` | `copilot` | [Agent skills](https://docs.github.com/en/copilot/concepts/customizations/agent-skills) |
+| Grok Build (was Cursor) | `~/.agents/skills/` | `grok-build` | [Agent skills](https://docs.grok.com/build/agents-window/skills) |
+| OpenCode | `~/.agents/skills/` | `opencode` | [Skills](https://opencode.ai/docs/skills/) |
+| ZCode | `~/.zcode/skills/` | `zcode` | [Skills](https://zcode.z.ai/en/docs/skill) |
+
+These hosts are not tested by us. ZCode and the Antigravity IDE need their own
+`--host` value, for example:
 
 ```bash
-bash scripts/setup-multi-agent.sh --host antigravity --apply
-bash scripts/setup-multi-agent.sh --host antigravity --workspace <workspace> --apply
-```
-
-Cursor and Windsurf use workspace-local discovery and require an explicit
-workspace:
-
-```bash
-bash scripts/setup-multi-agent.sh --host cursor --host windsurf \
-  --workspace <workspace> --apply
-```
-
-ZCode is opt-in and user-level (no `--workspace` needed):
-
-```bash
-bash scripts/setup-multi-agent.sh --host zcode
 bash scripts/setup-multi-agent.sh --host zcode --apply
 ```
 
-You can also create equivalent per-skill links manually. For each `<name>` under
-the product's `skills/` directory, link that directory at:
+`--host all` covers every folder in the table.
 
-```text
-Codex / Gemini CLI:      ~/.agents/skills/<name>          -> <product-repository>/skills/<name>
-OpenCode:                ~/.config/opencode/skills/<name> -> <product-repository>/skills/<name>
-Antigravity (user):      ~/.gemini/config/skills/<name>   -> <product-repository>/skills/<name>
-Antigravity (workspace): <workspace>/.agents/skills/<name> -> <product-repository>/skills/<name>
-ZCode:                   ~/.zcode/skills/<name>           -> <product-repository>/skills/<name>
-Cursor:                  <workspace>/.cursor/skills/<name>   -> <product-repository>/skills/<name>
-Windsurf:                <workspace>/.windsurf/skills/<name> -> <product-repository>/skills/<name>
+**Google plans.** Since 2026-06-18 free, AI Pro and AI Ultra accounts use
+Antigravity. Gemini CLI remains for Gemini Code Assist Standard and Enterprise
+licenses and for paid API keys, see its
+[README](https://github.com/google-gemini/gemini-cli/blob/main/README.md).
+
+**New names.** [Windsurf is now Devin Desktop](https://docs.devin.ai/desktop/devin-desktop-faq)
+and [Cursor is now Grok Build](https://grok.com/news/cursor-is-now-grok-build).
+The old values `--host windsurf` and `--host cursor` keep working.
+
+### For one project only
+
+The shared folder already covers all your projects. To link the skills in a
+single project instead, name it:
+
+```bash
+bash scripts/setup-multi-agent.sh --host antigravity --workspace <workspace> --apply
 ```
+
+With `--workspace`, `antigravity`, `copilot`, `devin` and `grok-build` use
+`<workspace>/.agents/skills/`. `cursor` and `windsurf` use the folders of earlier
+versions, `<workspace>/.cursor/skills/` and `<workspace>/.windsurf/skills/`, which
+Grok Build and Devin Desktop still read. The Grok Build terminal app reads none
+of these project folders, so use the shared folder for it.
 
 ## Create a new vault
 
@@ -178,7 +199,7 @@ Mutable commands use this precedence:
 
 1. `--vault <path>`
 2. `CLAUDE_OBSIDIAN_VAULT`
-3. nearest `.claude-obsidian.json`
+3. nearest `.claude-obsidian.json` (only a vault inside that file's own folder)
 4. nearest unambiguous initialized vault from the current directory
 
 If selection fails, the command exits without mutation. The product/plugin root
@@ -216,6 +237,11 @@ bash scripts/setup-dragonscale.sh --vault <vault>
 Read each script's preview before applying. Retrieval may use local BM25 alone;
 model-based contextual prefixes or remote endpoints require explicit egress
 consent. Optional tools such as Ollama and defuddle are capability-detected.
+DragonScale is an optional extra for large vaults; its
+[guide](dragonscale-guide.md) says what each part does.
+
+Using the vault on more than one computer? Use one writer machine at a time and
+read [using a vault on several devices](multiple-devices.md) first.
 
 ## First operation
 
@@ -261,8 +287,7 @@ Restart Claude Code after either path. Managed settings that name
 `agricidaniel-obsidian` need an administrator change. See the
 [namespace migration](namespace-migration.md) for verification and rollback.
 
-For non-Claude hosts (Codex, OpenCode, Gemini CLI, Antigravity, ZCode, Cursor,
-and Windsurf), pull the updated product clone and re-check or refresh links:
+For other hosts, pull the updated product clone and refresh the links:
 
 ```bash
 git pull
@@ -271,22 +296,22 @@ bash scripts/setup-multi-agent.sh --apply
 ```
 
 Pass the same `--host` and `--workspace` flags you used during installation.
-Existing skill symlinks automatically see updated skill text after `git pull`;
-`--apply` only adds links for any newly introduced skills without overwriting
-existing files.
+Existing links see updated skill text right after `git pull`; `--apply` only adds
+links for new skills.
 
-Gemini CLI links moved in 3.1.0 from `~/.gemini/skills/` to the shared
-`~/.agents/skills/` root that Codex also reads. `--apply` creates the new links
-but leaves the old ones in place, and `--check` does not report them. After
-upgrading, list `~/.gemini/skills/` and remove the per-skill symlinks that point
-into this product's `skills/` directory, so Gemini CLI does not discover the
-same skills from two roots:
+Earlier versions linked the skills a second time for OpenCode
+(`~/.config/opencode/skills/`), Antigravity (`~/.gemini/config/skills/`) and
+Gemini CLI (`~/.gemini/skills/`). These links still work, but a host that reads
+both folders finds every skill twice. The installer reports such a folder as
+`OLD LINKS` and prints the command that cleans it, for example:
 
 ```bash
-find ~/.gemini/skills -maxdepth 1 -type l -lname '*/skills/*' -print
+bash scripts/setup-multi-agent.sh --uninstall --from ~/.config/opencode/skills
+bash scripts/setup-multi-agent.sh --uninstall --from ~/.config/opencode/skills --apply
 ```
 
-Review that list, then delete only the links that resolve into this product.
+It never deletes them on its own. Keep the links in `~/.gemini/config/skills/` if
+you use the standalone Antigravity IDE.
 
 Upgrade product code independently from the user vault. Before a migration or
 large ingest, make a normal backup or snapshot. Knowledge writes are journaled;
@@ -299,8 +324,8 @@ python3 scripts/claude-obsidian.py transaction recover --vault <vault>
 Recovery conservatively preserves stale or foreign lock identities. Only after
 confirming no writer is active may an operator add `--force-stale-lock`.
 
-Git history is optional and never automatic. To checkpoint exactly one
-completed transaction:
+Git history is optional and never automatic. To checkpoint a completed
+transaction (list several ids when they changed the same files):
 
 ```bash
 python3 scripts/claude-obsidian.py checkpoint <operation-id> --vault <vault> \
@@ -320,8 +345,23 @@ claude plugin uninstall claude-obsidian@agricidaniel-claude-obsidian
 claude plugin marketplace remove agricidaniel-claude-obsidian
 ```
 
-For portable hosts, remove only the per-skill links that the installer reported.
-User notes, sources, ledgers, and Obsidian settings remain untouched.
+For portable hosts, preview the removal of the skill links, then apply it. Do
+this before you delete the product clone:
+
+```bash
+bash scripts/setup-multi-agent.sh --uninstall
+bash scripts/setup-multi-agent.sh --uninstall --apply
+```
+
+This looks in every folder in your home folder that this or an earlier version
+used, and removes only links that lead to a skill of this clone. Real folders,
+links to anything else and the emptied folders stay. Add `--workspace <folder>`
+to look in a project too, or use `--from <folder>` to clean one folder only. To
+go back, run the installer again.
+
+User notes, sources, ledgers, and Obsidian settings remain untouched. The small
+folder `~/.local/state/skill-approvals` holds approval plans of this and other
+plugins by the same author; it is safe to delete when none of them is in use.
 
 ## Troubleshooting
 
@@ -329,9 +369,10 @@ User notes, sources, ledgers, and Obsidian settings remain untouched.
 |---|---|
 | Skill is not discovered | Confirm `<host-skill-root>/<name>/SKILL.md` resolves to the matching product skill; rerun installer `--check`. |
 | Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. |
+| `VAULT_OUTSIDE_WORKSPACE` | A project config points to a vault outside its own folder. If you mean that vault, repeat the command with `--vault <path>`, or set `CLAUDE_OBSIDIAN_VAULT` to use it from every project. |
 | Plugin-root refusal | Select a separate user vault; plugin cache writes are unsupported. |
 | Transaction conflict / exit 75 | Another operation is active or a target changed; reread, rebuild, and inspect a new bundle. |
-| Obsidian CLI is unavailable | Use filesystem reads; start/update Obsidian before retrying CLI transport. |
+| Obsidian CLI is unavailable | Use filesystem reads; start Obsidian, or update it to 1.15.1 or newer, before retrying CLI transport. |
 | Capture adapter is not implemented | Inspect `capture adapters`; configure a separate runner only with explicit consent. |
 | Writes refused with `UNSUPPORTED_PLATFORM` on Windows | Vault mutation requires WSL; see the [Windows and WSL guide](windows-wsl.md). |
 | WSL installed but `wsl --status` hangs | Follow Microsoft's diagnostic and reporting flow in the [Windows and WSL guide](windows-wsl.md#wsl-troubleshooting); do not assume a cause without evidence. |
