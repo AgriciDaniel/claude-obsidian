@@ -38,8 +38,8 @@ GUIDES = [
 ]
 # Words that stand for a value with a fixed set of answers.
 EXAMPLES = {"$MODE": "lyt", "MODE": "lyt"}
-# Named in the text, but not ours: Obsidian Headless and a CSS variable.
-OTHER_TOOLS = {"--continuous", "--callout-color"}
+# Named in the text, but not ours: Obsidian Headless, a CSS variable and curl.
+OTHER_TOOLS = {"--continuous", "--callout-color", "--cacert"}
 SHELL_ENDS = {">", ">>", "|", "&&", "||", ";", "<"}
 
 

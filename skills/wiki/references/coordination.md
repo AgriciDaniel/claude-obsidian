@@ -41,8 +41,12 @@ machine that has the full vault. Do not run `adopt` on the partial copy to make
 ## Obsidian Headless
 
 `ob sync` (open beta) syncs a vault without the app. It leaves out the same
-hidden files. Three rules:
+hidden files. Four rules:
 
+- Use version 0.0.13 or newer. In older versions a change of the sync filters could
+  delete remote files
+  ([changelog](https://github.com/obsidianmd/obsidian-headless/blob/master/CHANGELOG.md),
+  read 2026-12-23).
 - Use app Sync or Headless Sync on one device, not both; the vendor warns of data
   conflicts.
 - Stop `ob sync --continuous` before a transaction and start it again after the

@@ -175,9 +175,9 @@
     {
       "repository": "coddingtonbear/obsidian-local-rest-api",
       "url": "https://github.com/coddingtonbear/obsidian-local-rest-api",
-      "revision": "bbb3e75adad369fb63c7eb680506ce350bbaa9c9",
-      "checked_on": "2026-10-17",
-      "recheck_by": "2027-01-15",
+      "revision": "ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -185,18 +185,18 @@
       "inspected_files": [
         {
           "path": "LICENSE",
-          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/bbb3e75adad369fb63c7eb680506ce350bbaa9c9/LICENSE",
+          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d/LICENSE",
           "sha256": "c9414415db6e70597f6ae3d8d08a3b7d550d78700a11436c17cff6506dd3676a"
         },
         {
           "path": "src/conditionalRequests.ts",
-          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/bbb3e75adad369fb63c7eb680506ce350bbaa9c9/src/conditionalRequests.ts",
+          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d/src/conditionalRequests.ts",
           "sha256": "3be0b98cb4b10b06ed5c72223240923ac759619c0929d89353fa3129f5f99db0"
         },
         {
           "path": "src/integration/security.test.ts",
-          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/bbb3e75adad369fb63c7eb680506ce350bbaa9c9/src/integration/security.test.ts",
-          "sha256": "5356aab17f2adfd25410e27f2cbf89929573c475ab70e4068dda3e27f2dc22b2"
+          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d/src/integration/security.test.ts",
+          "sha256": "ba3d3194d6461adf65f3922c83d6f4c11e1c9fa4350d4b653aa6dc3cc0e154fd"
         }
       ],
       "local_paths": [
@@ -498,10 +498,19 @@
     },
     {
       "url": "https://obsidian.md/help/cli",
-      "checked_on": "2026-12-22",
-      "recheck_by": "2027-03-22",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
-      "native_versions_tested": []
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Obsidian CLI requires the Obsidian app to be running. If Obsidian is not running, the first command you run launches Obsidian.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki-cli/SKILL.md"
+          ]
+        }
+      ]
     },
     {
       "url": "https://obsidian.md/help/bases/functions",
@@ -581,9 +590,9 @@
       "native_versions_tested": []
     },
     {
-      "url": "https://obsidian.md/changelog/2026-12-21-desktop-v1.16.2/",
-      "checked_on": "2026-12-22",
-      "recheck_by": "2027-03-22",
+      "url": "https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
@@ -772,6 +781,71 @@
           ]
         }
       ]
+    },
+    {
+      "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/releases/tag/5.6.0",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Obsidian 1.15.1 or later is required. On older versions, Obsidian won't offer you this update",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/rest-api.md",
+            "skills/wiki/references/mcp-setup.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/coddingtonbear/obsidian-local-rest-api",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "They are on by default; turn them off under Settings → Local REST API → Advanced settings → Enable signed URLs",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/rest-api.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/obsidianmd/obsidian-headless/blob/master/CHANGELOG.md",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Fix changing sync filters can cause remote files to be deleted rather than downloading those files.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/coordination.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://obsidian.md/help/sync/settings",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Restart the application to apply the new settings.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/multiple-devices.md"
+          ]
+        }
+      ]
     }
   ],
   "local_fallbacks": [
@@ -781,7 +855,7 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "85145875fd5b3159ac55b3e4264618d2c129d6fdd899f9d5de8da79790037cb4"
+      "sha256": "24c1919ed68463c8b0d4dea3ee20d0e82b1538cdfc316d5dbfe028dec6c5cd79"
     },
     {
       "path": "skills/defuddle/SKILL.md",
@@ -801,7 +875,7 @@
     },
     {
       "path": "skills/wiki/references/coordination.md",
-      "sha256": "e0ef63867d8f3c919807e10b6a09a62c3e8cae7c25b722d95f69e64fffefe074"
+      "sha256": "36ebe828f00940c53621b3a0ef783f3cdd1da4b384cd36b6b1d93c00c64d0b27"
     },
     {
       "path": "skills/wiki/references/dataview.md",
@@ -825,7 +899,7 @@
     },
     {
       "path": "skills/wiki/references/rest-api.md",
-      "sha256": "96f1b2d0dca67dac16c03a9a414d45568585d522d923415c68542ab0aceecbf6"
+      "sha256": "0e828a7525525a9247382d197e9011c89846850a93de89c09a477efd944f586b"
     }
   ]
 }

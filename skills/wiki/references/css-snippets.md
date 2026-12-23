@@ -84,7 +84,7 @@ Guide the user to set these in Graph View settings (click the settings icon in t
 
 ## Custom Callouts
 
-The snippet above adds **four custom callout types** beyond Obsidian's built-in set (`note`, `tip`, `warning`, `info`, `todo`, `success`, `question`, `failure`, `danger`, `bug`, `example`, `quote`). The `vault-colors.css` that `init` creates colors folders only; it has no callout rules. The four types get their color and icon only after the user adds the snippet above. Without it, they fall back to default callout styling (still readable, just plain).
+The snippet above adds **four custom callout types** beyond Obsidian's built-in set (`note`, `abstract`, `tip`, `warning`, `info`, `todo`, `success`, `question`, `failure`, `danger`, `bug`, `example`, `quote`). The `vault-colors.css` that `init` creates colors folders only; it has no callout rules. The four types get their color and icon only after the user adds the snippet above. Without it, they fall back to default callout styling (still readable, just plain).
 
 | Custom callout | Color | Icon | Use for |
 |---|---|---|---|

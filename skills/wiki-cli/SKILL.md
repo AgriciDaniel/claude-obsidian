@@ -53,10 +53,13 @@ Trust `available.cli.usable`, not merely `present` or exit status. A supported
 CLI can still be unavailable because the Obsidian app is not running, command
 line access is disabled, or its response is an error. In a sandboxed shell,
 "unable to find Obsidian" can also mean that the sandbox blocks the CLI. Use
-filesystem reads as the portable fallback.
+filesystem reads as the portable fallback. When the app is closed, the first CLI
+command can open it, so tell the user before you probe on their desktop.
 
 Scripted use needs Obsidian
-[1.15.1 or newer](https://obsidian.md/changelog/2026-11-12-desktop-v1.15.1/).
+[1.15.1 or newer](https://obsidian.md/changelog/2026-11-12-desktop-v1.15.1/), and an
+installer of version 1.12.7 or newer, which the app does not update by itself
+([CLI Help](https://obsidian.md/help/cli), read 2026-12-23).
 Older versions could print nothing for a slow command, which looks like "no
 matches", so the detector reports them as `unsupported`.
 

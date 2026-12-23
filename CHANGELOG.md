@@ -39,6 +39,11 @@ implementation record for older releases.
   it left out. The full report of a large vault was longer than Claude Code shows,
   with the summary near the end. `wiki-lint` starts with the short report and gives
   its worker the path of the full one.
+- Obsidian facts, read again on 2026-12-23: Local REST API 5.6.0 needs Obsidian
+  1.15.1, and an older app never offers that safer version. Signed URLs of that
+  plugin work without the key. Obsidian Headless older than 0.0.13 could delete
+  remote files. The Obsidian command line also needs installer 1.12.7, and its first
+  command can open the app. A changed Sync setting applies after a restart.
 
 ## [4.0.0] - 2026-12-22
 
