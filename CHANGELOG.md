@@ -7,6 +7,11 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pass the SessionStart and Stop adapter arguments through the shared hook
+  command so Copilot CLI launches the adapter instead of bare Python (#220).
+
 ## [3.1.1] - 2026-12-17
 
 Patch release for one lint performance fix. No other code changes.

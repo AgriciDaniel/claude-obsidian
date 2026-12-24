@@ -6,12 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/claude-obsidian.py",
-              "hook",
-              "session-start"
-            ],
+            "command": "python3 -I -c \"import os, runpy; runpy.run_path(os.path.join(os.environ['CLAUDE_PLUGIN_ROOT'], 'scripts', 'claude-obsidian.py'), run_name='__main__')\" hook session-start",
             "timeout": 15
           }
         ]
@@ -22,12 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/claude-obsidian.py",
-              "hook",
-              "stop"
-            ],
+            "command": "python3 -I -c \"import os, runpy; runpy.run_path(os.path.join(os.environ['CLAUDE_PLUGIN_ROOT'], 'scripts', 'claude-obsidian.py'), run_name='__main__')\" hook stop",
             "timeout": 15
           }
         ]

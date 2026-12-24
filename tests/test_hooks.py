@@ -7,6 +7,8 @@ import json
 import io
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,38 +50,52 @@ def test_hook_schema_uses_supported_session_start_shape() -> None:
     assert session[0]["matcher"] == "startup|resume|clear|compact|fork"
     for handler in session[0]["hooks"]:
         assert handler["type"] in {"command", "mcp_tool"}
-        assert handler["command"] == "python3"
-        assert handler["args"][0].startswith("${CLAUDE_PLUGIN_ROOT}/")
         assert handler["timeout"] == 15
     assert hooks["Stop"][0]["hooks"][0]["type"] == "command"
     assert hooks["Stop"][0]["hooks"][0]["timeout"] == 15
     assert "matcher" not in hooks["Stop"][0]
 
 
-def test_fork_dispatch_keeps_session_context_explicit_and_read_only() -> None:
+def test_shell_dispatch_runs_lifecycle_hooks_without_separate_args() -> None:
     config = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
     matches = [group for group in config["hooks"]["SessionStart"] if re.fullmatch(group.get("matcher", ".*"), "fork")]
     assert len(matches) == 1, "fork must dispatch the current SessionStart handler"
-    handler = matches[0]["hooks"][0]
-    command = [handler["command"], *[arg.replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT)) for arg in handler["args"]]]
     with tempfile.TemporaryDirectory() as directory:
-        vault = make_vault(Path(directory) / "vault", "FORK_CONTEXT_SENTINEL\n")
+        base = Path(directory)
+        plugin = base / "plugin space & $data's"
+        (plugin / "scripts").mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts/claude-obsidian.py", plugin / "scripts/claude-obsidian.py")
+        shutil.copytree(ROOT / "claude_obsidian", plugin / "claude_obsidian", ignore=shutil.ignore_patterns("__pycache__"))
+        vault = make_vault(base / "vault", "FORK_CONTEXT_SENTINEL\n")
+        (vault / ".vault-meta/mutation.lock").mkdir(parents=True)
         before = {p.relative_to(vault).as_posix(): p.read_bytes() for p in vault.rglob("*") if p.is_file()}
-        for enabled in (False, True):
-            env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE_OBSIDIAN_")}
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
-            env["CLAUDE_OBSIDIAN_VAULT"] = str(vault)
-            if enabled:
-                env["CLAUDE_OBSIDIAN_SESSION_CONTEXT"] = "1"
-            result = subprocess.run(command, cwd=vault, env=env, input=json.dumps({"hook_event_name": "SessionStart", "source": "fork", "cwd": str(vault)}), capture_output=True, text=True, timeout=10)
-            assert result.returncode == 0, result.stderr
-            if enabled:
-                assert "FORK_CONTEXT_SENTINEL" in result.stdout
-                assert len(result.stdout.encode("utf-8")) < MAX_CONTEXT_BYTES + 1000
-            else:
-                assert result.stdout == ""
-            after = {p.relative_to(vault).as_posix(): p.read_bytes() for p in vault.rglob("*") if p.is_file()}
-            assert before == after
+        env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE_OBSIDIAN_")}
+        env.update(CLAUDE_PLUGIN_ROOT=str(plugin), CLAUDE_OBSIDIAN_VAULT=str(vault))
+
+        def run_hook(handler: dict, event: str, **fields: object) -> str:
+            # Use the test interpreter even on hosts that lack a python3 alias.
+            interpreter = subprocess.list2cmdline([sys.executable]) if os.name == "nt" else shlex.quote(sys.executable)
+            executable, separator, arguments = handler["command"].partition(" ")
+            assert executable == "python3"
+            payload = {"hook_event_name": event, "cwd": str(vault), **fields}
+            result = subprocess.run(
+                interpreter + separator + arguments, shell=True, cwd=vault, env=env,
+                input=json.dumps(payload), capture_output=True, encoding="utf-8", timeout=10,
+            )
+            assert result.returncode == 0, f"{event}: {result.stderr}"
+            return result.stdout
+
+        stop = config["hooks"]["Stop"][0]["hooks"][0]
+        status = json.loads(run_hook(stop, "Stop", stop_hook_active=False))
+        assert "mutation lock is still present" in status["systemMessage"]
+        session_start = matches[0]["hooks"][0]
+        assert run_hook(session_start, "SessionStart", source="fork") == ""
+        env["CLAUDE_OBSIDIAN_SESSION_CONTEXT"] = "1"
+        context = run_hook(session_start, "SessionStart", source="fork")
+        assert "FORK_CONTEXT_SENTINEL" in context
+        assert len(context.encode("utf-8")) < MAX_CONTEXT_BYTES + 1000
+        after = {p.relative_to(vault).as_posix(): p.read_bytes() for p in vault.rglob("*") if p.is_file()}
+        assert before == after
 
 
 def test_context_is_bounded_and_delimiter_safe() -> None:
@@ -703,7 +719,7 @@ def main() -> None:
     test_session_start_script_emits_utf8_under_a_legacy_console_encoding()
     test_session_context_fifo_hot_cache_never_blocks()
     test_hook_schema_uses_supported_session_start_shape()
-    test_fork_dispatch_keeps_session_context_explicit_and_read_only()
+    test_shell_dispatch_runs_lifecycle_hooks_without_separate_args()
     test_context_is_bounded_and_delimiter_safe()
     test_context_strips_c1_bidi_and_invisible_unicode_controls()
     test_context_is_silent_without_explicit_environment_opt_in()

@@ -21,11 +21,9 @@ FAT/exFAT volumes (typical USB sticks) and some network shares are refused with
 
 ## Claude Code hooks and python3 on Windows
 
-`hooks/hooks.json` spawns each hook using the [Claude Code exec-form command
-hook](https://code.claude.com/docs/en/hooks): `"command": "python3"` with an
-`args` array. Claude Code resolves `python3` as an executable on `PATH` and
-spawns it directly; there is no shell, so no `.bat` shim, alias function, or
-shell profile is consulted.
+`hooks/hooks.json` starts each lifecycle hook with a shell command that runs
+`python3`. The launcher reads the plugin root from the hook environment inside
+Python, so paths with spaces work without shell-specific path expansion.
 
 WSL and most Linux and macOS Python installs provide a `python3` on `PATH` by
 default, so hooks work there without extra setup. Native Windows commonly does
@@ -40,11 +38,9 @@ not:
   execution alias in Windows Settings, then install Python from python.org
   or WSL and confirm the real interpreter is on `PATH`.
 
-When `python3` cannot be resolved, Claude Code fails to spawn the hook
-process, so claude-obsidian's own code never runs and cannot emit a
-diagnostic. SessionStart context and Stop recovery warnings are both silently
-absent in that case; the rest of claude-obsidian (skills and the CLI) is
-unaffected, since only the optional hook path depends on `python3`.
+If the hook shell cannot run `python3`, check the host's hook logs for a launch
+error. SessionStart context and Stop recovery warnings depend on the hook
+interpreter. The skills and CLI can still use your configured Python interpreter.
 
 ## Why writes require WSL
 
