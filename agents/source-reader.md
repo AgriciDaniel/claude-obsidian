@@ -7,6 +7,8 @@ description: >
   the question, the approved domains and a fetch budget. Never give it vault
   text, private paths or secrets.
 model: sonnet
+effort: medium
+omitClaudeMd: true
 maxTurns: 30
 tools: WebSearch, WebFetch
 disallowedTools: Bash, Read, Write, Edit, Grep, Glob, NotebookEdit

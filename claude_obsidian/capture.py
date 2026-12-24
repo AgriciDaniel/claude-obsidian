@@ -31,11 +31,18 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, cast
 from urllib.parse import urlsplit, urlunsplit
 
+from .errors import ShortPathError
 from .fs_confined import fsync_directory_fd
 from .json_utils import strict_json_loads as _strict_json_loads
 from .locks import build_lock_owner_metadata, may_reap_lock_owner, process_alive as _process_alive
 
-from .paths import RESERVED_WINDOWS_DEVICE_NAMES, canonical, is_relative_to, read_open_flags
+from .paths import (
+    RESERVED_WINDOWS_DEVICE_NAMES,
+    canonical,
+    is_relative_to,
+    read_open_flags,
+    shown_path,
+)
 from .transaction import (
     BUNDLE_SCHEMA,
     TransactionValidationError,
@@ -95,7 +102,7 @@ _SAFE_CAPTURE_EXTENSIONS = (
 _UNPORTABLE_FILENAME_CHARS = frozenset(':<>|?*"')
 
 
-class CaptureError(RuntimeError):
+class CaptureError(ShortPathError):
     """Base error with a stable machine-readable code."""
 
     def __init__(self, code: str, message: str):
@@ -156,7 +163,7 @@ def _safe_runtime_dir(vault_root: Path) -> Path:
     root = canonical(vault_root)
     if not root.is_dir():
         raise CaptureValidationError(
-            "VAULT_MISSING", f"vault is not a directory: {root}"
+            "VAULT_MISSING", f"vault is not a directory: {shown_path(root)}"
         )
     root_fd = -1
     runtime_fd = -1
@@ -1774,7 +1781,7 @@ class CaptureQueue:
         self.vault_root = canonical(vault_root)
         if not self.vault_root.is_dir():
             raise CaptureValidationError(
-                "VAULT_MISSING", f"vault is not a directory: {self.vault_root}"
+                "VAULT_MISSING", f"vault is not a directory: {shown_path(self.vault_root)}"
             )
         self.runtime = self.vault_root / ".vault-meta" / "capture"
         self.path = self.runtime / "queue.json"

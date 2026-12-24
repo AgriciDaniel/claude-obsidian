@@ -2,8 +2,22 @@
 
 from __future__ import annotations
 
+from .paths import shown_path
 
-class TransactionError(RuntimeError):
+
+class ShortPathError(RuntimeError):
+    """An error whose text may quote a system error, and with it a whole path."""
+
+    def __str__(self) -> str:
+        text = super().__str__()
+        cause = self.__cause__
+        for path in (getattr(cause, "filename", None), getattr(cause, "filename2", None)):
+            if isinstance(path, str):
+                text = text.replace(repr(path), f"'{shown_path(path)}'")
+        return text
+
+
+class TransactionError(ShortPathError):
     exit_code = 1
 
     def __init__(self, code: str, message: str):
@@ -28,6 +42,7 @@ class TerminationRequested(BaseException):
 
 
 __all__ = [
+    "ShortPathError",
     "TerminationRequested",
     "TransactionConflict",
     "TransactionError",

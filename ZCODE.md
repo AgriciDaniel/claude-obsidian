@@ -6,8 +6,9 @@ Read `AGENTS.md` as the canonical host-neutral contract. Skills live in
 ZCode reads `AGENTS.md` at the workspace and user scope natively (per the
 ZCode Agent documentation, https://zcode.z.ai/en/docs/agents), so no mirrored
 rules file is needed. User-level skills are discovered at
-`~/.zcode/skills/<skill-name>/SKILL.md` (https://zcode.z.ai/en/docs/skill).
-Install skill discovery with:
+`~/.zcode/skills/<skill-name>/SKILL.md` (https://zcode.z.ai/en/docs/skill). The same
+page says that ZCode "also supports the .agents/skills folder" (read 2026-12-23), so
+it may already show skills that you linked for other tools. If not, install skill discovery with:
 
 ```bash
 bash scripts/setup-multi-agent.sh --host zcode

@@ -19,6 +19,7 @@ PRODUCT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PRODUCT_ROOT))
 
 from claude_obsidian.hook_adapter import force_utf8_stdio
+from claude_obsidian.paths import short_system_errors
 from claude_obsidian.retrieval_eval import EvaluationError, IndexNotReadyError, run_fixture, run_quality
 
 
@@ -50,4 +51,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with short_system_errors():
+        raise SystemExit(main())

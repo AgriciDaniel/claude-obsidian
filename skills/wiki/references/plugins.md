@@ -54,6 +54,16 @@ configured inbox, preserve its locator and hash, and ingest it through the
 normal provenance workflow. A clip is not evidence of truth merely because it
 was successfully imported. Do not execute captured HTML or its embedded scripts.
 
+## Obsidian features that change notes
+
+Since Obsidian 1.16 ([changelog](https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/),
+read 2026-12-23) two features of the app can change notes outside a transaction:
+
+- **Default template for new notes** fills every blank note, also one made by a click
+  on a dead link. Such a page has the template's properties, not ours.
+- **Rename** and **Move to** on a tag update that tag "in every note". Finish or
+  inspect an open plan again after it, because the hashes no longer match.
+
 ## Existing plugin syntax
 
 Prefer native Bases when it meets the view need. For an existing Dataview

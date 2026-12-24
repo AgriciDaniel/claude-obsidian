@@ -56,7 +56,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[2])
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import VaultSelectionError, resolve_vault_root, short_system_errors
 from claude_obsidian.transaction import TransactionError, read_vault_regular
 
 explicit = sys.argv[1] or None
@@ -85,23 +85,24 @@ if raw is not None:
 
 highest = 0
 wiki = root / "wiki"
-if wiki.is_dir() and not wiki.is_symlink():
-    for page in sorted(wiki.rglob("*.md")):
-        if page.is_symlink() or not page.is_file():
-            continue
-        try:
-            page.resolve(strict=True).relative_to(wiki.resolve(strict=True))
-            text = page.read_text(encoding="utf-8", errors="replace")
-        except (OSError, ValueError):
-            continue
-        lines = text.splitlines()
-        if not lines or lines[0].strip() != "---":
-            continue
-        for line in lines[1:]:
-            if line.strip() == "---":
-                break
-            match = re.fullmatch(r"address:\s*[cl]-([0-9]{6})\s*", line)
-            if match:
-                highest = max(highest, int(match.group(1)))
+with short_system_errors():
+    if wiki.is_dir() and not wiki.is_symlink():
+        for page in sorted(wiki.rglob("*.md")):
+            if page.is_symlink() or not page.is_file():
+                continue
+            try:
+                page.resolve(strict=True).relative_to(wiki.resolve(strict=True))
+                text = page.read_text(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                continue
+            lines = text.splitlines()
+            if not lines or lines[0].strip() != "---":
+                continue
+            for line in lines[1:]:
+                if line.strip() == "---":
+                    break
+                match = re.fullmatch(r"address:\s*[cl]-([0-9]{6})\s*", line)
+                if match:
+                    highest = max(highest, int(match.group(1)))
 print(highest + 1)
 PY

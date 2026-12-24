@@ -69,6 +69,8 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     read_open_flags,
     resolve_vault_root,
+    short_system_errors,
+    shown_path,
 )
 from claude_obsidian.transaction import (
     TransactionError,
@@ -152,7 +154,7 @@ def load_config():
         validate_mode_folders(merged)
         return merged
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
-        print(f"ERR: cannot parse {MODE_PATH}: {e}", file=sys.stderr)
+        print(f"ERR: cannot parse {shown_path(MODE_PATH)}: {e}", file=sys.stderr)
         print(
             "  Existing mode configuration is invalid; repair it before routing.",
             file=sys.stderr,
@@ -468,4 +470,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with short_system_errors():
+        sys.exit(main())

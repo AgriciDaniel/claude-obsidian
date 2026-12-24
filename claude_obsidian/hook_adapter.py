@@ -12,7 +12,7 @@ import sys
 import threading
 import unicodedata
 from pathlib import Path
-from typing import Mapping, TextIO
+from typing import Callable, Mapping, TextIO
 
 from .json_utils import strict_json_loads
 from .paths import (
@@ -550,6 +550,19 @@ def _bounded_status(
     return encoded[: MAX_STATUS_BYTES - 3].decode("utf-8", errors="ignore") + "..."
 
 
+def _hook_text(read: Callable[..., str], **options: object) -> str:
+    """The text of one status hook, or nothing when the system refuses a path.
+
+    A hook must not fail a session. Before Python 3.14 Path.exists() and the like
+    raise for a path that is too long or that may not be entered.
+    """
+
+    try:
+        return read(**options)
+    except OSError:
+        return ""
+
+
 def emit_session_start(
     stream: TextIO = sys.stdout,
     *,
@@ -557,11 +570,11 @@ def emit_session_start(
     environ: Mapping[str, str] | None = None,
     plugin_root: Path | str | None = None,
 ) -> int:
-    context = session_start_context(
-        start=start, environ=environ, plugin_root=plugin_root
+    context = _hook_text(
+        session_start_context, start=start, environ=environ, plugin_root=plugin_root
     )
-    status = stop_status(
-        start=start, environ=environ, plugin_root=plugin_root, recovery_only=True
+    status = _hook_text(
+        stop_status, start=start, environ=environ, plugin_root=plugin_root, recovery_only=True
     )
     if status:
         # A message for the person needs JSON; the context then travels with it.
@@ -585,7 +598,9 @@ def emit_stop_status(
     plugin_root: Path | str | None = None,
     read_input: bool = False,
 ) -> int:
-    status = stop_status(start=start, environ=environ, plugin_root=plugin_root)
+    status = _hook_text(
+        stop_status, start=start, environ=environ, plugin_root=plugin_root
+    )
     # While a background task runs, an open write is normal, not a leftover.
     # The next Stop or SessionStart reports it if it is still there.
     if status and not (read_input and _read_hook_input().get("background_tasks")):

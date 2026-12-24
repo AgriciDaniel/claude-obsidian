@@ -102,7 +102,16 @@ resolve_status=$?
 set -e
 [ "$resolve_status" -eq 0 ] || exit "$resolve_status"
 
-echo "Vault: $VAULT"
+python3 -I -B - "$PLUGIN_ROOT" "$VAULT" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from claude_obsidian.hook_adapter import force_utf8_stdio
+from claude_obsidian.paths import shown_path
+
+force_utf8_stdio()
+print(f"Vault: {shown_path(sys.argv[2])}")
+PY
 echo "Product helpers: $PLUGIN_ROOT/scripts"
 
 if $CHECK; then

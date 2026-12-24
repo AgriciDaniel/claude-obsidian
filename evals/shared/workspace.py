@@ -3,7 +3,8 @@
 
 The vault comes from the real `init` command, so a case always uses the layout
 of the version under test. Notes in wiki/concepts are linked from the index,
-except those whose name starts with "Orphan".
+except those whose name starts with "Orphan". The date is fixed: every run starts
+from the same files, so a grader can compare them.
 """
 
 import json
@@ -14,6 +15,7 @@ from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / "scripts" / "claude-obsidian.py"
 EMPTY = "- No concepts indexed yet."
+CREATED = "2026-12-01T00:00:00Z"
 
 
 def core(*arguments: str) -> dict:
@@ -25,8 +27,8 @@ def core(*arguments: str) -> dict:
 
 def main() -> None:
     files = Path(sys.argv[1])
-    plan = core("init", "vault")
-    core("init", "vault", "--apply", "--generated-at", plan["generated_at"],
+    plan = core("init", "vault", "--generated-at", CREATED)
+    core("init", "vault", "--apply", "--generated-at", CREATED,
          "--approved-plan-sha256", plan["approved_plan_sha256"])
     if files.is_dir():
         shutil.copytree(files, ".", dirs_exist_ok=True)

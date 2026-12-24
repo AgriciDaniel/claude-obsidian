@@ -36,8 +36,14 @@ boundary:
 
 - `autoresearch` and URL cleaning send search terms or URLs through the host's
   web tools. Page reading goes to the `source-reader` agent when the host has
-  agents; it is given the question and the approved domains, never vault text,
-  private paths or secrets.
+  agents. The skill tells Claude to give it the question, the approved domains and
+  a budget, and no vault text, private path or secret. That is an instruction, not
+  a lock. In Claude Code the agent also starts without your own, project and local
+  CLAUDE.md files (`omitClaudeMd`). These still reach it: policy files that your
+  organization manages, the environment details that Claude Code adds, and in a Git
+  repository a Git status snapshot, which can show the names of changed notes. To
+  leave the snapshot out, set `"includeGitInstructions": false` in your Claude Code
+  settings.
 - Obsidian Sync, Obsidian Headless, Git remotes and cloud folders are your own
   choice and send vault content to their provider. See
   [Use one vault on several devices](docs/multiple-devices.md).

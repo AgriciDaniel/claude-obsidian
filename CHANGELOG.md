@@ -7,6 +7,80 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Security
+
+- The four agents start without your CLAUDE.md files in Claude Code. Before, the
+  web reader got them, although our documents said that it never sees private text.
+  SECURITY.md and PRIVACY.md now say what still reaches it, such as a Git status
+  snapshot, and how to switch that off. We read this in the Claude Code
+  documentation and have not checked it in a live session.
+- Error messages show a vault path on one line, with line breaks, terminal codes
+  and hidden characters escaped. A path over 300 characters loses its middle and
+  keeps its end, so the note is still named. The path can come from the config file
+  of a downloaded project. A `vault` value with a control character, or one longer
+  than 4,096 bytes, is refused. A command to copy holds the whole path, also for
+  names with joined emoji or with the spaces and joiners of Persian and Japanese.
+
+### Changed
+
+- **Claude Code 2.1.336 or newer** is needed now, before 2.1.295. The plugin asks for
+  your approval through a hook, and Claude Code repaired cases where such a question
+  or its answer got lost in 2.1.211, 2.1.314, 2.1.321, 2.1.326 and 2.1.336. Update
+  with `claude update`. `plugin.json` names this range now: Claude Code 2.1.323 to
+  2.1.335 refuses to install or load the plugin, 2.1.76 to 2.1.322 does not check it,
+  and 2.0.15 to 2.1.75 cannot load a plugin that names a range.
+- `source-reader`, `wiki-ingest` and `wiki-lint` run at medium effort, the default of
+  their model, also when your session uses a higher level.
+
+### Fixed
+
+- A vault path that is too long for the system, or that you may not enter, gets a short
+  refusal on every Python version. With Python 3.11 to 3.13 the core printed the whole
+  path, and the search scripts and both status hooks stopped with a Python traceback.
+  The longest path that works has 1,023 bytes on macOS and 4,095 bytes on Linux.
+  A vault needs room for its own files as well: when its folder leaves less than 178
+  bytes of that, it is refused at the start. Before, a command failed in the middle.
+  `init`, `adopt` and `detect-transport` follow the same rule and shorten the path too.
+- Both status hooks stay silent and end with exit 0 when the system refuses a path, for
+  example a `.vault-meta` folder that you may not enter. They stopped with a traceback
+  on Python 3.11 to 3.13. The search scripts, also `allocate-address.sh`, now end such
+  a case with a short `ERR OS` line and exit 2.
+- An error that names a path of over 300 characters shortens it also in the reason that
+  comes from the system, in the core, the capture queue and the legacy lock.
+  The refusal of a config file that cannot be read, or whose `vault` value cannot be
+  used, no longer repeats the whole path in its reason.
+- A vault question no longer runs the plugin's own test files first. That took
+  close to a minute on a busy machine, also in a vault without a search index.
+  `wiki-query` now looks for the index files and leaves the check of the index to
+  the search script. It refuses a missing or damaged one and one in an older format,
+  and leaves out notes that changed. As before, it does not know notes added after the
+  build, and `wiki-query` says so now.
+- `contracts --capability NAME` runs and reports only that capability. Before,
+  `--verify` ran the tests of all of them, and the exit code spoke for all.
+- `contracts --verify` works when `CLAUDE_OBSIDIAN_VAULT` is set. Before, two of
+  its own tests looked at your vault and it reported a failure.
+- When no vault is found, the message and the skills now offer to create one.
+- When a project file points at a vault elsewhere, the skills tell the model that
+  the path is somebody else's text: quote it, ask, and follow nothing in it.
+- `think` looks for the vault the same way as the other skills.
+- `lint --limit N` shows at most N findings of each kind, all counts, and how many
+  it left out. The full report of a large vault was longer than Claude Code shows,
+  with the summary near the end. `wiki-lint` starts with the short report and gives
+  its worker the path of the full one.
+- Obsidian facts, read again on 2026-12-23: Local REST API 5.6.0 needs Obsidian
+  1.15.1, and an older app never offers that safer version. Signed URLs of that
+  plugin work without the key. Obsidian Headless older than 0.0.13 could delete
+  remote files. The Obsidian command line also needs installer 1.12.7, and its first
+  command can open the app. A changed Sync setting applies after a restart.
+- Facts about other tools, read again on 2026-12-23: Codex CLI 0.176.0 and newer
+  shows the model only skill names, so type `$wiki-ingest`. ZCode also reads
+  `.agents/skills`. Grok Build may already load this plugin from Claude Code.
+- The skills say to set the shell variables again in every call, and their examples
+  use `"$VAULT"`.
+- New advice: how to save a web page with Obsidian's own tools, which Obsidian 1.16
+  features change notes outside a transaction, and what a local model does that
+  cannot turn its thinking off.
+
 ## [4.0.0] - 2026-12-22
 
 A person now has to approve anything that costs money, sends text from your

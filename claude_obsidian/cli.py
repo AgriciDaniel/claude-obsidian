@@ -35,7 +35,7 @@ from .extensions import dragonscale_bundle
 from .gates import evaluate_release_gates
 from .hook_adapter import emit_session_start, emit_stop_status, force_utf8_stdio
 from .ledgers import LedgerValidationError, migration_bundle, strict_json_loads
-from .lint_engine import lint_vault, render_markdown
+from .lint_engine import limit_report, lint_vault, render_markdown
 from .mode_config import (
     DEFAULT_MODE_CONFIG,
     VALID_MODES as MODE_NAMES,
@@ -48,9 +48,11 @@ from .paths import (
     VaultSelectionError,
     assert_not_plugin_tree,
     assert_unaliased_directory,
+    assert_vault_path_fits,
     assert_write_selection,
     resolve_vault_root,
     selection_fields,
+    shown_path,
 )
 from .release import audit_artifact, build_public_artifact
 from .transaction import (
@@ -147,6 +149,13 @@ def _require_approved_operation(
     args: argparse.Namespace, vault_root: Path, operation: dict[str, Any]
 ) -> str:
     return str(_require_approved_plan(args, vault_root, operation)["approval_sha256"])
+
+
+def _nonnegative_count(value: str) -> int:
+    count = int(value)  # argparse turns a ValueError into its usual message
+    if count < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return count
 
 
 def _add_vault_argument(parser: argparse.ArgumentParser) -> None:
@@ -483,6 +492,8 @@ def command_lint(args: argparse.Namespace) -> int:
     selection = _selection(args)
     report = lint_vault(selection.root, as_of=args.as_of, exclude=args.exclude,
                         frontmatter_policy=args.frontmatter_policy)
+    if args.limit is not None:
+        report = limit_report(report, args.limit)
     if args.format == "markdown":
         sys.stdout.write(render_markdown(report))
     else:
@@ -512,24 +523,11 @@ def command_contracts(args: argparse.Namespace) -> int:
         if not implicit_absence:
             raise
     report = evaluate_capabilities(
-        PLUGIN_ROOT, vault_root=vault_root, verify=args.verify
+        PLUGIN_ROOT,
+        vault_root=vault_root,
+        verify=args.verify,
+        only=args.capability or None,
     )
-    if args.capability:
-        selected = [
-            item for item in report["capabilities"] if item["id"] == args.capability
-        ]
-        if not selected:
-            report["errors"] = [
-                *report["errors"],
-                {
-                    "code": "unknown_capability",
-                    "location": "capabilities",
-                    "message": f"unknown capability: {args.capability}",
-                },
-            ]
-            report["ok"] = False
-            report["valid"] = False
-        report["capabilities"] = selected
     _emit(report)
     return 0 if report["ok"] else 1
 
@@ -1057,6 +1055,7 @@ def _operation_id(prefix: str, timestamp: str, supplied: str | None) -> str:
 def command_init(args: argparse.Namespace) -> int:
     destination = Path(args.path).expanduser().resolve(strict=False)
     assert_not_plugin_tree(destination, PLUGIN_ROOT)
+    assert_vault_path_fits(destination)
     selection = VaultSelection(destination, "path-argument")
     generated_at = _timestamp_argument(args)
     operation = build_vault_bundle(
@@ -1144,8 +1143,9 @@ def command_init(args: argparse.Namespace) -> int:
 def command_adopt(args: argparse.Namespace) -> int:
     destination = Path(args.path).expanduser().resolve(strict=True)
     assert_not_plugin_tree(destination, PLUGIN_ROOT)
+    assert_vault_path_fits(destination)
     if not destination.is_dir():
-        raise VaultOperationError(f"not a directory: {destination}")
+        raise VaultOperationError(f"not a directory: {shown_path(destination)}")
     selection = VaultSelection(destination, "path-argument")
     generated_at = _timestamp_argument(args)
     operation = build_vault_bundle(
@@ -1318,6 +1318,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_vault_argument(lint)
     lint.add_argument("--format", choices=("json", "markdown"), default="json")
+    lint.add_argument(
+        "--limit",
+        type=_nonnegative_count,
+        metavar="N",
+        help="Show at most N findings of each kind; the counts stay complete",
+    )
     lint.add_argument("--as-of", help="ISO YYYY-MM-DD provenance freshness date")
     lint.add_argument('--frontmatter-policy', choices=('presence', 'generated'), default=None,
                       help='Generated-page value checks are opt-in; default follows vault lint configuration')
@@ -1621,7 +1627,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"ERR INVALID_PROVENANCE_LEDGER: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(f"ERR OS: {exc}", file=sys.stderr)
+        print(f"ERR OS: {shown_path(str(exc))}", file=sys.stderr)
         return 2
     except TerminationRequested as exc:
         print(f"ERR TERMINATED: {exc}", file=sys.stderr)

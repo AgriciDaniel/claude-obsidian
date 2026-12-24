@@ -6,6 +6,8 @@ description: >
   structured health report. It never executes shell commands, writes reports,
   or repairs the vault.
 model: sonnet
+effort: medium
+omitClaudeMd: true
 maxTurns: 30
 tools: Read, Grep, Glob
 disallowedTools: Bash, Write, Edit, WebFetch, WebSearch
@@ -35,15 +37,18 @@ supplies the results to this subagent:
 PRODUCT_ROOT=/absolute/path/to/installed/claude-obsidian
 CORE="$PRODUCT_ROOT/scripts/claude-obsidian.py"
 test -f "$CORE"
-python3 "$CORE" lint --vault "$VAULT" --format json
+python3 "$CORE" lint --vault "$VAULT" --format json > "$REPORT"
 ```
 
 The parent may also pass optional `--exclude GLOB` (repeatable) or `--strict`
 (only when findings should be reflected in the exit status), and must supply:
 
 - The resolved user-vault root and optional scope.
-- The exact command run by the parent, its exit status, stdout JSON report, and
-  stderr captured distinctly.
+- The exact command run by the parent, its exit status, and stderr captured
+  distinctly.
+- The path of a file that holds the full JSON report. Read `summary` first (it is
+  near the end, because the keys are sorted), then the categories in parts. A
+  report with `not_shown` was cut: say so.
 
 Fail closed with `TOOL-ERROR` if the linter report, exit status, or resolved
 vault root is missing, the vault resolved to the product/plugin root, or

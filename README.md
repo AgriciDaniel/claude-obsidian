@@ -69,14 +69,14 @@ The result is a normal Obsidian vault that stays useful with or without an AI: b
 
 <img src="assets/readme/install.svg" width="1200" height="420" alt="Installing claude-obsidian: a terminal adds the marketplace and installs the plugin, an inventory fills with the skills and the agents march in. /claude-obsidian:wiki previews the new vault first and creates it only after you approve. PRESS START." />
 
-You need [Claude Code](https://claude.com/product/claude-code) 2.1.295 or newer, Python 3.11 or newer and, for the visual side, [Obsidian](https://obsidian.md). Install the plugin with two commands:
+You need [Claude Code](https://claude.com/product/claude-code) 2.1.336 or newer, Python 3.11 or newer and, for the visual side, [Obsidian](https://obsidian.md). Install the plugin with two commands:
 
 ```bash
 claude plugin marketplace add AgriciDaniel/claude-obsidian
 claude plugin install claude-obsidian@agricidaniel-claude-obsidian
 ```
 
-Or do both at once (Claude Code 2.1.292 or newer):
+Or do both at once:
 
 ```bash
 claude plugin install claude-obsidian --marketplace AgriciDaniel/claude-obsidian
@@ -111,7 +111,9 @@ bash scripts/setup-multi-agent.sh            # preview, writes nothing
 bash scripts/setup-multi-agent.sh --apply    # link the skills
 ```
 
-This links the skills once, in `~/.agents/skills/`. All the tools above read that folder, except two: ZCode has its own (`--host zcode`), and so does the standalone Antigravity IDE (`--host antigravity-ide`).
+This links the skills once, in `~/.agents/skills/`. All the tools above read that folder, except the standalone Antigravity IDE (`--host antigravity-ide`). ZCode names it too, next to its own folder: if it does not show the skills, use `--host zcode`.
+
+Codex CLI 0.176.0 and newer shows the model only the names of skills, not what they are for. Type `$wiki-ingest`, `$wiki-query` and so on, or set `omit_skill_descriptions = false` under `[features]` in `~/.codex/config.toml` and restart Codex.
 
 Using a Google plan? Choose Antigravity. Gemini CLI is now for enterprise licenses and paid API keys.
 
@@ -211,7 +213,7 @@ Behind the skills, agents do the heavy reading and checking. All of them are **r
 | Agent | What it does |
 |---|---|
 | `wiki-ingest` | Reads one captured source and hands back page drafts, with the hash it expects each target to have |
-| `source-reader` | Reads web pages you approved for research and hands back quotes and claims. It never sees your vault |
+| `source-reader` | Reads web pages you approved for research and hands back quotes and claims. It has web tools only, so it cannot open your vault |
 | `wiki-lint` | Reviews the linter result it is given, double checks surprising findings, and returns a health report |
 | `verifier` | Reads a proposed change and its test results, and ranks what it finds |
 
@@ -286,6 +288,7 @@ claude plugin update claude-obsidian@agricidaniel-claude-obsidian
 |---|---|
 | Claude Code 2.1.355 on Linux | Tested on 2026-12-22: 15 sessions with the plugin, four of them with hostile text |
 | Command line on Linux and macOS, Python 3.11 to 3.14 | Tested: the full test suite runs in CI |
+| The same on Python 3.15 | Tested by hand on Linux on 2026-12-23. CI is set up for it |
 | Command line on native Windows | Partly tested: CI runs the read-only parts and the hooks. Writing needs WSL |
 | Claude Code on macOS | Untested |
 | Claude Code on Windows, and WSL | Untested |
@@ -327,7 +330,7 @@ The idea follows [Andrej Karpathy's LLM Wiki pattern](https://gist.github.com/ka
 | Local files | Captured and kept as content-addressed copies |
 | Images | Metadata, hash, size and dimensions when available |
 | PDF and EPUB | Metadata, hash and size; no built-in text extraction yet |
-| Web pages and YouTube | Prepared as a plan you approve; fetching needs a separate runner that enforces it |
+| Web pages and YouTube | Prepared as a plan you approve; fetching needs a separate runner that enforces it. The easy way for a page: **Save to vault** in Obsidian's Web viewer, or the Web Clipper extension, into `inbox/` |
 | OCR | Needs an external tool you configure |
 | Search (BM25) | Local and deterministic |
 | Reranking or remote models | Optional, and only with your explicit consent |
@@ -348,7 +351,7 @@ From a clone of this repo, the same core is available as a portable command line
 | `doctor --vault PATH` | Shows which vault is selected and whether it is ready |
 | `init PATH` | Plans, then creates, a new vault |
 | `adopt PATH` | Plans, then adopts, an existing Obsidian vault |
-| `lint --vault PATH` | Runs the health check |
+| `lint --vault PATH` | Runs the health check. `--limit N` shows at most N findings of each kind |
 | `capture plan` / `capture apply` | Checks, then keeps, copies of local sources |
 | `transaction recover --vault PATH` | Restores the vault after an interrupted write |
 | `bench --queries FILE --vault PATH` | Measures search quality on your own questions |
@@ -427,7 +430,7 @@ It is made to. The skills follow the open Agent Skills format. Claude Code gets 
 <summary><b>Good to know: requirements, limits and uninstall</b></summary>
 <br />
 
-**Requirements.** Python 3.11 or newer, Claude Code 2.1.295 or newer for the plugin and its hooks (or another Agent Skills host), Obsidian for the visual side, and Bash for the setup scripts. Git is only needed for development or checkpoints.
+**Requirements.** Python 3.11 or newer, Claude Code 2.1.336 or newer for the plugin and its hooks (or another Agent Skills host), Obsidian for the visual side, and Bash for the setup scripts. Git is only needed for development or checkpoints.
 
 **Limits.** It is not an automatic transcript recorder, a cloud sync service or a fact checker, and it does not replace backups. PDFs and web pages need extra tools for full text.
 
@@ -461,7 +464,7 @@ If claude-obsidian helps you, a star helps other people find it.
 
 ## Author
 
-Built by **[Agrici Daniel](https://agricidaniel.com/about)**, AI Workflow Architect, with help from the [AI Marketing Hub Pro](https://www.skool.com/ai-marketing-hub-pro) community.
+Built by **[Agrici Daniel](https://agricidaniel.com/about)**, Open-Source AI Marketing Builder, with help from the [AI Marketing Hub Pro](https://www.skool.com/ai-marketing-hub-pro) community.
 
 <img src="assets/readme/credits.svg" width="1200" height="420" alt="Thanks for playing: the three bots dance around the crystal while the credits for AgriciDaniel and the community contributors crawl into the stars, then CONTINUE? asks you to star the repo." />
 

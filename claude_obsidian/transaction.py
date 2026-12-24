@@ -53,6 +53,7 @@ from .paths import (
     is_name_surrogate,
     is_same_object,
     read_open_flags,
+    shown_path,
     supports_confined_dirfd,
 )
 
@@ -1208,7 +1209,7 @@ def _path_mode_identity(vault: Path) -> dict[str, Any]:
     except OSError as exc:
         if exc.errno == errno.ENOTDIR:
             raise TransactionValidationError(
-                "VAULT_NOT_DIRECTORY", f"vault is not a directory: {vault}"
+                "VAULT_NOT_DIRECTORY", f"vault is not a directory: {shown_path(vault)}"
             ) from exc
         raise TransactionValidationError(
             "UNSAFE_VAULT_IDENTITY", f"cannot identify vault directory: {exc}"
@@ -1272,7 +1273,7 @@ def _vault_object_identity(
         value = os.fstat(descriptor)
         if not stat.S_ISDIR(value.st_mode):
             raise TransactionValidationError(
-                "VAULT_NOT_DIRECTORY", f"vault is not a directory: {vault}"
+                "VAULT_NOT_DIRECTORY", f"vault is not a directory: {shown_path(vault)}"
             )
         return _identity_from_stat(value)
     finally:
@@ -5077,7 +5078,7 @@ def inspect_bundle(
     vault = canonical(vault_root)
     if vault.exists() and not vault.is_dir():
         raise TransactionValidationError(
-            "VAULT_NOT_DIRECTORY", f"vault is not a directory: {vault}"
+            "VAULT_NOT_DIRECTORY", f"vault is not a directory: {shown_path(vault)}"
         )
     if not vault.exists() and not vault.parent.is_dir():
         raise TransactionValidationError(

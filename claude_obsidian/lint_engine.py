@@ -68,7 +68,7 @@ from claude_obsidian.markdown_links import (
     mask_comments as _mask_comments,
     mask_protected_regions as _mask_markdown_code,
 )
-from claude_obsidian.paths import is_name_surrogate
+from claude_obsidian.paths import is_name_surrogate, shown_path
 
 REPORT_VERSION = 1
 ENGINE_VERSION = "1.2.0"
@@ -1666,7 +1666,7 @@ def lint_vault(
 
     root_path = Path(root).expanduser()
     if not root_path.is_dir():
-        raise ValueError(f"vault root is not a directory: {root_path}")
+        raise NotADirectoryError(f"vault root is not a directory: {shown_path(root_path)}")
     root_path = root_path.resolve()
     wiki_dir, wiki_prefix = _wiki_location(root_path)
     vault_root = root_path.parent if wiki_prefix == "." else root_path
@@ -2049,6 +2049,26 @@ def lint_vault(
     return cast(dict[str, Any], _sanitize_report_value(report))
 
 
+def limit_report(report: dict[str, Any], limit: int) -> dict[str, Any]:
+    """Return the report with at most ``limit`` entries in each list of findings.
+
+    ``summary`` keeps the real counts, and ``not_shown`` names what was cut.
+    """
+
+    short = dict(report)
+    not_shown: dict[str, int] = {}
+    for key, entries in report.items():
+        if isinstance(entries, list) and len(entries) > limit:
+            short[key] = entries[:limit]
+            not_shown[key] = len(entries) - limit
+    values = report["scope"]["unsupported_frontmatter_values"]
+    if len(values) > limit:
+        short["scope"] = {**report["scope"], "unsupported_frontmatter_values": values[:limit]}
+        not_shown["unsupported_frontmatter_values"] = len(values) - limit
+    short["not_shown"] = not_shown
+    return short
+
+
 def _code(value: Any) -> str:
     text = str(value).replace("\n", " ")
     run = 1
@@ -2211,7 +2231,11 @@ def render_markdown(report: dict[str, Any]) -> str:
         entries = report.get(key, [])
         if not isinstance(entries, list):
             raise ValueError(f"report field {key!r} must be a list")
-        _none_or_items(lines, entries, renderer)
+        hidden = report.get("not_shown", {}).get(key, 0)
+        if entries or not hidden:
+            _none_or_items(lines, entries, renderer)
+        if hidden:
+            lines.append(f"- {hidden} more not shown.")
     if isinstance(scope, dict) and isinstance(scope.get("limitations"), list):
         unsupported_values = scope.get("unsupported_frontmatter_values", [])
         if isinstance(unsupported_values, list) and unsupported_values:
@@ -2246,7 +2270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         report = lint_vault(args.root, as_of=args.as_of)
     except (OSError, ValueError) as exc:
-        print(f"lint error: {exc}", file=sys.stderr)
+        print(f"lint error: {shown_path(str(exc))}", file=sys.stderr)
         return 2
     if args.format == "markdown":
         sys.stdout.write(render_markdown(report))

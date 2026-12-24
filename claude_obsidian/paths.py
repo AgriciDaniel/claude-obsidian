@@ -2,28 +2,108 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
 import shlex
 import stat
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from .json_utils import strict_json_loads as _strict_json_loads
 
 WORKSPACE_CONFIG = ".claude-obsidian.json"
 VAULT_SCHEMA = "claude-obsidian.workspace.v1"
 MAX_WORKSPACE_CONFIG_BYTES = 64 * 1024
+MAX_CONFIGURED_PATH_BYTES = 4096
+MAX_SHOWN_PATH_CHARACTERS = 300
+SHOWN_PATH_END = 256  # "/" and the longest name a file can have
+# The longest path that the tools themselves need below a vault.
+LONGEST_RUNTIME_PATH = f".vault-meta/transactions/{'x' * 128}/checkpoint.pending.json"
+
+
+def _is_shown(character: str) -> bool:
+    """Not a line break, terminal code, direction mark or other hidden character.
+
+    Python calls some characters of ordinary names unprintable: every space but
+    the ASCII one, and the two joiners of Persian, Indic scripts and emoji.
+    """
+
+    return (
+        character.isprintable()
+        or character in "\u200c\u200d"
+        or unicodedata.category(character) == "Zs"
+    )
+
+
+def _printable(text: str) -> str:
+    """Escape line breaks, terminal codes and hidden characters."""
+
+    return "".join(
+        character if _is_shown(character) else character.encode("unicode_escape").decode("ascii")
+        for character in text
+    )
+
+
+def shown_path(path: Path | str) -> str:
+    """One path for a message, on one line, its middle cut when it is very long.
+
+    A project config names some of these paths, and a stranger may have written it.
+    The end stays, because it names the note.
+    """
+
+    text = str(path)
+    if len(text) <= MAX_SHOWN_PATH_CHARACTERS:
+        return _printable(text)
+    return (
+        f"{_printable(text[:40])}... [middle cut, {len(text)} characters in total] "
+        f"...{_printable(text[-SHOWN_PATH_END:])}"
+    )
+
+
+def vault_option(path: Path) -> str:
+    """``--vault PATH`` for a command to copy: the whole path, on one line.
+
+    Hidden characters are written as octal bytes in ``$'...'``, which bash and zsh
+    turn back into the real name.
+    """
+
+    text = str(path)
+    if all(map(_is_shown, text)):
+        return f"--vault {shlex.quote(text)}"
+    quoted = "".join(
+        f"\\{character}" if character in "\\'"
+        else character if _is_shown(character)
+        else "".join(f"\\{byte:03o}" for byte in os.fsencode(character))
+        for character in text
+    )
+    return f"--vault $'{quoted}'"
+
+
+@contextlib.contextmanager
+def short_system_errors() -> Iterator[None]:
+    """End a script as the core ends: ``ERR OS`` and exit 2, not a traceback.
+
+    Path.exists(), is_file() and the like raise before Python 3.14 when the system
+    calls a path too long, and the traceback shows that path at full length.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        print(f"ERR OS: {shown_path(str(exc))}", file=sys.stderr)
+        raise SystemExit(2) from None
 
 
 class VaultSelectionError(RuntimeError):
     """Raised when a mutable command cannot select one safe vault root."""
 
     def __init__(self, code: str, message: str):
-        super().__init__(message)
+        super().__init__(_printable(message))
         self.code = code
 
 
@@ -70,12 +150,17 @@ def selection_fields(selection: VaultSelection) -> dict[str, str]:
 
 
 def _outside_workspace_message(selection: VaultSelection) -> str:
+    choice = (
+        vault_option(selection.root)
+        if len(str(selection.root)) <= MAX_SHOWN_PATH_CHARACTERS
+        else "--vault and the folder that the user names"
+    )
     return (
-        f"{selection.config} selects a vault outside its own project folder: "
-        f"{selection.root}. A project config may not choose it, not even for reading, "
-        "because a downloaded project could name your private notes. Only the user can "
+        f"{shown_path(selection.config or Path())} selects a vault outside its own project "
+        f"folder: {shown_path(selection.root)}. A project config may not choose it, not even "
+        "for reading, because a downloaded project could name your private notes. Only the user can "
         "decide this: set CLAUDE_OBSIDIAN_VAULT for good, or repeat the command with "
-        f"--vault {shlex.quote(str(selection.root))}"
+        f"{choice}"
     )
 
 
@@ -302,26 +387,30 @@ def _read_workspace_config(path: Path) -> Path:
         data = _strict_json_loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"cannot read {path}: {exc}"
+            "INVALID_WORKSPACE_CONFIG", f"cannot read {shown_path(path)}: {shown_path(str(exc))}"
         ) from exc
     finally:
         if descriptor >= 0:
             os.close(descriptor)
     if not isinstance(data, dict):
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{path} root must be a JSON object"
+            "INVALID_WORKSPACE_CONFIG", f"{shown_path(path)} root must be a JSON object"
         )
     if data.get("schema") != VAULT_SCHEMA:
         raise VaultSelectionError(
             "INVALID_WORKSPACE_CONFIG",
-            f"{path} must declare schema={VAULT_SCHEMA!r}",
+            f"{shown_path(path)} must declare schema={VAULT_SCHEMA!r}",
         )
     configured = data.get("vault")
     if not isinstance(configured, str) or not configured.strip():
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{path} has no non-empty 'vault' value"
+            "INVALID_WORKSPACE_CONFIG", f"{shown_path(path)} has no non-empty 'vault' value"
         )
     try:
+        if len(configured.encode("utf-8", "surrogatepass")) > MAX_CONFIGURED_PATH_BYTES:
+            raise ValueError(f"it is longer than {MAX_CONFIGURED_PATH_BYTES} bytes")
+        if any(unicodedata.category(character) in {"Cc", "Zl", "Zp"} for character in configured):
+            raise ValueError("it holds a line break or another control character")
         candidate = Path(configured).expanduser()
         if not candidate.is_absolute():
             candidate = path.parent / candidate
@@ -329,7 +418,8 @@ def _read_workspace_config(path: Path) -> Path:
     except (OSError, RuntimeError, ValueError) as exc:
         # An unknown user after "~", or a character no path may hold.
         raise VaultSelectionError(
-            "INVALID_WORKSPACE_CONFIG", f"{path} has an unusable 'vault' value: {exc}"
+            "INVALID_WORKSPACE_CONFIG",
+            f"{shown_path(path)} has an unusable 'vault' value: {shown_path(str(exc))}",
         ) from exc
 
 
@@ -345,7 +435,7 @@ def _find_workspace_config(start: Path) -> tuple[Path, Path] | None:
             continue
         except OSError as exc:
             raise VaultSelectionError(
-                "INVALID_WORKSPACE_CONFIG", f"cannot inspect {config}: {exc}"
+                "INVALID_WORKSPACE_CONFIG", f"cannot inspect {shown_path(config)}: {shown_path(str(exc))}"
             ) from exc
         return config, _read_workspace_config(config)
     return None
@@ -377,6 +467,40 @@ def _nearest_vault(start: Path) -> Path | None:
     return None
 
 
+def _reason(exc: OSError) -> str:
+    return exc.strerror or type(exc).__name__
+
+
+def assert_vault_path_fits(root: Path) -> None:
+    """Refuse a root that leaves no room for the files the tools keep in a vault.
+
+    The system counts the whole path of a file: at most 1,023 bytes on macOS and
+    4,095 on Linux. A root close to that is found, and then one lookup below it
+    fails in the middle of a command. One question here answers for all of them.
+    """
+
+    try:
+        os.lstat(root / LONGEST_RUNTIME_PATH)
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            raise VaultSelectionError(
+                "VAULT_UNREADABLE",
+                f"cannot use {shown_path(root)} as a vault: {_reason(exc)}, "
+                "with the files that belong in it",
+            ) from exc
+
+
+@contextlib.contextmanager
+def _refused_when_unreadable() -> Iterator[None]:
+    try:
+        yield
+    except OSError as exc:
+        raise VaultSelectionError(
+            "VAULT_UNREADABLE",
+            f"cannot look for a vault: {_reason(exc)}: {shown_path(exc.filename or 'current folder')}",
+        ) from exc
+
+
 def validate_vault_root(
     root: str | os.PathLike[str] | Path,
     *,
@@ -388,24 +512,32 @@ def validate_vault_root(
     except UnicodeEncodeError as exc:
         # Plans, reports and records hold this path as UTF-8 text.
         raise VaultSelectionError(
-            "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {str(resolved)!a}"
+            "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {shown_path(resolved)}"
         ) from exc
-    if not resolved.exists():
-        if allow_uninitialized:
-            parent = resolved.parent
-            if not parent.exists() or not parent.is_dir():
-                raise VaultSelectionError(
-                    "VAULT_PARENT_MISSING", f"vault parent does not exist: {parent}"
-                )
-            return resolved
-        raise VaultSelectionError("VAULT_MISSING", f"vault does not exist: {resolved}")
-    if not resolved.is_dir():
-        raise VaultSelectionError("VAULT_NOT_DIRECTORY", f"not a directory: {resolved}")
-    if not allow_uninitialized and not is_adoptable_vault(resolved):
+    assert_vault_path_fits(resolved)
+    try:
+        if not resolved.exists():
+            if allow_uninitialized:
+                parent = resolved.parent
+                if not parent.exists() or not parent.is_dir():
+                    raise VaultSelectionError(
+                        "VAULT_PARENT_MISSING", f"vault parent does not exist: {shown_path(parent)}"
+                    )
+                return resolved
+            raise VaultSelectionError("VAULT_MISSING", f"vault does not exist: {shown_path(resolved)}")
+        if not resolved.is_dir():
+            raise VaultSelectionError("VAULT_NOT_DIRECTORY", f"not a directory: {shown_path(resolved)}")
+        if not allow_uninitialized and not is_adoptable_vault(resolved):
+            raise VaultSelectionError(
+                "VAULT_SENTINEL_MISSING",
+                f"{shown_path(resolved)} is not a claude-obsidian or Obsidian vault",
+            )
+    except OSError as exc:
+        # Python before 3.14 raises here for a path that it may not enter.
         raise VaultSelectionError(
-            "VAULT_SENTINEL_MISSING",
-            f"{resolved} is not a claude-obsidian or Obsidian vault",
-        )
+            "VAULT_UNREADABLE",
+            f"cannot use {shown_path(resolved)} as a vault: {_reason(exc)}",
+        ) from exc
     return resolved
 
 
@@ -462,6 +594,7 @@ RESERVED_WINDOWS_DEVICE_NAMES = frozenset(
 )
 
 
+@_refused_when_unreadable()
 def resolve_vault_root(
     explicit: str | os.PathLike[str] | Path | None = None,
     *,
@@ -511,7 +644,8 @@ def resolve_vault_root(
             if nearest is None:
                 raise VaultSelectionError(
                     "VAULT_NOT_FOUND",
-                    "no vault selected; pass --vault or set CLAUDE_OBSIDIAN_VAULT",
+                    "no vault selected; pass --vault or set CLAUDE_OBSIDIAN_VAULT, "
+                    "or create one with: init PATH",
                 )
             candidate = nearest
             source = "cwd-discovery"

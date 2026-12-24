@@ -22,6 +22,8 @@ from .paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    short_system_errors,
+    shown_path,
 )
 
 STALE_AFTER_DAYS = 7
@@ -406,6 +408,7 @@ def _classify_cli(
     return ("ready", True, True, version_string, "")
 
 
+@short_system_errors()
 def detect_transport_main(
     argv: Sequence[str] | None = None, *, plugin_root: Path | None = None
 ) -> int:
@@ -464,10 +467,10 @@ def detect_transport_main(
     try:
         initial_stat = os.stat(vault_path, follow_symlinks=False)
     except OSError as exc:
-        print(f"ERR: cannot identify vault root: {exc}", file=sys.stderr)
+        print(f"ERR: cannot identify vault root: {shown_path(str(exc))}", file=sys.stderr)
         return 2
     if not stat.S_ISDIR(initial_stat.st_mode):
-        print(f"ERR: vault root is not a directory: {vault_str}", file=sys.stderr)
+        print(f"ERR: vault root is not a directory: {shown_path(vault_path)}", file=sys.stderr)
         return 2
     expected_identity = (initial_stat.st_dev, initial_stat.st_ino)
 
@@ -475,11 +478,11 @@ def detect_transport_main(
     output_file = meta_dir / "transport.json"
 
     if meta_dir.is_symlink() or (meta_dir.exists() and not meta_dir.is_dir()):
-        print(f"ERR: .vault-meta is not a safe directory: {meta_dir}", file=sys.stderr)
+        print(f"ERR: .vault-meta is not a safe directory: {shown_path(meta_dir)}", file=sys.stderr)
         return 2
     if output_file.is_symlink() or (output_file.exists() and not output_file.is_file()):
         print(
-            f"ERR: transport snapshot is not a safe regular file: {output_file}",
+            f"ERR: transport snapshot is not a safe regular file: {shown_path(output_file)}",
             file=sys.stderr,
         )
         return 2
@@ -551,7 +554,7 @@ def detect_transport_main(
             current = os.stat(vault_path, follow_symlinks=False)
         except OSError as exc:
             print(
-                f"ERR: selected vault changed during transport detection: {exc}",
+                f"ERR: selected vault changed during transport detection: {shown_path(str(exc))}",
                 file=sys.stderr,
             )
             return False
@@ -675,7 +678,7 @@ def detect_transport_main(
             )
     except (TransactionError, VaultSelectionError, OSError, ValueError) as exc:
         print(
-            f"ERR: cannot publish a confined transport snapshot: {exc}",
+            f"ERR: cannot publish a confined transport snapshot: {shown_path(str(exc))}",
             file=sys.stderr,
         )
         return 2
@@ -686,7 +689,7 @@ def detect_transport_main(
             os.close(root_fd)
 
     sys.stdout.write(serialized)
-    log(f"Wrote: {output_file}")
+    log(f"Wrote: {shown_path(output_file)}")
     log("Probe: obsidian version")
     return 0
 

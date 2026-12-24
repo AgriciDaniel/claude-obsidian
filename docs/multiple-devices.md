@@ -14,7 +14,9 @@ machines that write at once can leave conflict copies in your notes.
 
 Obsidian Sync skips every file and folder whose name starts with a dot, except
 `.obsidian`. The two evidence ledgers are JSON files in `wiki/meta/ledgers/`. Turn
-on **Settings, Sync, Sync all other types** on each device if they do not arrive.
+on **Settings, Sync, Sync all other types** on each device if they do not arrive, and
+restart the app, because the setting applies only after that
+([Sync settings](https://obsidian.md/help/sync/settings), read 2026-12-23).
 
 ## Check a device
 

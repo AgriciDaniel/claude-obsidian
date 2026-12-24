@@ -175,9 +175,9 @@
     {
       "repository": "coddingtonbear/obsidian-local-rest-api",
       "url": "https://github.com/coddingtonbear/obsidian-local-rest-api",
-      "revision": "bbb3e75adad369fb63c7eb680506ce350bbaa9c9",
-      "checked_on": "2026-10-17",
-      "recheck_by": "2027-01-15",
+      "revision": "ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
       "native_versions_tested": [],
       "license": "MIT",
@@ -185,18 +185,18 @@
       "inspected_files": [
         {
           "path": "LICENSE",
-          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/bbb3e75adad369fb63c7eb680506ce350bbaa9c9/LICENSE",
+          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d/LICENSE",
           "sha256": "c9414415db6e70597f6ae3d8d08a3b7d550d78700a11436c17cff6506dd3676a"
         },
         {
           "path": "src/conditionalRequests.ts",
-          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/bbb3e75adad369fb63c7eb680506ce350bbaa9c9/src/conditionalRequests.ts",
+          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d/src/conditionalRequests.ts",
           "sha256": "3be0b98cb4b10b06ed5c72223240923ac759619c0929d89353fa3129f5f99db0"
         },
         {
           "path": "src/integration/security.test.ts",
-          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/bbb3e75adad369fb63c7eb680506ce350bbaa9c9/src/integration/security.test.ts",
-          "sha256": "5356aab17f2adfd25410e27f2cbf89929573c475ab70e4068dda3e27f2dc22b2"
+          "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/blob/ef36bf3a7ec4a05a728e4e474d5a448c3aa33c0d/src/integration/security.test.ts",
+          "sha256": "ba3d3194d6461adf65f3922c83d6f4c11e1c9fa4350d4b653aa6dc3cc0e154fd"
         }
       ],
       "local_paths": [
@@ -483,14 +483,14 @@
       "native_versions_tested": []
     },
     {
-      "url": "https://ai.google.dev/gemini-api/docs/models",
+      "url": "https://aistudio.google.com/docs/models",
       "checked_on": "2026-11-27",
       "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
       "native_versions_tested": []
     },
     {
-      "url": "https://ai.google.dev/gemini-api/docs/embeddings",
+      "url": "https://aistudio.google.com/docs/embeddings",
       "checked_on": "2026-11-27",
       "recheck_by": "2027-02-25",
       "evidence_class": "source-review",
@@ -498,10 +498,19 @@
     },
     {
       "url": "https://obsidian.md/help/cli",
-      "checked_on": "2026-12-22",
-      "recheck_by": "2027-03-22",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
-      "native_versions_tested": []
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Obsidian CLI requires the Obsidian app to be running. If Obsidian is not running, the first command you run launches Obsidian.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki-cli/SKILL.md"
+          ]
+        }
+      ]
     },
     {
       "url": "https://obsidian.md/help/bases/functions",
@@ -581,11 +590,27 @@
       "native_versions_tested": []
     },
     {
-      "url": "https://obsidian.md/changelog/2026-12-21-desktop-v1.16.2/",
-      "checked_on": "2026-12-22",
-      "recheck_by": "2027-03-22",
+      "url": "https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
-      "native_versions_tested": []
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "It applies whenever you create a blank note, including from “New note”, the file explorer, Canvas, and links to notes that don’t exist yet.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/plugins.md"
+          ]
+        },
+        {
+          "text": "Both update the tag and any nested tags in every note.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/plugins.md"
+          ]
+        }
+      ]
     },
     {
       "url": "https://jsoncanvas.org/spec/1.0/",
@@ -610,10 +635,19 @@
     },
     {
       "url": "https://docs.ollama.com/capabilities/thinking.md",
-      "checked_on": "2026-12-22",
-      "recheck_by": "2027-03-22",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
       "evidence_class": "source-review",
-      "native_versions_tested": []
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "false: request no thinking output. Models that cannot disable thinking use their lowest supported level instead.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/prefix-providers.md"
+          ]
+        }
+      ]
     },
     {
       "url": "https://docs.ollama.com/context-length.md",
@@ -677,6 +711,494 @@
       "recheck_by": "2027-03-22",
       "evidence_class": "source-review",
       "native_versions_tested": []
+    },
+    {
+      "url": "https://code.claude.com/docs/en/sub-agents",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "CLAUDE.md files: every level of the CLAUDE.md hierarchy the main conversation loads, including ~/.claude/CLAUDE.md, project rules, CLAUDE.local.md, managed policy files, and any AGENTS.md files loaded as project instructions.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        },
+        {
+          "text": "A subagent whose definition sets omitClaudeMd loads only the managed policy files",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md",
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        },
+        {
+          "text": "Git status: a snapshot Claude Code reads from your repository when the subagent starts. [...] Absent outside a Git repository or whenever the snapshot is turned off; see includeGitInstructions.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        },
+        {
+          "text": "Requires Claude Code v2.1.271 or later",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md"
+          ]
+        },
+        {
+          "text": "For Explore, Plan, and subagents with omitClaudeMd, a subdirectory's CLAUDE.md and matching path-scoped rules still load when the subagent works with files there.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/components",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Supported fields: name, description, model, effort, maxTurns, autoCompactWindow, tools, disallowedTools, skills, memory, background, omitClaudeMd, isolation, color, and the cacheTtl key of experimental.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md",
+            "agents/wiki-ingest.md",
+            "agents/wiki-lint.md",
+            "agents/verifier.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/manifest-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "engines: The Claude Code versions that the plugin works on, as a semver range under the claude-code key, such as \"engines\": { \"claude-code\": \">=2.1.400\" }. Requires Claude Code v2.1.323 or later. To keep the plugin working on v2.0.15 through v2.1.75, omit engines. Those versions reject the manifest with an Unrecognized key error when it has the field",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".claude-plugin/plugin.json",
+            "docs/install-guide.md",
+            "CHANGELOG.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/marketplace-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "engines: [...] To keep the marketplace working on v2.0.15 through v2.1.75, omit engines from every entry. Those versions reject the whole marketplace.json when any entry has the field",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "config/public-marketplace.json"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/publish",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Leave engines out of the entry: set the range in plugin.json.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "config/public-marketplace.json"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/settings-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "The snapshot holds the current branch, the main branch, git status output, and recent commits.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "SECURITY.md",
+            "PRIVACY.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/model-config",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "The model's default effort: medium: Fable 5.2, Opus 5.5 and later, Sonnet 5.5 and later, and Haiku 5.5",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "agents/source-reader.md",
+            "agents/wiki-ingest.md",
+            "agents/wiki-lint.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/coddingtonbear/obsidian-local-rest-api/releases/tag/5.6.0",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Obsidian 1.15.1 or later is required. On older versions, Obsidian won't offer you this update",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/rest-api.md",
+            "skills/wiki/references/mcp-setup.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/coddingtonbear/obsidian-local-rest-api",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "They are on by default; turn them off under Settings → Local REST API → Advanced settings → Enable signed URLs",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/rest-api.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/obsidianmd/obsidian-headless/blob/master/CHANGELOG.md",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Fix changing sync filters can cause remote files to be deleted rather than downloading those files.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/wiki/references/coordination.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://obsidian.md/help/sync/settings",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Restart the application to apply the new settings.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/multiple-devices.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://learn.chatgpt.com/docs/build-skills",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Starting in 0.176.0, the default list includes only names and locations. [...] To include descriptions in the initial list again, set omit_skill_descriptions = false under [features] in ~/.codex/config.toml and restart Codex.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://zcode.z.ai/en/docs/skill",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "ZCode also supports the .agents/skills folder.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md",
+            "ZCODE.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://docs.grok.com/build/features/skills-plugins-marketplaces",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Grok automatically reads Claude Code marketplaces, plugins, skills, MCPs, agents, hooks, and instruction files",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://docs.grok.com/build/settings/reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "skills / rules / agents / mcps / hooks [compat.cursor] / [compat.claude] true / false (default true) Scan .cursor/ or Claude harness directories.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://opencode.ai/docs/skills/",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "If two sources define git-release, the source registered later supplies the skill that OpenCode loads",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/changelog",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "2.1.211 (2026-07-15): Fixed auto mode overriding a PreToolUse hook's `ask` decision for unsandboxed Bash [...] a hook `ask` now floors the decision at a prompt",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.314 (2026-10-30): Fixed hooks matching Bash not running on shell commands started by the Monitor tool; such hooks can block or ask, but not approve or rewrite those commands",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.321 (2026-11-09): Fixed a PreToolUse hook's `ask` being lost when another hook's `defer` finished first and could not be honored",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.323 (2026-11-12): Added `engines[\"claude-code\"]` to `plugin.json`: plugins outside their stated Claude Code version range are not installed, updated or loaded, and install and update pick the newest version that fits",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".claude-plugin/plugin.json",
+            "docs/install-guide.md",
+            "CHANGELOG.md"
+          ]
+        },
+        {
+          "text": "2.1.326 (2026-11-16): Improved how a PreToolUse hook's `updatedInput` is kept when more than one hook answers a tool call; the rewrite now runs in more cases",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.327 (2026-11-17): [VSCode] Fixed the permission prompt not showing the reason that a PreToolUse hook gives when it asks for confirmation",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        },
+        {
+          "text": "2.1.336 (2026-12-03): Fixed a plugin's hooks sometimes being dropped after `/reload-plugins`",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "README.md",
+            "docs/install-guide.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/hooks",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Leading VAR=value assignments are stripped before matching. [...] Because the if filter is best-effort, use the permission system rather than a hook to enforce an allow or deny.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "hooks/README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugin-evals",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Native Windows has no backend, so run shell-granting suites under WSL2; on Linux, install bubblewrap and socat first.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "evals/README.md"
+          ]
+        },
+        {
+          "text": "Only files created during the run count",
+          "read_on": "2026-12-24",
+          "used_in": [
+            "evals/README.md",
+            "tests/test_evals.py"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://docs.python.org/3/using/windows.html",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "A python3 command is also included that mimics the python command. It is intended to catch accidental uses of the typical POSIX command on Windows, but is not meant to be widely used or recommended.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "docs/windows-wsl.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://peps.python.org/api/release-cycle.json",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "3.15: first release 2026-10-09, status bugfix",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".github/workflows/test.yml",
+            "README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://github.com/github/codeql-action/security/advisories/GHSA-r4rr-x8p7-qv2x",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "affected >= 4.0.0, < 4.39.7; patched 4.39.7",
+          "read_on": "2026-12-23",
+          "used_in": [
+            ".github/workflows/codeql.yml"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://code.claude.com/docs/en/tools-reference",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Environment variables don't persist. An export in one command won't be available in the next.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/save/SKILL.md"
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://obsidian.md/help/plugins/web-viewer",
+      "checked_on": "2026-12-23",
+      "recheck_by": "2027-03-23",
+      "evidence_class": "source-review",
+      "native_versions_tested": [],
+      "quotes": [
+        {
+          "text": "Click the more actions icon to save a web page to your vault.",
+          "read_on": "2026-12-23",
+          "used_in": [
+            "skills/defuddle/SKILL.md",
+            "README.md"
+          ]
+        }
+      ]
     }
   ],
   "local_fallbacks": [
@@ -686,27 +1208,27 @@
     },
     {
       "path": "docs/upstream-references.md",
-      "sha256": "85145875fd5b3159ac55b3e4264618d2c129d6fdd899f9d5de8da79790037cb4"
+      "sha256": "bf2389a1fb8601ff0eafc8389511784bc6614380f299ec23c1fd0273a06aa18f"
     },
     {
       "path": "skills/defuddle/SKILL.md",
-      "sha256": "b4d8036624a72a9c5ff4647b5dab8d92fe33fd872fae09c46115437e692efb49"
+      "sha256": "bd98cdf7009bc47d474dcecd11d3564a5f1dc46f9d02ab522dce3204a16a28ac"
     },
     {
       "path": "skills/obsidian-bases/SKILL.md",
-      "sha256": "8f15af0daf6d5672113e7c09ffcddd5b38179ec953833ad3618917e9a735b89a"
+      "sha256": "2567b8f1a25baed1dc7e0a6709f806e7ff65817b401713fde0a413e7d5fc02a1"
     },
     {
       "path": "skills/obsidian-markdown/SKILL.md",
-      "sha256": "82a101475dc41e66cd9c40a392b52949dcfcebe3daff53836e170b4a3279278e"
+      "sha256": "0e4ac5840039442620187fb84e3ca12cdeac6c5e3edafc21603e519a6a14d810"
     },
     {
       "path": "skills/wiki-mode/SKILL.md",
-      "sha256": "a281b6ff01d528ba58f76aa5ec79b031979d512a2881347f39fc1d1a03023021"
+      "sha256": "0641e766f070e03ce00820d9d121dc62647cbc14ac7cf41b702dd9c3065e5f39"
     },
     {
       "path": "skills/wiki/references/coordination.md",
-      "sha256": "e0ef63867d8f3c919807e10b6a09a62c3e8cae7c25b722d95f69e64fffefe074"
+      "sha256": "36ebe828f00940c53621b3a0ef783f3cdd1da4b384cd36b6b1d93c00c64d0b27"
     },
     {
       "path": "skills/wiki/references/dataview.md",
@@ -714,7 +1236,7 @@
     },
     {
       "path": "skills/wiki/references/frontmatter.md",
-      "sha256": "3152b9b76f1aca6c2c9968272384cd8b6bd3b39ab2fdc790f90cc78f96982d37"
+      "sha256": "a6157b344535a242280d1bdabfaefae1858e83378a2546b2fac14b64e6063094"
     },
     {
       "path": "skills/wiki/references/knowledge-recipes.md",
@@ -722,15 +1244,15 @@
     },
     {
       "path": "skills/wiki/references/operation-transactions.md",
-      "sha256": "8219d91a8403cef7621a46af3e06f35380e9ff6e25d18fce0a3535a06a49ec15"
+      "sha256": "1e797943981eae4673bb60de2190c95c2e962c2106e98c0e611c3952f66d8de1"
     },
     {
       "path": "skills/wiki/references/plugins.md",
-      "sha256": "94381ff4df91a881eb04faab05c692bc5e0eb8bfbcdcc29cc70573a6f6de785a"
+      "sha256": "cddf47d6793cc818e4bb00450507cd1641adb7a79cf5d4f434ebd2aa537da6cd"
     },
     {
       "path": "skills/wiki/references/rest-api.md",
-      "sha256": "96f1b2d0dca67dac16c03a9a414d45568585d522d923415c68542ab0aceecbf6"
+      "sha256": "0e828a7525525a9247382d197e9011c89846850a93de89c09a477efd944f586b"
     }
   ]
 }

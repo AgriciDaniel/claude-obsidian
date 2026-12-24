@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .errors import ShortPathError
 from .ledgers import (
     CLAIM_PATH,
     SOURCE_PATH,
@@ -23,7 +24,7 @@ from .transaction import BUNDLE_SCHEMA, _safe_hash
 TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "templates" / "vault"
 
 
-class VaultOperationError(RuntimeError):
+class VaultOperationError(ShortPathError):
     pass
 
 

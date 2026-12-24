@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 
@@ -54,6 +55,12 @@ exit "${FAKE_OBSIDIAN_RC:-0}"
     return binary
 
 
+def _environment() -> dict[str, str]:
+    env = os.environ.copy()
+    env.pop("CLAUDE_OBSIDIAN_VAULT", None)
+    return env
+
+
 def _run(
     vault: Path,
     *arguments: str,
@@ -63,7 +70,7 @@ def _run(
     log: Path | None = None,
     extra_env: dict[str, str] | None = None,
 ):
-    env = os.environ.copy()
+    env = _environment()
     env.update(
         {
             "PATH": path,
@@ -96,6 +103,17 @@ def _file_snapshot(root: Path) -> dict[str, str]:
 
 
 class DetectTransportTests(unittest.TestCase):
+    def test_these_tests_ignore_the_vault_of_the_person_who_runs_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Path(directory) / "vault"
+            personal = Path(directory) / "personal"
+            tools = Path(directory) / "tools"
+            for folder in (vault, personal, tools):
+                folder.mkdir()
+            with unittest.mock.patch.dict(os.environ, {"CLAUDE_OBSIDIAN_VAULT": str(personal)}):
+                result = _run(vault, "--peek", path=_tool_path(tools))
+            self.assertEqual(str(vault.resolve()), json.loads(result.stdout)["vault_root"])
+
     def test_probe_timeout_without_killpg_falls_back_and_stops_the_probe(self) -> None:
         # Native Windows has no os.killpg; a hung CLI must still be stopped.
         import sys
@@ -174,7 +192,7 @@ class DetectTransportTests(unittest.TestCase):
             vault.mkdir()
             fake_bin = base / "tools"
             fake_bin.mkdir()
-            env = os.environ.copy()
+            env = _environment()
             env.update({"PATH": _tool_path(fake_bin), "PYTHONIOENCODING": "cp1252"})
             result = subprocess.run(
                 ["/bin/bash", str(SCRIPT), "--peek", "--vault", str(vault)],

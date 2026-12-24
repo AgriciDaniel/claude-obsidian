@@ -25,6 +25,9 @@
     "canvas",
     "visual"
   ],
+  "engines": {
+    "claude-code": ">=2.1.336"
+  },
   "network": {
     "hosts": [
       "api.anthropic.com"

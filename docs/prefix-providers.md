@@ -48,8 +48,10 @@ tokens on a GPU with less than 24 GiB of memory
 ([context length](https://docs.ollama.com/context-length.md), checked
 2026-12-22). It also turns thinking off, so that reasoning does not use up the
 256 output tokens ([thinking](https://docs.ollama.com/capabilities/thinking.md),
-checked 2026-12-22). When a server or model rejects that option, one request is
-repeated without it, and the rest of the run leaves it out.
+checked 2026-12-23). When a server or model rejects that option, one request is
+repeated without it, and the rest of the run leaves it out. A model that cannot
+turn thinking off uses its lowest level instead. If its thoughts use up the 256
+tokens, the page gets a synthetic prefix; choose another model then.
 
 When one page fails, for example with a refusal, a cut or unusable answer, or a
 page over the model's context, only the rest of that page gets synthetic

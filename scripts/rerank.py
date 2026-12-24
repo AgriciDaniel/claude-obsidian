@@ -75,6 +75,7 @@ from claude_obsidian.paths import (
     assert_within,
     read_open_flags,
     resolve_vault_root,
+    short_system_errors,
 )
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
@@ -892,4 +893,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with short_system_errors():
+        sys.exit(main())

@@ -151,6 +151,9 @@ class InstalledTreeBoundaryTests(unittest.TestCase):
             environment["HOME"] = str(home)
             environment["CLAUDE_PLUGIN_ROOT"] = str(installed)
             environment["CLAUDE_OBSIDIAN_VAULT"] = str(vault)
+            environment["WIKI_LOCK_VAULT"] = str(vault)
+            environment["CLAUDE_PROJECT_DIR"] = str(vault)
+            environment.pop("CLAUDE_OBSIDIAN_SESSION_CONTEXT_VAULT", None)
 
             before = fingerprint(installed)
 

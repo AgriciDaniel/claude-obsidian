@@ -11,10 +11,16 @@ for development, but a normal user vault should be a separate directory.
 ## Requirements
 
 - Python 3.11 or newer
-- an Agent Skills compatible host, or Claude Code 2.1.295 or newer for the
-  plugin. Its hooks use a field that arrived in 2.1.295 (2026-10-08); the
-  session types they name arrived by 2.1.214 (2026-07-18), see the
-  [Claude Code changelog](https://code.claude.com/docs/en/changelog)
+- an Agent Skills compatible host, or Claude Code 2.1.336 or newer for the
+  plugin. A hook of the plugin asks you before a paid, remote or deleting action,
+  and Claude Code repaired such hooks step by step
+  ([changelog](https://code.claude.com/docs/en/changelog), read 2026-12-23): until
+  2.1.211 auto mode could skip the question for some commands, until 2.1.314 the
+  Monitor tool started commands without the hook, until 2.1.321 another hook could
+  make the question disappear, until 2.1.326 the one-time ticket could get lost when
+  several hooks answered, until 2.1.327 VS Code did not show the plan and the cost,
+  and until 2.1.336 `/reload-plugins` could drop the hooks of a plugin. Without the
+  question and the ticket the script itself still refuses to run
 - Obsidian when you want its visual editor
 - Bash for installer and optional legacy-extension scripts
 - Git only for source development, release builds, or explicit checkpoints
@@ -31,7 +37,7 @@ claude plugin install claude-obsidian@agricidaniel-claude-obsidian
 claude plugin list
 ```
 
-With Claude Code 2.1.292 or newer, [one command](https://code.claude.com/docs/en/plugins/publish)
+[One command](https://code.claude.com/docs/en/plugins/publish)
 adds the catalog and installs the plugin:
 
 ```bash
@@ -84,7 +90,7 @@ bash scripts/setup-multi-agent.sh --check
 ```
 
 Where each host looks for skills in your home folder, from its own documentation,
-opened on 2026-12-22:
+opened on 2026-12-22 (Codex, ZCode and Grok Build again on 2026-12-23):
 
 | Host | Folder | `--host` value | Source |
 |---|---|---|---|
@@ -98,14 +104,26 @@ opened on 2026-12-22:
 | OpenCode | `~/.agents/skills/` | `opencode` | [Skills](https://opencode.ai/docs/skills/) |
 | ZCode | `~/.zcode/skills/` | `zcode` | [Skills](https://zcode.z.ai/en/docs/skill) |
 
-These hosts are not tested by us. ZCode and the Antigravity IDE need their own
-`--host` value, for example:
+These hosts are not tested by us. The Antigravity IDE needs its own `--host` value.
+The page of ZCode says that it "also supports the .agents/skills folder", without
+saying at which level, so add its own folder only when it does not show the skills:
 
 ```bash
 bash scripts/setup-multi-agent.sh --host zcode --apply
 ```
 
 `--host all` covers every folder in the table.
+
+**Codex.** Since Codex CLI 0.176.0 the model sees only names and folders of skills at
+the start, not their descriptions, so it may not pick one by itself. Name the skill
+(`$wiki-ingest`), or set `omit_skill_descriptions = false` under `[features]` in
+`~/.codex/config.toml` and restart Codex
+([Build skills](https://learn.chatgpt.com/docs/build-skills)).
+
+**Grok Build.** Its terminal app "automatically reads Claude Code marketplaces,
+plugins, skills, MCPs, agents, hooks". When you use both, it may already have this
+plugin, hooks included, so look there before you link the skills
+([compatibility](https://docs.grok.com/build/features/skills-plugins-marketplaces)).
 
 **Google plans.** Since 2026-06-18 free, AI Pro and AI Ultra accounts use
 Antigravity. Gemini CLI remains for Gemini Code Assist Standard and Enterprise
@@ -128,8 +146,10 @@ bash scripts/setup-multi-agent.sh --host antigravity --workspace <workspace> --a
 With `--workspace`, `antigravity`, `copilot`, `devin` and `grok-build` use
 `<workspace>/.agents/skills/`. `cursor` and `windsurf` use the folders of earlier
 versions, `<workspace>/.cursor/skills/` and `<workspace>/.windsurf/skills/`, which
-Grok Build and Devin Desktop still read. The Grok Build terminal app reads none
-of these project folders, so use the shared folder for it.
+Grok Build and Devin Desktop still read. The Grok Build terminal app scans
+`.cursor/` by default (`GROK_CURSOR_SKILLS_ENABLED`,
+[settings](https://docs.grok.com/build/settings/reference)). Its page names the shared
+folder `~/.agents/skills/`, so that is the safe choice for it.
 
 ## Create a new vault
 
@@ -209,8 +229,11 @@ Verify a selected vault:
 
 ```bash
 python3 scripts/claude-obsidian.py doctor --vault <vault>
-python3 scripts/claude-obsidian.py contracts --verify --vault <vault>
+python3 scripts/claude-obsidian.py contracts --vault <vault>
 ```
+
+`contracts --verify` also runs the plugin's own test files for each capability,
+which can take a minute. Add `--capability NAME` to check only one.
 
 Doctor checks metadata directory safety and write/search permissions without
 creating files. A missing `.vault-meta` is ready only when the vault directory
@@ -302,7 +325,9 @@ links for new skills.
 Earlier versions linked the skills a second time for OpenCode
 (`~/.config/opencode/skills/`), Antigravity (`~/.gemini/config/skills/`) and
 Gemini CLI (`~/.gemini/skills/`). These links still work, but a host that reads
-both folders finds every skill twice. The installer reports such a folder as
+both folders uses only one copy of each skill, and that can be the old one. OpenCode
+takes the source registered later, Antigravity prefers `~/.gemini/config/skills/`, and
+Gemini CLI prefers `~/.agents/skills/`. The installer reports such a folder as
 `OLD LINKS` and prints the command that cleans it, for example:
 
 ```bash
@@ -367,8 +392,9 @@ plugins by the same author; it is safe to delete when none of them is in use.
 
 | Symptom | Check |
 |---|---|
+| Install or update says that the plugin `needs Claude Code >=2.1.336, this is` an older version | Run `claude update`, restart Claude Code and repeat the command; until then a new install is refused and an update keeps the version you have. Only Claude Code 2.1.323 and later check this: 2.1.76 to 2.1.322 install the plugin without a word, so compare `claude --version` yourself, and 2.0.15 to 2.1.75 cannot load it and report `Unrecognized key` ([manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#fields), read 2026-12-23). A plugin read from a local folder loads anyway, with a note. |
 | Skill is not discovered | Confirm `<host-skill-root>/<name>/SKILL.md` resolves to the matching product skill; rerun installer `--check`. |
-| Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. |
+| Command says no vault selected | Run from the vault, pass `--vault`, or set `CLAUDE_OBSIDIAN_VAULT`. If you have no vault yet, use the `wiki` skill to create one. |
 | `VAULT_OUTSIDE_WORKSPACE` | A project config points to a vault outside its own folder. If you mean that vault, repeat the command with `--vault <path>`, or set `CLAUDE_OBSIDIAN_VAULT` to use it from every project. |
 | Plugin-root refusal | Select a separate user vault; plugin cache writes are unsupported. |
 | Transaction conflict / exit 75 | Another operation is active or a target changed; reread, rebuild, and inspect a new bundle. |

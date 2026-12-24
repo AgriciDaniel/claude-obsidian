@@ -7,7 +7,8 @@ date and a `recheck_by` date: 90 days later for app behavior and model facts,
 180 days later for stable specifications. On 2026-12-22 the pins for
 `obsidianmd/obsidian-skills` (formerly `kepano/obsidian-skills`),
 `kepano/defuddle` and `obsidianmd/obsidian-api` moved after their changes were
-read; the other seven keep their 2026-10-17 review. These are dated source observations, not installed
+read, and on 2026-12-23 the one for `coddingtonbear/obsidian-local-rest-api`; the
+other six keep their 2026-10-17 review. These are dated source observations, not installed
 runtime versions or current-head claims. This update imports no upstream code,
 fixture corpus, branding, or substantial prose.
 
@@ -49,8 +50,8 @@ specification and host documentation verified on 2026-11-27:
   [GEMINI.md](https://geminicli.com/docs/cli/gemini-md/)
 - Antigravity documentation: [antigravity.google/docs](https://antigravity.google/docs)
 - Gemini API models and embeddings:
-  [models](https://ai.google.dev/gemini-api/docs/models),
-  [embeddings](https://ai.google.dev/gemini-api/docs/embeddings)
+  [models](https://aistudio.google.com/docs/models),
+  [embeddings](https://aistudio.google.com/docs/embeddings)
 - Obsidian CLI and Bases functions:
   [CLI](https://obsidian.md/help/cli),
   [Bases functions](https://obsidian.md/help/bases/functions)
@@ -99,8 +100,15 @@ app observation backs the unstated rules yet.
   `Obsidian.com` wrapper on Windows.
 - Web pages on a canvas are embedded live, not as a preview:
   [Canvas Help](https://obsidian.md/help/plugins/canvas) (2026-11-12) and the
-  [1.16.2 changelog](https://obsidian.md/changelog/2026-12-21-desktop-v1.16.2/)
-  (2026-12-21).
+  [1.16.2 changelog](https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/)
+  (public since 2026-12-22).
+- Local REST API: 5.6.0 needs Obsidian 1.15.1, read in its
+  [release](https://github.com/coddingtonbear/obsidian-local-rest-api/releases/tag/5.6.0)
+  and `manifest.json` on 2026-12-23. The pin moved to that release after its nine
+  commits were read; they add the fix for GHSA-h363-vqpq-479g.
+- Obsidian Headless 0.0.13 fixed the loss of remote files after a filter change:
+  [changelog](https://github.com/obsidianmd/obsidian-headless/blob/master/CHANGELOG.md),
+  read 2026-12-23.
 - Files in hidden folders are not visible inside the app:
   [Vault API](https://docs.obsidian.md/Plugins/Vault) (2026-12-03).
 - Canvas fields and color names: [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/)

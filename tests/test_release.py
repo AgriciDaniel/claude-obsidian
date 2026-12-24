@@ -597,6 +597,32 @@ class BuildTests(ReleaseRepo):
 
 
 class CanonicalPolicyTests(unittest.TestCase):
+    def test_every_public_file_passes_the_release_scan(self) -> None:
+        """The build refuses such a file, but only after a commit and only in CI."""
+
+        config, errors = release_module._load_config(ROOT)
+        self.assertEqual([], errors)
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=False
+        ).stdout if (ROOT / ".git").exists() else b""
+        names = [name.decode() for name in listed.split(b"\0") if name] or [
+            path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*")
+        ]
+        public = [
+            name for name in names
+            if release_module._selected(name, config) and (ROOT / name).is_file()
+        ]
+        self.assertGreater(len(public), 200)
+        for name in public:
+            with self.subTest(file=name):
+                found = release_module._scan_content(
+                    name,
+                    (ROOT / name).read_bytes(),
+                    approved_private_urls=frozenset(config["approved_private_url_disclosures"]),
+                    reviewed_binaries=config["reviewed_binaries"],
+                )
+                self.assertEqual([], found)
+
     def test_release_version_and_date_surfaces_are_coordinated(self) -> None:
         plugin = json.loads(
             (ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
@@ -638,7 +664,7 @@ class CanonicalPolicyTests(unittest.TestCase):
         config, errors = _load_config(ROOT)
         self.assertEqual([], errors)
         self.assertIsNotNone(config)
-        self.assertEqual(["ATTRIBUTION.md"], config["approved_private_url_disclosures"])
+        self.assertEqual([], config["approved_private_url_disclosures"])
         reviewed = config["reviewed_binaries"]
         expected_binaries = [
             "assets/cover.png",

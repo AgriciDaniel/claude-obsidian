@@ -320,13 +320,19 @@ def test_included_rejects_symlink():
 
 
 def test_cli_top_zero_usage_error():
-    result = subprocess.run(
-        [sys.executable, str(HELPER), "--top", "0"],
-        capture_output=True,
-        text=True,
-        timeout=5,
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        vault = Path(directory)
+        for folder in ("wiki", ".obsidian"):
+            (vault / folder).mkdir()
+        result = subprocess.run(
+            [sys.executable, str(HELPER), "--vault", str(vault), "--top", "0"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
     assert_eq("--top 0 exit", 2, result.returncode)
+    # A missing vault ends with 2 as well, so the exit code alone proves nothing.
+    assert_true("--top 0 is the reason", "--top must be >= 1" in result.stderr)
 
 
 def test_cli_json_structure():

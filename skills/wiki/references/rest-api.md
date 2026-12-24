@@ -5,7 +5,9 @@ does not install it, require it, or use it as a mutation transport.
 
 ## Version floor and access
 
-- Use 5.6.0 or newer. Older versions up to 5.5.2 let a crafted path leave the
+- Use 5.6.0 or newer. It needs Obsidian 1.15.1 or later, and on an older app
+  Obsidian does not offer the update. So check the installed plugin version, and
+  update the app first when it is too old. Older versions up to 5.5.2 let a crafted path leave the
   vault ([GHSA-h363-vqpq-479g](https://github.com/coddingtonbear/obsidian-local-rest-api/security/advisories/GHSA-h363-vqpq-479g),
   high, 2026-11-27). It is the fourth high severity advisory of 2026, so read the
   [advisory list](https://github.com/coddingtonbear/obsidian-local-rest-api/security/advisories)
@@ -13,14 +15,18 @@ does not install it, require it, or use it as a mutation transport.
 - One API key opens everything, read and write. The README describes no
   read-only key, so read-only use is a rule this client keeps, not one the plugin
   enforces.
+- Signed URLs work without the key until they expire, and they are on by default.
+  Treat such a link like a password, or turn them off under **Settings, Local REST
+  API, Advanced settings, Enable signed URLs**.
 - Leave `Allow access to the configuration directory` off. It is off by default,
   and a write there can run code in Obsidian.
 - The plugin has its own MCP server with the same key; see
   [mcp-setup.md](mcp-setup.md).
 
-Source, opened 2026-12-22: the
-[plugin README](https://github.com/coddingtonbear/obsidian-local-rest-api)
-(changed 2026-11-24) and its advisories.
+Sources, opened 2026-12-23: the
+[plugin README](https://github.com/coddingtonbear/obsidian-local-rest-api), its
+advisories and the
+[5.6.0 release](https://github.com/coddingtonbear/obsidian-local-rest-api/releases/tag/5.6.0).
 
 ## Before use
 

@@ -81,7 +81,13 @@ from claude_obsidian.approval import refuse_unneeded_plan
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
 from claude_obsidian.json_utils import strict_json_loads
-from claude_obsidian.paths import VaultSelectionError, resolve_vault_root
+from claude_obsidian.paths import (
+    VaultSelectionError,
+    resolve_vault_root,
+    short_system_errors,
+    shown_path,
+    vault_option,
+)
 from claude_obsidian.transaction import TransactionError, _safe_vault_path
 
 VAULT_ROOT = Path.cwd().resolve()
@@ -149,7 +155,7 @@ def log_build_command():
     log(
         "  Build chunks and index with: bash "
         f"{shlex.quote(str(SCRIPTS_DIR / 'setup-retrieve.sh'))} "
-        f"--vault {shlex.quote(str(VAULT_ROOT))} --apply"
+        f"{vault_option(VAULT_ROOT)} --apply"
     )
     log("  Until built, fall back to the standard vault query/text-search path.")
 
@@ -329,11 +335,11 @@ def main(argv=None):
         return EXIT_USAGE
 
     if not BM25_INDEX.is_file():
-        log(f"ERR: no BM25 index at {BM25_INDEX}.")
+        log(f"ERR: no BM25 index at {shown_path(BM25_INDEX)}.")
         log_build_command()
         return EXIT_NOT_PROVISIONED
     if not CHUNKS_DIR.is_dir() or not any(CHUNKS_DIR.iterdir()):
-        log(f"ERR: no chunks at {CHUNKS_DIR}.")
+        log(f"ERR: no chunks at {shown_path(CHUNKS_DIR)}.")
         log_build_command()
         return EXIT_NOT_PROVISIONED
 
@@ -355,7 +361,7 @@ def main(argv=None):
         log("ERR RETRIEVAL_INDEX_UNAVAILABLE: the BM25 index is missing, outdated or corrupt.")
         log(
             f"  Rebuild with: python3 {shlex.quote(str(SCRIPTS_DIR / 'bm25-index.py'))} "
-            f"--vault {shlex.quote(str(VAULT_ROOT))} build"
+            f"{vault_option(VAULT_ROOT)} build"
         )
         log("  Until rebuilt, fall back to the standard vault query/text-search path.")
         return EXIT_NOT_PROVISIONED
@@ -463,4 +469,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with short_system_errors():
+        sys.exit(main())
