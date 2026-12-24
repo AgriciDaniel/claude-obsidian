@@ -338,6 +338,7 @@ def test_fork_dispatch_keeps_session_context_explicit_and_read_only() -> None:
             env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE_OBSIDIAN_")}
             env["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
             env["CLAUDE_OBSIDIAN_VAULT"] = str(vault)
+            env["CLAUDE_PROJECT_DIR"] = str(vault)
             if enabled:
                 env["CLAUDE_OBSIDIAN_SESSION_CONTEXT"] = "1"
             result = subprocess.run(command, cwd=vault, env=env, input=json.dumps({"hook_event_name": "SessionStart", "source": "fork", "cwd": str(vault)}), capture_output=True, text=True, timeout=10)
@@ -985,6 +986,7 @@ def _hook_env(vault: Path) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE_OBSIDIAN_")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["CLAUDE_OBSIDIAN_VAULT"] = str(vault)
+    env["CLAUDE_PROJECT_DIR"] = str(vault)
     env["CLAUDE_OBSIDIAN_SESSION_CONTEXT"] = "1"
     return env
 
@@ -1035,6 +1037,7 @@ def test_hook_dispatch_avoids_full_cli_imports() -> None:
     env = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE_OBSIDIAN_")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     with tempfile.TemporaryDirectory() as td:
+        env["CLAUDE_PROJECT_DIR"] = td
         for event in ("session-start", "stop"):
             result = subprocess.run(
                 [sys.executable, "-c", probe, event],

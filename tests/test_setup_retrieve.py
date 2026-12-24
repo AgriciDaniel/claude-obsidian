@@ -116,7 +116,8 @@ class SetupRetrieveTests(unittest.TestCase):
             for command in commands:
                 with self.subTest(command=command):
                     result = subprocess.run(
-                        command, cwd=vault, capture_output=True, check=False, timeout=20
+                        command, cwd=vault, capture_output=True, check=False, timeout=20,
+                        env={**os.environ, "WIKI_LOCK_VAULT": str(vault)},
                     )
                     stderr = result.stderr.decode("utf-8")
                     self.assertEqual(2, result.returncode, stderr)

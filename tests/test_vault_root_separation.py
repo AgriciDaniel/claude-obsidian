@@ -27,8 +27,16 @@ from test_ollama import FakeOllamaServer  # noqa: E402
 
 
 def _environment(**updates: str) -> dict[str, str]:
-    env = os.environ.copy()
-    env.pop("CLAUDE_OBSIDIAN_VAULT", None)
+    """This environment without the variables that select a vault or a project.
+
+    Hooks take the project from CLAUDE_PROJECT_DIR before the current folder, so a
+    value from the shell of the person who runs the tests would hide a failure.
+    """
+
+    env = {
+        key: value for key, value in os.environ.items()
+        if key != "CLAUDE_PROJECT_DIR" and not key.startswith("CLAUDE_OBSIDIAN_")
+    }
     env.update(updates)
     return env
 
@@ -607,7 +615,10 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
                 self.assertLess(len(run.stderr), 2000)
         for event in ("session-start", "stop"):
             with self.subTest(hook=event):
-                run = self._core("hook", event, CLAUDE_OBSIDIAN_SESSION_CONTEXT="1")
+                run = self._core(
+                    "hook", event, CLAUDE_OBSIDIAN_SESSION_CONTEXT="1",
+                    CLAUDE_PROJECT_DIR=str(self.project),
+                )
                 self.assertEqual((0, ""), (run.returncode, run.stderr))
 
     def test_any_other_system_error_is_short_too(self) -> None:
