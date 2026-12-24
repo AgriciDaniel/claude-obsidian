@@ -12,6 +12,22 @@ implementation record for older releases.
 - Pass the SessionStart and Stop adapter arguments through the shared hook
   command so Copilot CLI launches the adapter instead of bare Python (#220).
 
+## [3.1.1] - 2026-12-17
+
+Patch release for one lint performance fix. No other code changes.
+
+Thanks to Siwen Jin, Jiahao Zeng, Yanwei Sun and Zifeng Kang (Beijing University
+of Posts and Telecommunications, BUPT), who reported it privately with a
+reproducer and a suggested fix.
+
+### Fixed
+
+- Lint no longer slows down quadratically on one very long line of repeated
+  list or quote markers (`claude_obsidian/lint_engine.py`, `_container_state()`).
+  A 16 KiB line of `- ` markers took seconds and a 64 KiB line about half a
+  minute, in `wiki/` and `inbox/` notes alike. Parsing is now linear and results
+  are unchanged.
+
 ## [3.1.0] - 2026-12-03
 
 Core durability, security, multi-runtime alignment, Arabic BM25 indexing,
