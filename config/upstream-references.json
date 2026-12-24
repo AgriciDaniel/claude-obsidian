@@ -1107,6 +1107,14 @@
           "used_in": [
             "evals/README.md"
           ]
+        },
+        {
+          "text": "Only files created during the run count",
+          "read_on": "2026-12-24",
+          "used_in": [
+            "evals/README.md",
+            "tests/test_evals.py"
+          ]
         }
       ]
     },
