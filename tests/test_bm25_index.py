@@ -77,6 +77,66 @@ def test_tokenize_punctuation_and_apostrophe():
     )
 
 
+def test_tokenize_removes_elided_prefixes():
+    assert_eq(
+        "French elisions index the word itself",
+        ["histoire", "essai", "une", "école", "œuvre", "il", "aujourd'hui"],
+        bm25.tokenize("l'histoire d'essai qu'une L'École l'œuvre s'il d'aujourd'hui"),
+    )
+    assert_eq(
+        "Straight and typographic elisions agree",
+        bm25.tokenize("l\u2019histoire d\u2019essai"),
+        bm25.tokenize("l'histoire d'essai"),
+    )
+    assert_eq("Italian and Catalan articles", ["acqua", "aigua"], bm25.tokenize("l'acqua l'aigua"))
+    assert_eq(
+        "Other apostrophes stay inside their token",
+        ["user's", "don't", "o'clock", "aujourd'hui", "rock'n'roll"],
+        bm25.tokenize("user's don't o'clock aujourd'hui rock'n'roll"),
+    )
+
+
+def test_elided_words_are_retrieved_by_the_bare_word():
+    """Regression: "histoire" returned no hit for a note that says "l'histoire"."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sandbox = Path(tmpdir)
+        meta = sandbox / ".vault-meta"
+        chunks_dir = meta / "chunks"
+        bm25_dir = meta / "bm25"
+        chunks_dir.mkdir(parents=True)
+        bm25_dir.mkdir(parents=True)
+
+        original = (bm25.META_DIR, bm25.CHUNKS_DIR, bm25.BM25_DIR, bm25.INDEX_PATH)
+        bm25.META_DIR = meta
+        bm25.CHUNKS_DIR = chunks_dir
+        bm25.BM25_DIR = bm25_dir
+        bm25.INDEX_PATH = bm25_dir / "index.json"
+
+        documents = (
+            ("c-elided", "Cette note raconte l'histoire du port"),
+            ("c-bare", "Une horloge ancienne et son mécanisme"),
+        )
+        try:
+            for address, text in documents:
+                directory = chunks_dir / address
+                directory.mkdir()
+                write_source_page(sandbox, address, text)
+                (directory / "chunk-000.json").write_text(
+                    json.dumps(synthetic_chunk(0, address, text, text)),
+                    encoding="utf-8",
+                )
+            bm25.write_index(bm25.build_index())
+
+            for label, text, expected in (
+                ("Bare query finds the elided word", "histoire", "c-elided:0"),
+                ("Elided query finds the bare word", "l'horloge", "c-bare:0"),
+            ):
+                hits = bm25.query(text)
+                assert_eq(label, [expected], [hit["chunk_id"] for hit in hits])
+        finally:
+            (bm25.META_DIR, bm25.CHUNKS_DIR, bm25.BM25_DIR, bm25.INDEX_PATH) = original
+
+
 def test_tokenize_short_tokens_dropped():
     out = bm25.tokenize("a b cc dddd")
     assert_eq(
@@ -1231,6 +1291,8 @@ def main():
     test_tokenize_basic()
     test_tokenize_stopwords()
     test_tokenize_punctuation_and_apostrophe()
+    test_tokenize_removes_elided_prefixes()
+    test_elided_words_are_retrieved_by_the_bare_word()
     test_tokenize_unicode_multilingual()
     test_tokenize_arabic_diacritics_tatweel_and_alef_variants()
     test_tokenize_normalizes_cjk_and_preserves_internal_underscores()
