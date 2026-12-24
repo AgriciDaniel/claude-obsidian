@@ -7,6 +7,15 @@ implementation record for older releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- BM25 tokenization removes elided prefixes written with a straight apostrophe
+  (French `l'`, `d'`, `qu'` and similar, also Italian and Catalan `l'`/`d'`), so
+  the query `histoire` finds a note that says `l'histoire`. English tokens such as
+  `user's` and `don't` are unchanged; names such as `D'Angelo` are now indexed as
+  `angelo`. BM25 `schema_version` bumps from 3 to 4; rebuild derived indexes with
+  `python3 scripts/bm25-index.py --vault <VAULT> build`.
+
 ## [3.1.1] - 2026-12-17
 
 Patch release for one lint performance fix. No other code changes.

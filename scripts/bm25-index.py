@@ -11,7 +11,7 @@ Concurrency:
 
 Index schema (.vault-meta/bm25/index.json):
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "params": {"k1": 1.5, "b": 0.75},
   "doc_count": 1234,
   "avg_dl": 487.5,
@@ -135,6 +135,15 @@ of on or that the their them they this to was were will with you your
 # leading \w anchor and are correctly skipped.
 TOKEN_RE = re.compile(r"\w[\w'\-]*", re.UNICODE)
 
+# Elided article, pronoun, or conjunction glued to the next word by a straight
+# apostrophe ("l'histoire", "d'essai", "qu'une"; also Italian and Catalan
+# "l'"/"d'"). Only a fixed prefix list before a vowel or "h" is removed, so
+# "user's", "don't", "o'clock", and "aujourd'hui" stay single tokens. Names such
+# as "D'Angelo" lose the prefix too; "l'SEO" and "l'2024" are left as is.
+ELISION_RE = re.compile(
+    r"^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|quoiqu)'(?=[aeiouyhàáâäæèéêëìíîïòóôöœùúûüÿ])"
+)
+
 # Word boundaries are not normally present inside Japanese and Chinese text.
 # Unigrams make one-character queries retrievable, bigrams supply substring
 # recall, and trigrams add useful specificity. The fixed 1/2/3 range bounds
@@ -170,7 +179,8 @@ EXIT_NO_CHUNKS = 4
 # Schema 3 adds Arabic diacritic/tatweel stripping and Alef variant folding
 # on top of Schema 2's NFKC + CJK n-gram tokenizer. Older schema indexes must
 # be rebuilt so query normalization matches indexed vocabulary keys.
-INDEX_SCHEMA_VERSION = 3
+# Schema 4 removes elided prefixes, so "l'histoire" is indexed as "histoire".
+INDEX_SCHEMA_VERSION = 4
 MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_INDEX_COUNT = 2_147_483_647
 MAX_K1 = 100.0
@@ -374,7 +384,7 @@ def tokenize(text):
             # A script transition can leave separators at the edge. Strip
             # those artifacts while preserving internal identifiers such as
             # ``search_term`` as one token.
-            run = run.strip("'_-")
+            run = ELISION_RE.sub("", run.strip("'_-"))
             if len(run) > 1 and run not in STOPWORDS:
                 _require_term_capacity(len(terms), 1)
                 terms.append(run)
