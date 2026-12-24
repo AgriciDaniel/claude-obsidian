@@ -37,7 +37,16 @@ implementation record for older releases.
 - A vault path that is too long for the system, or that you may not enter, gets a short
   refusal on every Python version. With Python 3.11 to 3.13 the core printed the whole
   path, and the search scripts and both status hooks stopped with a Python traceback.
-  A path is too long over 1,024 bytes on macOS and over 4,096 bytes on Linux.
+  The longest path that works has 1,023 bytes on macOS and 4,095 bytes on Linux.
+  A vault needs room for its own files as well: when its folder leaves less than 178
+  bytes of that, it is refused at the start. Before, a command failed in the middle.
+  `init`, `adopt` and `detect-transport` follow the same rule and shorten the path too.
+- Both status hooks stay silent and end with exit 0 when the system refuses a path, for
+  example a `.vault-meta` folder that you may not enter. They stopped with a traceback
+  on Python 3.11 to 3.13. The search scripts, also `allocate-address.sh`, now end such
+  a case with a short `ERR OS` line and exit 2.
+- An error that names a path of over 300 characters shortens it also in the reason that
+  comes from the system, in the core, the capture queue and the legacy lock.
   The refusal of a config file that cannot be read, or whose `vault` value cannot be
   used, no longer repeats the whole path in its reason.
 - A vault question no longer runs the plugin's own test files first. That took

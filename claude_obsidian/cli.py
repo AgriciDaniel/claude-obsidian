@@ -48,6 +48,7 @@ from .paths import (
     VaultSelectionError,
     assert_not_plugin_tree,
     assert_unaliased_directory,
+    assert_vault_path_fits,
     assert_write_selection,
     resolve_vault_root,
     selection_fields,
@@ -1054,6 +1055,7 @@ def _operation_id(prefix: str, timestamp: str, supplied: str | None) -> str:
 def command_init(args: argparse.Namespace) -> int:
     destination = Path(args.path).expanduser().resolve(strict=False)
     assert_not_plugin_tree(destination, PLUGIN_ROOT)
+    assert_vault_path_fits(destination)
     selection = VaultSelection(destination, "path-argument")
     generated_at = _timestamp_argument(args)
     operation = build_vault_bundle(
@@ -1141,8 +1143,9 @@ def command_init(args: argparse.Namespace) -> int:
 def command_adopt(args: argparse.Namespace) -> int:
     destination = Path(args.path).expanduser().resolve(strict=True)
     assert_not_plugin_tree(destination, PLUGIN_ROOT)
+    assert_vault_path_fits(destination)
     if not destination.is_dir():
-        raise VaultOperationError(f"not a directory: {destination}")
+        raise VaultOperationError(f"not a directory: {shown_path(destination)}")
     selection = VaultSelection(destination, "path-argument")
     generated_at = _timestamp_argument(args)
     operation = build_vault_bundle(

@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Iterator, Sequence
 
-from .paths import VaultSelectionError, assert_not_plugin_tree, canonical
+from .errors import ShortPathError
+from .paths import VaultSelectionError, assert_not_plugin_tree, canonical, shown_path
 from .transaction import (
     MutationLock,
     TransactionConflict,
@@ -60,7 +61,7 @@ Exit codes: 0 success, 2 usage/vault selection, 3 unsafe runtime path,
 """
 
 
-class LegacyLockError(RuntimeError):
+class LegacyLockError(ShortPathError):
     """One stable compatibility failure with its historical exit status."""
 
     def __init__(self, code: str, message: str, exit_code: int):
@@ -706,7 +707,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"ERR: {exc}", file=stream)
         return exc.exit_code
     except (OSError, ValueError) as exc:
-        print(f"ERR: legacy lock operation failed safely: {exc}", file=sys.stderr)
+        print(f"ERR: legacy lock operation failed safely: {shown_path(str(exc))}", file=sys.stderr)
         return 1
 
 

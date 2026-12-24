@@ -79,6 +79,7 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    short_system_errors,
     shown_path,
     vault_option,
 )
@@ -942,4 +943,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with short_system_errors():
+        sys.exit(main())

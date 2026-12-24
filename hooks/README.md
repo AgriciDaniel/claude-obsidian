@@ -34,6 +34,9 @@ message sends JSON with both fields. Stop has no matcher because that
 event does not support one. Both readers reject symlinked paths and cap their
 scan count and output bytes.
 
+When the system refuses a path, because it is too long or may not be entered, both
+status hooks stay silent and end with exit 0.
+
 Hooks never write knowledge, update `wiki/hot.md`, stage files, commit Git, run
 remote calls, or bypass transaction approval. The same workflows remain usable
 on hosts that do not support Claude hooks.

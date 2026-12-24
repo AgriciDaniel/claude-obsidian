@@ -22,6 +22,7 @@ from .paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    short_system_errors,
     shown_path,
 )
 
@@ -407,6 +408,7 @@ def _classify_cli(
     return ("ready", True, True, version_string, "")
 
 
+@short_system_errors()
 def detect_transport_main(
     argv: Sequence[str] | None = None, *, plugin_root: Path | None = None
 ) -> int:
@@ -465,7 +467,7 @@ def detect_transport_main(
     try:
         initial_stat = os.stat(vault_path, follow_symlinks=False)
     except OSError as exc:
-        print(f"ERR: cannot identify vault root: {exc}", file=sys.stderr)
+        print(f"ERR: cannot identify vault root: {shown_path(str(exc))}", file=sys.stderr)
         return 2
     if not stat.S_ISDIR(initial_stat.st_mode):
         print(f"ERR: vault root is not a directory: {shown_path(vault_path)}", file=sys.stderr)
@@ -552,7 +554,7 @@ def detect_transport_main(
             current = os.stat(vault_path, follow_symlinks=False)
         except OSError as exc:
             print(
-                f"ERR: selected vault changed during transport detection: {exc}",
+                f"ERR: selected vault changed during transport detection: {shown_path(str(exc))}",
                 file=sys.stderr,
             )
             return False
@@ -676,7 +678,7 @@ def detect_transport_main(
             )
     except (TransactionError, VaultSelectionError, OSError, ValueError) as exc:
         print(
-            f"ERR: cannot publish a confined transport snapshot: {exc}",
+            f"ERR: cannot publish a confined transport snapshot: {shown_path(str(exc))}",
             file=sys.stderr,
         )
         return 2
@@ -687,7 +689,7 @@ def detect_transport_main(
             os.close(root_fd)
 
     sys.stdout.write(serialized)
-    log(f"Wrote: {output_file}")
+    log(f"Wrote: {shown_path(output_file)}")
     log("Probe: obsidian version")
     return 0
 

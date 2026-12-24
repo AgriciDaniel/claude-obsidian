@@ -590,7 +590,7 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows limits the length of a path")
     def test_a_path_too_long_for_the_system_is_refused_by_every_script(self) -> None:
-        """macOS allows 1,024 bytes and Linux 4,096, so a deep project gets there on both."""
+        """macOS allows 1,023 bytes and Linux 4,095, so a deep project gets there on both."""
 
         self.project = self.base.joinpath(*["customer project archive"] * 12, "downloaded")
         self.project.mkdir(parents=True)
@@ -621,6 +621,141 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
                 )
                 self.assertEqual((0, ""), (run.returncode, run.stderr))
 
+    def _path_of_length(self, length: int) -> Path:
+        path = self.base
+        while length - len(os.fsencode(path)) > 250:
+            path /= "v" * 200
+        path /= "v" * (length - len(os.fsencode(path)) - 1)
+        self.assertEqual(length, len(os.fsencode(path)))
+        return path
+
+    def _check_refused(self, run: subprocess.CompletedProcess[str], whole: Path) -> None:
+        self.assertEqual(2, run.returncode, run.stdout[-2000:] + run.stderr[-2000:])
+        self.assertRegex(run.stderr, r"\AERR [A-Z_]+: .*File name too long")
+        self.assertNotIn(str(whole), run.stderr)
+        self.assertLess(len(run.stderr), 2000)
+
+    @unittest.skipIf(os.name == "nt", "Windows limits the length of a path")
+    def test_a_vault_without_room_for_its_own_files_is_refused(self) -> None:
+        """The root fits, but not the config, the lock or the journal below it."""
+
+        limit = os.pathconf(self.base, "PC_PATH_MAX")
+        for room in (14, 24, 100):  # what the system still accepts below the root
+            vault = self._path_of_length(limit - 1 - room)
+            for folder in ("wiki", ".obsidian", ".vault-meta"):
+                (vault / folder).mkdir(parents=True)
+            chosen = _environment(CLAUDE_OBSIDIAN_VAULT=str(vault))
+            for script, *words in (
+                (CORE_CLI.name, "vault"),
+                (CORE_CLI.name, "mode", "get"),
+                (CORE_CLI.name, "init", str(vault)),
+                (CORE_CLI.name, "adopt", str(vault)),
+                ("retrieve.py", "alpha", "--no-rerank"),
+                ("bm25-index.py", "stats"),
+                ("contextual-prefix.py", "--all", "--peek"),
+                ("rerank.py", "alpha", "--peek"),
+                ("tiling-check.py", "--peek"),
+                ("boundary-score.py",),
+                ("wiki-mode.py", "get"),
+            ):
+                with self.subTest(room=room, command=(script, *words[:1])):
+                    self._check_refused(
+                        _run_python(script, *words, cwd=self.project, env=chosen), vault
+                    )
+            with self.subTest(room=room, command="detect-transport"):
+                self._check_refused(self._peek(vault), vault)
+            for event in ("session-start", "stop"):
+                for selected in ({"CLAUDE_OBSIDIAN_VAULT": str(vault)}, {}):
+                    with self.subTest(room=room, hook=event, by=list(selected)):
+                        run = self._core(
+                            "hook", event, CLAUDE_OBSIDIAN_SESSION_CONTEXT="1",
+                            CLAUDE_PROJECT_DIR=str(vault), **selected,
+                        )
+                        self.assertEqual((0, "", ""), (run.returncode, run.stdout, run.stderr))
+
+    def _peek(self, vault: Path) -> subprocess.CompletedProcess[str]:
+        """What detect-transport.sh runs, with the Python of this test."""
+
+        return subprocess.run(
+            [sys.executable, "-m", "claude_obsidian.transport_probe", "--peek", "--vault", str(vault)],
+            cwd=self.project, env=_environment(PYTHONPATH=str(PLUGIN_ROOT)),
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+
+    @unittest.skipIf(os.name == "nt", "Windows limits the length of a path")
+    def test_a_missing_vault_too_long_for_the_system_is_never_printed_whole(self) -> None:
+        """The limit counts the zero byte at the end, so a path of exactly that size fails."""
+
+        limit = os.pathconf(self.base, "PC_PATH_MAX")
+        self._path_of_length(limit - 1).parent.mkdir(parents=True)
+        for length in (limit, limit + 4):
+            vault = self._path_of_length(length)
+            for words in (("vault", "--vault"), ("init",), ("adopt",)):
+                with self.subTest(length=length, command=words[0]):
+                    self._check_refused(self._core(*words, str(vault)), vault)
+            with self.subTest(length=length, command="detect-transport"):
+                self._check_refused(self._peek(vault), vault)
+
+    @unittest.skipUnless(os.mkdir in os.supports_dir_fd, "needs folders made step by step")
+    def test_a_folder_too_deep_for_the_system_never_ends_in_a_traceback(self) -> None:
+        """A program that goes down step by step can make one inside a vault that fits."""
+
+        vault = self._path_of_length(os.pathconf(self.base, "PC_PATH_MAX") - 400)
+        (vault / "wiki").mkdir(parents=True)
+        (vault / ".obsidian").mkdir()
+        (vault / "wiki/A.md").write_text("# A\n\nalpha\n", encoding="utf-8")
+        folder = os.open(vault / "wiki", os.O_RDONLY)
+        for _ in range(3):
+            os.mkdir("d" * 200, dir_fd=folder)
+            deeper = os.open("d" * 200, os.O_RDONLY, dir_fd=folder)
+            os.close(folder)
+            folder = deeper
+        os.close(folder)
+        chosen = _environment(CLAUDE_OBSIDIAN_VAULT=str(vault))
+        for script, *words in (
+            ("contextual-prefix.py", "--all", "--peek"),
+            ("tiling-check.py", "--peek"),
+            ("boundary-score.py",),
+        ):
+            with self.subTest(command=script):  # Python 3.14 and newer leave the folder out
+                run = _run_python(script, *words, cwd=self.project, env=chosen)
+                self.assertNotIn("Traceback", run.stderr)
+                if "too long" in run.stderr:
+                    self._check_refused(run, vault)
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                     "needs POSIX permissions and a user they apply to")
+    def test_a_runtime_folder_that_may_not_be_entered(self) -> None:
+        """Commands say so in short, and hooks stay silent instead of failing."""
+
+        self.project = self.base.joinpath(*["v" * 200] * 3, "vault")
+        for folder in ("wiki", ".obsidian", ".vault-meta/transactions"):
+            (self.project / folder).mkdir(parents=True)
+        runtime = self.project / ".vault-meta"
+        runtime.chmod(0)
+        self.addCleanup(runtime.chmod, 0o700)
+        for event in ("session-start", "stop"):
+            with self.subTest(hook=event):
+                run = self._core(
+                    "hook", event, CLAUDE_OBSIDIAN_SESSION_CONTEXT="1",
+                    CLAUDE_PROJECT_DIR=str(self.project),
+                )
+                self.assertEqual((0, ""), (run.returncode, run.stderr))
+        for script, *words in (
+            (CORE_CLI.name, "mode", "get"),
+            (CORE_CLI.name, "capture", "queue", "list"),
+            ("wiki-mode.py", "get"),
+            ("bm25-index.py", "stats"),
+        ):
+            with self.subTest(command=(script, *words)):
+                run = _run_python(script, *words, cwd=self.project)
+                self.assertRegex(run.stderr, r"\AERR [A-Z_]+: .*Permission denied")
+                self.assertNotIn(str(self.project), run.stderr)
+        with self.subTest(command="detect-transport"):
+            run = self._peek(self.project)
+            self.assertNotIn("Traceback", run.stderr)
+            self.assertNotIn(str(self.project), run.stderr)
+
     def test_any_other_system_error_is_short_too(self) -> None:
         error = OSError(36, "File name too long", "/srv/nobody/" + "x/" * 1900 + "note.md")
         stderr = io.StringIO()
@@ -640,7 +775,7 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
             self.assertRegex(run.stderr, reason)
             self.assertNotIn(whole, run.stderr)
 
-        # Every path here stays below the 1,024 bytes that macOS allows.
+        # Every path here stays below the 1,023 bytes that macOS allows.
         (self.project / "loop").symlink_to("loop")
         value = "loop/" + "x/" * 350 + "end"
         self._configure(value)
@@ -679,7 +814,7 @@ class WorkspaceConfigWriteTests(unittest.TestCase):
                 error = self._core("lint").stderr
                 self.assertIn("ERR INVALID_WORKSPACE_CONFIG:", error)
                 self.assertIn(reason, error)
-        self._configure("x/" * 2047 + "xy")  # 4,096 bytes are still a path
+        self._configure("x/" * 2047 + "xy")  # the limit of the value; the system has its own
         self.assertNotIn("INVALID_WORKSPACE_CONFIG", self._core("lint").stderr)
 
     @unittest.skipIf(os.name == "nt", "Windows has no such folder names")

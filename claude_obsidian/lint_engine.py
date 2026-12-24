@@ -68,7 +68,7 @@ from claude_obsidian.markdown_links import (
     mask_comments as _mask_comments,
     mask_protected_regions as _mask_markdown_code,
 )
-from claude_obsidian.paths import is_name_surrogate
+from claude_obsidian.paths import is_name_surrogate, shown_path
 
 REPORT_VERSION = 1
 ENGINE_VERSION = "1.2.0"
@@ -1666,7 +1666,7 @@ def lint_vault(
 
     root_path = Path(root).expanduser()
     if not root_path.is_dir():
-        raise ValueError(f"vault root is not a directory: {root_path}")
+        raise NotADirectoryError(f"vault root is not a directory: {shown_path(root_path)}")
     root_path = root_path.resolve()
     wiki_dir, wiki_prefix = _wiki_location(root_path)
     vault_root = root_path.parent if wiki_prefix == "." else root_path
@@ -2270,7 +2270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         report = lint_vault(args.root, as_of=args.as_of)
     except (OSError, ValueError) as exc:
-        print(f"lint error: {exc}", file=sys.stderr)
+        print(f"lint error: {shown_path(str(exc))}", file=sys.stderr)
         return 2
     if args.format == "markdown":
         sys.stdout.write(render_markdown(report))

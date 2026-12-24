@@ -26,7 +26,7 @@ from typing import Any, Callable, Collection, Mapping, Sequence
 from .fs_confined import fsync_directory_fd
 from .json_utils import strict_json_loads
 from .lint_engine import lint_vault
-from .paths import canonical, core_command, directory_open_flags, read_open_flags
+from .paths import canonical, core_command, directory_open_flags, read_open_flags, shown_path
 from .transaction import (
     JOURNAL_SCHEMA,
     MAX_TRANSACTION_FILE_BYTES,
@@ -354,7 +354,7 @@ def _repository_head(root: Path) -> str:
     inside = _git(root, ["rev-parse", "--is-inside-work-tree"], check=False)
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         raise CheckpointError(
-            "NOT_A_GIT_REPOSITORY", f"vault is not a Git repository: {root}"
+            "NOT_A_GIT_REPOSITORY", f"vault is not a Git repository: {shown_path(root)}"
         )
     top = _git(root, ["rev-parse", "--show-toplevel"], check=False)
     if top.returncode != 0 or not _same_as_active_root(root, Path(top.stdout.strip())):

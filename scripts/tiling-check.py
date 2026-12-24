@@ -72,6 +72,7 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    short_system_errors,
 )
 from claude_obsidian.ollama import (
     NoRedirectHandler,
@@ -1025,4 +1026,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    with short_system_errors():
+        sys.exit(main(sys.argv[1:]))

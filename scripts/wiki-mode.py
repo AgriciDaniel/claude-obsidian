@@ -69,6 +69,7 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     read_open_flags,
     resolve_vault_root,
+    short_system_errors,
     shown_path,
 )
 from claude_obsidian.transaction import (
@@ -469,4 +470,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with short_system_errors():
+        sys.exit(main())

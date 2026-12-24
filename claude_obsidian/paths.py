@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
 import shlex
 import stat
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from .json_utils import strict_json_loads as _strict_json_loads
 
@@ -20,6 +22,8 @@ MAX_WORKSPACE_CONFIG_BYTES = 64 * 1024
 MAX_CONFIGURED_PATH_BYTES = 4096
 MAX_SHOWN_PATH_CHARACTERS = 300
 SHOWN_PATH_END = 256  # "/" and the longest name a file can have
+# The longest path that the tools themselves need below a vault.
+LONGEST_RUNTIME_PATH = f".vault-meta/transactions/{'x' * 128}/checkpoint.pending.json"
 
 
 def _is_shown(character: str) -> bool:
@@ -78,6 +82,21 @@ def vault_option(path: Path) -> str:
         for character in text
     )
     return f"--vault $'{quoted}'"
+
+
+@contextlib.contextmanager
+def short_system_errors() -> Iterator[None]:
+    """End a script as the core ends: ``ERR OS`` and exit 2, not a traceback.
+
+    Path.exists(), is_file() and the like raise before Python 3.14 when the system
+    calls a path too long, and the traceback shows that path at full length.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        print(f"ERR OS: {shown_path(str(exc))}", file=sys.stderr)
+        raise SystemExit(2) from None
 
 
 class VaultSelectionError(RuntimeError):
@@ -448,6 +467,40 @@ def _nearest_vault(start: Path) -> Path | None:
     return None
 
 
+def _reason(exc: OSError) -> str:
+    return exc.strerror or type(exc).__name__
+
+
+def assert_vault_path_fits(root: Path) -> None:
+    """Refuse a root that leaves no room for the files the tools keep in a vault.
+
+    The system counts the whole path of a file: at most 1,023 bytes on macOS and
+    4,095 on Linux. A root close to that is found, and then one lookup below it
+    fails in the middle of a command. One question here answers for all of them.
+    """
+
+    try:
+        os.lstat(root / LONGEST_RUNTIME_PATH)
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            raise VaultSelectionError(
+                "VAULT_UNREADABLE",
+                f"cannot use {shown_path(root)} as a vault: {_reason(exc)}, "
+                "with the files that belong in it",
+            ) from exc
+
+
+@contextlib.contextmanager
+def _refused_when_unreadable() -> Iterator[None]:
+    try:
+        yield
+    except OSError as exc:
+        raise VaultSelectionError(
+            "VAULT_UNREADABLE",
+            f"cannot look for a vault: {_reason(exc)}: {shown_path(exc.filename or 'current folder')}",
+        ) from exc
+
+
 def validate_vault_root(
     root: str | os.PathLike[str] | Path,
     *,
@@ -461,6 +514,7 @@ def validate_vault_root(
         raise VaultSelectionError(
             "VAULT_PATH_NOT_UTF8", f"vault path is not valid UTF-8: {shown_path(resolved)}"
         ) from exc
+    assert_vault_path_fits(resolved)
     try:
         if not resolved.exists():
             if allow_uninitialized:
@@ -479,11 +533,10 @@ def validate_vault_root(
                 f"{shown_path(resolved)} is not a claude-obsidian or Obsidian vault",
             )
     except OSError as exc:
-        # Python before 3.14 raises here for a path that is too long for the
-        # system (1,024 bytes on macOS, 4,096 on Linux) or that it may not enter.
+        # Python before 3.14 raises here for a path that it may not enter.
         raise VaultSelectionError(
             "VAULT_UNREADABLE",
-            f"cannot use {shown_path(resolved)} as a vault: {exc.strerror or type(exc).__name__}",
+            f"cannot use {shown_path(resolved)} as a vault: {_reason(exc)}",
         ) from exc
     return resolved
 
@@ -541,6 +594,7 @@ RESERVED_WINDOWS_DEVICE_NAMES = frozenset(
 )
 
 
+@_refused_when_unreadable()
 def resolve_vault_root(
     explicit: str | os.PathLike[str] | Path | None = None,
     *,

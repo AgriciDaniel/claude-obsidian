@@ -53,7 +53,12 @@ if str(PLUGIN_ROOT) not in sys.path:
 
 from claude_obsidian.fs_confined import read_confined_regular_bytes
 from claude_obsidian.hook_adapter import force_utf8_stdio
-from claude_obsidian.paths import VaultSelectionError, assert_within, resolve_vault_root
+from claude_obsidian.paths import (
+    VaultSelectionError,
+    assert_within,
+    resolve_vault_root,
+    short_system_errors,
+)
 
 VAULT_ROOT = Path.cwd().resolve()
 WIKI_DIR = VAULT_ROOT / "wiki"
@@ -353,4 +358,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    with short_system_errors():
+        sys.exit(main(sys.argv[1:]))

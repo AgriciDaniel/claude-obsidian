@@ -123,6 +123,7 @@ from claude_obsidian.paths import (
     VaultSelectionError,
     assert_write_selection,
     resolve_vault_root,
+    short_system_errors,
     shown_path,
 )
 from claude_obsidian.url_safety import url_credential_issue
@@ -2239,4 +2240,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with short_system_errors():
+        sys.exit(main())
