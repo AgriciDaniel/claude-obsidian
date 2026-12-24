@@ -464,7 +464,7 @@ If claude-obsidian helps you, a star helps other people find it.
 
 ## Author
 
-Built by **[Agrici Daniel](https://agricidaniel.com/about)**, AI Workflow Architect, with help from the [AI Marketing Hub Pro](https://www.skool.com/ai-marketing-hub-pro) community.
+Built by **[Agrici Daniel](https://agricidaniel.com/about)**, Open-Source AI Marketing Builder, with help from the [AI Marketing Hub Pro](https://www.skool.com/ai-marketing-hub-pro) community.
 
 <img src="assets/readme/credits.svg" width="1200" height="420" alt="Thanks for playing: the three bots dance around the crystal while the credits for AgriciDaniel and the community contributors crawl into the stars, then CONTINUE? asks you to star the repo." />
 
