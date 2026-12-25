@@ -333,7 +333,7 @@ class KnowledgeContractTests(unittest.TestCase):
             for path in (ROOT / "skills").glob("*/SKILL.md")
             if path.parent.name != "wiki"
         }
-        self.assertEqual(14, len(expected_sub_skills))
+        self.assertEqual(15, len(expected_sub_skills))
         for skill_name in sorted(expected_sub_skills):
             self.assertIn(f"`{skill_name}`", wiki_skill)
 

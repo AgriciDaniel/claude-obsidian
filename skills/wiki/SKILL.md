@@ -79,6 +79,7 @@ Route the user's intent without silently broadening it:
 | Detect or use the read-only Obsidian CLI transport | `wiki-cli` |
 | Plan a clean web-page capture | `defuddle` |
 | Work with a canvas board | `canvas` |
+| Opt-in cross-session memory via Claude-Mem | `claude-mem` |
 | Draft or check Obsidian Flavored Markdown syntax | `obsidian-markdown` |
 | Draft or validate Obsidian Bases `.base` views | `obsidian-bases` |
 | Run a structured vault decision review | `think` |

@@ -48,7 +48,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             expected = sorted(
                 path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md")
             )
-            self.assertEqual(15, len(expected))
+            self.assertEqual(16, len(expected))
             for host, skill_root in roots.items():
                 discovered = sorted(
                     path.parent.name for path in skill_root.glob("*/SKILL.md")
@@ -64,7 +64,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             self.assertIn("DEDUPLICATED gemini", first.stdout)
             second = self.invoke(home, "--apply")
             self.assertEqual(0, second.returncode, second.stderr)
-            self.assertEqual(30, second.stdout.count("READY"))
+            self.assertEqual(32, second.stdout.count("READY"))
             self.assertIn("DEDUPLICATED gemini", second.stdout)
 
     def test_gemini_and_symlinked_roots_deduplicate_by_resolved_destination(self) -> None:
@@ -74,7 +74,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             gemini_only = self.invoke(home, "--apply", "--host", "gemini")
             self.assertEqual(0, gemini_only.returncode, gemini_only.stderr)
             self.assertEqual(
-                15,
+                16,
                 len(list((home / ".agents/skills").glob("*/SKILL.md"))),
             )
             self.assertFalse((home / ".gemini/skills").exists())
@@ -88,7 +88,7 @@ class SetupMultiAgentTests(unittest.TestCase):
                 home, "--apply", "--host", "codex", "--host", "zcode"
             )
             self.assertEqual(0, both.returncode, both.stderr)
-            self.assertEqual(15, both.stdout.count("READY"))
+            self.assertEqual(16, both.stdout.count("READY"))
             self.assertIn("DEDUPLICATED zcode", both.stdout)
 
     def test_antigravity_user_and_workspace_scopes(self) -> None:
@@ -97,7 +97,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             user_apply = self.invoke(base, "--apply", "--host", "antigravity")
             self.assertEqual(0, user_apply.returncode, user_apply.stderr)
             user_root = base / ".gemini/config/skills"
-            self.assertEqual(15, len(list(user_root.glob("*/SKILL.md"))))
+            self.assertEqual(16, len(list(user_root.glob("*/SKILL.md"))))
             self.assertTrue((user_root / "wiki").is_symlink())
             self.assertEqual(ROOT / "skills/wiki", (user_root / "wiki").resolve())
 
@@ -113,7 +113,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             )
             self.assertEqual(0, ws_apply.returncode, ws_apply.stderr)
             ws_root = workspace / ".agents/skills"
-            self.assertEqual(15, len(list(ws_root.glob("*/SKILL.md"))))
+            self.assertEqual(16, len(list(ws_root.glob("*/SKILL.md"))))
             self.assertTrue((ws_root / "wiki").is_symlink())
 
     def test_host_all_includes_zcode_and_antigravity(self) -> None:
@@ -140,7 +140,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             )
             for root in expected_roots:
                 self.assertEqual(
-                    15, len(list(root.glob("*/SKILL.md"))), str(root)
+                    16, len(list(root.glob("*/SKILL.md"))), str(root)
                 )
             self.assertFalse((base / ".gemini/skills").exists())
             self.assertIn("DEDUPLICATED gemini", result.stdout)
@@ -166,7 +166,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             expected = sorted(
                 path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md")
             )
-            self.assertEqual(15, len(expected))
+            self.assertEqual(16, len(expected))
             discovered = sorted(
                 path.parent.name for path in skill_root.glob("*/SKILL.md")
             )
@@ -179,7 +179,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             self.assertFalse((home / ".agents/skills").exists())
             second = self.invoke(home, "--apply", "--host", "zcode")
             self.assertEqual(0, second.returncode, second.stderr)
-            self.assertEqual(15, second.stdout.count("READY"))
+            self.assertEqual(16, second.stdout.count("READY"))
 
     def test_zcode_host_conflict_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -214,7 +214,7 @@ class SetupMultiAgentTests(unittest.TestCase):
             for host in ("cursor", "windsurf"):
                 skill_root = workspace / f".{host}/skills"
                 self.assertEqual(
-                    15,
+                    16,
                     len(list(skill_root.glob("*/SKILL.md"))),
                     host,
                 )

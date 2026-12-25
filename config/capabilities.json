@@ -81,6 +81,37 @@
       "verification_reason": "no automated behavioral verifier is implemented for JSON Canvas authoring"
     },
     {
+      "id": "claude-mem",
+      "tier": "extension",
+      "implementation_paths": [
+        "claude_obsidian/claude_mem.py",
+        "skills/claude-mem/SKILL.md"
+      ],
+      "read_scope": [
+        "plugin:claude_obsidian/claude_mem.py",
+        "plugin:skills/claude-mem/**"
+      ],
+      "write_scope": [],
+      "needs": {
+        "shell": true,
+        "network": true
+      },
+      "transaction_type": "none",
+      "confirmation": {
+        "mutation": "not_applicable",
+        "network_egress": "explicit",
+        "destructive": "forbidden"
+      },
+      "configuration": {
+        "path_requirements": [],
+        "external_commands": []
+      },
+      "verification_command": [
+        "{python}",
+        "tests/test_claude_mem.py"
+      ]
+    },
+    {
       "id": "defuddle",
       "tier": "extension",
       "implementation_paths": [
